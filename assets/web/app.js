@@ -733,7 +733,6 @@ async function loadOrgans() {
 function renderOrgans(list) {
   const container = document.getElementById("organ-list");
   container.innerHTML = "";
-  const currentName = document.getElementById("organ-name").textContent;
   if (!list || list.length === 0) {
     const p = document.createElement("p");
     p.className = "muted";
@@ -744,7 +743,7 @@ function renderOrgans(list) {
   list.forEach((entry) => {
     const item = document.createElement("div");
     item.className = "organ-item";
-    if (entry.name === currentName) item.classList.add("current");
+    if (entry.is_current) item.classList.add("current");
 
     const meta = document.createElement("div");
     meta.className = "organ-meta";
@@ -758,7 +757,7 @@ function renderOrgans(list) {
     meta.appendChild(path);
     item.appendChild(meta);
 
-    if (entry.name === currentName) {
+    if (entry.is_current) {
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = t("organ_badge_current");
@@ -770,9 +769,23 @@ function renderOrgans(list) {
   });
 }
 
+// Used in play and in config mode. The server tells all clients to refresh.
+async function addOrganToLibrary() {
+  const picked = await openFileBrowser({
+    title: t("file_browser_title_organ"),
+    exts: "organ,orgue,Organ_Hauptwerk_xml,xml",
+  });
+  if (!picked) return;
+  try {
+    await api.cfgAddOrgan(picked, null);
+    toast(t("config_added_organ_fmt", { path: picked }));
+  } catch (e) {
+    toast(t("err_update_fmt", { err: e.message }), { error: true });
+  }
+}
+
 async function requestLoadOrgan(entry) {
-  const currentName = document.getElementById("organ-name").textContent;
-  if (entry.name === currentName) {
+  if (entry.is_current) {
     toast(t("organ_already_loaded_fmt", { name: entry.name }));
     return;
   }
@@ -1606,19 +1619,7 @@ function setupConfigControls() {
   // --- Add organ button ---
   document
     .getElementById("config-add-organ-btn")
-    .addEventListener("click", async () => {
-      const picked = await openFileBrowser({
-        title: t("file_browser_title_organ"),
-        exts: "organ,orgue,Organ_Hauptwerk_xml,xml",
-      });
-      if (!picked) return;
-      try {
-        await api.cfgAddOrgan(picked, null);
-        toast(t("config_added_organ_fmt", { path: picked }));
-      } catch (e) {
-        toast(t("err_update_fmt", { err: e.message }), { error: true });
-      }
-    });
+    .addEventListener("click", addOrganToLibrary);
 
   // --- Browse for IR file ---
   document
@@ -1889,6 +1890,9 @@ async function init() {
   setupRecordingControls();
   setupConfigControls();
   setupFileBrowser();
+  document
+    .getElementById("add-organ-btn")
+    .addEventListener("click", addOrganToLibrary);
 
   // Mark initial config-tab as active for visibility logic
   document

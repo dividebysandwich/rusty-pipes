@@ -281,6 +281,9 @@ pub fn get_reverb_directory() -> Result<PathBuf> {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct OrganProfile {
+    /// Never changes, also not when the organ is renamed or moved. Used in file names.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub path: PathBuf,
     /// MIDI SysEx command bytes that trigger loading this organ.
@@ -289,7 +292,7 @@ pub struct OrganProfile {
     pub activation_trigger: Option<MidiEventSpec>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
 pub struct OrganLibrary {
     pub organs: Vec<OrganProfile>,
 }

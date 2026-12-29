@@ -298,7 +298,7 @@ pub fn run_tui_loop(
         if tui_state.mode == AppMode::MainApp {
             let switch_target = {
                 let mut state = tui_state.app_state.lock().unwrap();
-                let current_name = state.organ.name.clone();
+                let current_id = state.organ_id.clone();
                 // Take the event to consume it (preventing double processing)
                 if let Some((event, _time)) = state.last_midi_event_received.take() {
                     // Check against library
@@ -306,9 +306,9 @@ pub fn run_tui_loop(
                         .organs
                         .iter()
                         .find(|o| {
-                            o.name != current_name
+                            o.id != current_id
                                 && o.activation_trigger.as_ref().map_or(false, |t| t == &event)
-                        }) // Check Name
+                        })
                         .map(|o| o.path.clone())
                 } else if let Some(sysex) = state.last_sysex.take() {
                     // SysEx check
@@ -317,9 +317,9 @@ pub fn run_tui_loop(
                         .organs
                         .iter()
                         .find(|o| {
-                            o.name != current_name
+                            o.id != current_id
                                 && o.activation_trigger.as_ref().map_or(false, |t| t == &event)
-                        }) // Check Name
+                        })
                         .map(|o| o.path.clone())
                 } else {
                     None
@@ -391,6 +391,9 @@ pub fn run_tui_loop(
                                         KeyCode::Char('O')
                                             if key.modifiers.contains(KeyModifiers::SHIFT) =>
                                         {
+                                            // Organs may have been added in the web UI since
+                                            tui_state.organ_manager_state =
+                                                OrganManagerTuiState::new();
                                             tui_state.mode = AppMode::OrganManager;
                                         }
                                         KeyCode::Char('i') => {

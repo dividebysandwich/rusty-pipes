@@ -1,8 +1,6 @@
 use crate::app::MainLoopAction;
 use crate::app_state::AppState;
-use crate::config::{
-    MidiEventSpec, OrganLibrary, OrganProfile, load_organ_library, save_organ_library,
-};
+use crate::config::{MidiEventSpec, OrganLibrary, load_organ_library, save_organ_library};
 use eframe::egui;
 use rust_i18n::t;
 use std::path::PathBuf;
@@ -31,6 +29,14 @@ impl OrganManagerUi {
             learning_index: None,
             last_learn_interaction: Instant::now(),
         }
+    }
+
+    pub fn open(&mut self) {
+        // Organs may have been added in the web UI since
+        if let Ok(library) = load_organ_library() {
+            self.library = library;
+        }
+        self.visible = true;
     }
 
     pub fn show(
@@ -172,11 +178,7 @@ impl OrganManagerUi {
                             .map(|s| s.to_string_lossy().to_string())
                             .unwrap_or_else(|| "Unknown Organ".to_string());
 
-                        self.library.organs.push(OrganProfile {
-                            name,
-                            path,
-                            activation_trigger: None,
-                        });
+                        self.library.add(name, path);
                         if let Err(e) = save_organ_library(&self.library) {
                             log::error!("Failed to save organ library: {}", e);
                         }
@@ -204,13 +206,13 @@ impl OrganManagerUi {
     pub fn find_organ_by_trigger(
         &self,
         event: &crate::config::MidiEventSpec,
-        ignore_name: &str,
+        ignore_id: &str,
     ) -> Option<PathBuf> {
         self.library
             .organs
             .iter()
             .find(|o| {
-                o.name != ignore_name
+                o.id != ignore_id
                     && o.activation_trigger
                         .as_ref()
                         .map_or(false, |trig| trig == event)

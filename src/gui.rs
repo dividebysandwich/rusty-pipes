@@ -397,16 +397,14 @@ impl App for EguiApp {
                 (evt, legacy_sysex)
             };
 
-            let current_name = &self.app_state.lock().unwrap().organ.name;
+            let current_id = &self.app_state.lock().unwrap().organ_id;
 
             if let (Some((event, _time)), _) = event_opt {
                 if self.organ_manager.is_learning() {
                     // We are learning inside the organ manager UI
                 } else {
                     // Not learning, check if this triggers an organ load
-                    if let Some(path) = self
-                        .organ_manager
-                        .find_organ_by_trigger(&event, current_name)
+                    if let Some(path) = self.organ_manager.find_organ_by_trigger(&event, current_id)
                     {
                         *self.exit_action.lock().unwrap() =
                             MainLoopAction::ReloadOrgan { file: path };
@@ -417,10 +415,7 @@ impl App for EguiApp {
             } else if let (_, Some(sysex)) = event_opt {
                 // Fallback for SysEx if it came through the old path (unlikely with new code, but safe)
                 let event = MidiEventSpec::SysEx(sysex);
-                if let Some(path) = self
-                    .organ_manager
-                    .find_organ_by_trigger(&event, current_name)
-                {
+                if let Some(path) = self.organ_manager.find_organ_by_trigger(&event, current_id) {
                     *self.exit_action.lock().unwrap() = MainLoopAction::ReloadOrgan { file: path };
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -511,7 +506,7 @@ impl EguiApp {
 
                 ui.separator();
                 if ui.button(t!("organ_manager.button")).clicked() {
-                    self.organ_manager.visible = true;
+                    self.organ_manager.open();
                 }
 
                 // Right-aligned controls
