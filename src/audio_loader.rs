@@ -3,6 +3,7 @@ use ringbuf::traits::{Observer, Producer, Split};
 use ringbuf::{HeapProd, HeapRb};
 use std::fs::File;
 use std::io::BufReader;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -76,13 +77,16 @@ fn run_loader_thread(jobs: mpsc::Receiver<StreamJob>) {
             is_idle = false;
         }
 
-        streams.retain_mut(|stream| match stream.fill() {
-            FillResult::Added => {
-                is_idle = false;
-                true
+        streams.retain_mut(|stream| {
+            let voice_stream = Arc::clone(&stream.stream);
+            match catch_panic(&voice_stream, || stream.fill()) {
+                Some(FillResult::Added) => {
+                    is_idle = false;
+                    true
+                }
+                Some(FillResult::Full) => true,
+                Some(FillResult::Finished) | None => false,
             }
-            FillResult::Full => true,
-            FillResult::Finished => false,
         });
 
         if is_idle && !streams.is_empty() {
@@ -91,11 +95,23 @@ fn run_loader_thread(jobs: mpsc::Receiver<StreamJob>) {
     }
 }
 
+/// Keeps a damaged sample from ending the thread, which serves many other voices.
+/// After a panic the voice ends with what it has.
+fn catch_panic<T>(stream: &VoiceStream, load: impl FnOnce() -> T) -> Option<T> {
+    let result = catch_unwind(AssertUnwindSafe(load)).ok();
+    if result.is_none() {
+        log::error!("A sample loader panicked, the sample is skipped.");
+        stream.is_finished.store(true, Ordering::Release);
+    }
+    result
+}
+
 fn open_stream(job: StreamJob) -> Option<SampleStream> {
     if !job.stream.is_cancelled.load(Ordering::Relaxed) {
-        match SampleStream::open(&job) {
-            Ok(stream) => return Some(stream),
-            Err(e) => log::error!("Failed to load {:?}: {}", job.path, e),
+        match catch_panic(&job.stream, || SampleStream::open(&job)) {
+            Some(Ok(stream)) => return Some(stream),
+            Some(Err(e)) => log::error!("Failed to load {:?}: {}", job.path, e),
+            None => log::error!("Failed to load {:?}", job.path),
         }
     }
     job.stream.is_finished.store(true, Ordering::Release);
@@ -211,6 +227,15 @@ mod tests {
     use std::time::Instant;
 
     const TOTAL_FRAMES: usize = 40_000;
+
+    #[test]
+    fn a_panic_only_ends_its_own_voice() {
+        let stream = VoiceStream::default();
+        assert_eq!(catch_panic(&stream, || 1), Some(1));
+        assert!(!stream.is_finished.load(Ordering::Acquire));
+        assert_eq!(catch_panic(&stream, || -> i32 { panic!("damaged") }), None);
+        assert!(stream.is_finished.load(Ordering::Acquire));
+    }
 
     /// Writes a stereo 16-bit WAV file with a different value in every sample.
     fn write_wav(name: &str, loop_info: Option<(u32, u32)>) -> PathBuf {
