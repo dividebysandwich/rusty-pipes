@@ -1074,6 +1074,9 @@ function renderConfig() {
   document.getElementById("config-max-ram").disabled = c.settings.precache;
 
   document.getElementById("config-precache").checked = c.settings.precache;
+  const compress = document.getElementById("config-compress-precache");
+  compress.checked = c.settings.compress_precache;
+  compress.disabled = !c.settings.precache;
   document.getElementById("config-convert-16bit").checked =
     c.settings.convert_to_16bit;
   document.getElementById("config-original-tuning").checked =
@@ -1548,6 +1551,7 @@ function setupConfigControls() {
   // --- Boolean options ---
   const boolMap = {
     "config-precache": "precache",
+    "config-compress-precache": "compress_precache",
     "config-convert-16bit": "convert_to_16bit",
     "config-original-tuning": "original_tuning",
   };

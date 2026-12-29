@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Dimuat dari cache disk"
   progress_load_transients: "Memuat awal transien"
   progress_load_ram: "Memuat sampel ke RAM"
+  progress_compress: "Mengompresi sampel"
   progress_parse_ini: "Mengurai GrandOrgue INI"
   progress_parse_xml: "Mengurai XML"
   progress_assemble_organ: "Merakit organ"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Jumlah frame audio per buffer. Nilai yang lebih tinggi mengurangi gangguan tetapi meningkatkan latensi."
   tooltip_preload: "RAM maksimum untuk memuat awal sampel (dalam GB). Nilai yang lebih tinggi memberi disk Anda lebih banyak waktu untuk mengalirkan sisa data sampel, tetapi ini juga menggunakan lebih banyak RAM. Tingkatkan nilai ini jika Anda memiliki SSD yang lebih lambat."
   tooltip_precache: "Aktifkan ini untuk memuat semua sampel sepenuhnya ke RAM alih-alih streaming dari disk."
+  tooltip_compress: "Menyimpan sampel pre-cache dalam keadaan terkompresi di RAM. Ini membutuhkan jauh lebih sedikit memori dan tidak mengubah suara. Proses mulai pertama lebih lama karena sampel harus dikompresi."
   tooltip_convert: "Aktifkan ini untuk mengonversi semua sampel ke 16-bit (hemat RAM)."
   tooltip_tuning: "Gunakan penyetelan asli dari sampel."
   
   chk_precache: "Pre-cache Sampel"
+  chk_compress: "Kompresi tanpa kehilangan"
   chk_convert: "Konversi ke 16-bit"
   chk_tuning: "Gunakan Penyetelan Asli"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Buffer Audio:     %{val} frame"
   fmt_preload:     "RAM Sampel Maks:  %{val} GB"
   fmt_precache:    "Pre-cache:        %{val}"
+  fmt_compress:    "Kompresi:         %{val}"
   fmt_convert:     "Konv. 16-bit:     %{val}"
   fmt_tuning:      "Penyetelan Asli:  %{val}"
   fmt_lcd_config:  "Konfigurasi LCD: %{count} tampilan"

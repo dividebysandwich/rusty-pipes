@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Încărcat din cache disc"
   progress_load_transients: "Preîncărcare tranzitorii"
   progress_load_ram: "Încărcare eșantioane în RAM"
+  progress_compress: "Comprimare eșantioane"
   progress_parse_ini: "Analiză GrandOrgue INI"
   progress_parse_xml: "Analiză XML"
   progress_assemble_organ: "Asamblare orgă"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Numărul de cadre audio per buffer. Valori mai mari reduc întreruperile, dar cresc latența."
   tooltip_preload: "Memoria RAM maximă pentru preîncărcarea eșantioanelor (în GB). Valorile mai mari oferă discului mai mult timp pentru a reda restul datelor, dar consumă și mai multă RAM. Creșteți această valoare dacă aveți un SSD mai lent."
   tooltip_precache: "Activați pentru a încărca complet toate eșantioanele în RAM în loc de a le reda de pe disc."
+  tooltip_compress: "Păstrează eșantioanele preîncărcate comprimate în RAM. Necesită mult mai puțină memorie și nu schimbă sunetul. Prima pornire durează mai mult, deoarece eșantioanele trebuie comprimate."
   tooltip_convert: "Activați pentru a converti toate eșantioanele la 16 biți (economie de RAM)."
   tooltip_tuning: "Utilizează acordajul original al eșantioanelor."
   
   chk_precache: "Pre-cache Eșantioane"
+  chk_compress: "Compresie fără pierderi"
   chk_convert: "Convertește la 16-bit"
   chk_tuning: "Utilizează Acordaj Original"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Buffer Audio:       %{val} cadre"
   fmt_preload:     "RAM max. eșantioane:%{val} GB"
   fmt_precache:    "Pre-cache:          %{val}"
+  fmt_compress:    "Compresie:          %{val}"
   fmt_convert:     "Conv. 16-bit:       %{val}"
   fmt_tuning:      "Acordaj Orig.:      %{val}"
   fmt_lcd_config:  "Configurare LCD: %{count} ecrane"

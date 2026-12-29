@@ -23,7 +23,7 @@ pub struct TremulantLfo {
     pub current_level: f32,
 }
 
-/// Connects a voice to the loader thread that reads the rest of its sample from disk.
+/// Connects a voice to the loader thread that provides the rest of its sample.
 #[derive(Default)]
 pub struct VoiceStream {
     /// Set by the loader once it has allocated the ring buffer, so that the
@@ -97,7 +97,7 @@ impl Voice {
                 path: path.to_path_buf(),
                 sample_rate,
                 is_looping: is_attack_sample,
-                start_frame: preloaded.as_ref().map_or(0, |p| p.frames_in_memory()),
+                preloaded: preloaded.clone(),
                 stream: Arc::clone(&stream),
             });
             Some(stream)
@@ -124,14 +124,14 @@ impl Voice {
         })
     }
 
-    /// Stops reading from disk. What is already in memory can still be played.
+    /// Stops loading the rest of the sample. What is already in memory can still be played.
     pub fn cancel_stream(&self) {
         if let Some(stream) = &self.stream {
             stream.is_cancelled.store(true, Ordering::SeqCst);
         }
     }
 
-    /// True if no more data will arrive from disk.
+    /// True if no more data will arrive from the loader thread.
     pub fn is_stream_finished(&self) -> bool {
         self.stream
             .as_ref()

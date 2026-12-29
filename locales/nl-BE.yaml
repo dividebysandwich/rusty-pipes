@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Geladen uit schijfcache"
   progress_load_transients: "Transiënten voorladen"
   progress_load_ram: "Samples laden in RAM"
+  progress_compress: "Samples comprimeren"
   progress_parse_ini: "GrandOrgue INI parsen"
   progress_parse_xml: "XML parsen"
   progress_assemble_organ: "Orgel samenstellen"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Aantal audioframes per buffer. Hogere waarden verminderen haperingen maar verhogen de latentie."
   tooltip_preload: "Maximaal RAM-geheugen voor het voorladen van samples (in GB). Hogere waarden geven uw schijf meer tijd om de resterende samplegegevens te streamen, maar dit verbruikt ook meer RAM. Verhoog deze waarde als u een tragere SSD hebt."
   tooltip_precache: "Schakel dit in om alle samples volledig in het RAM te laden."
+  tooltip_compress: "Houdt vooraf gecachete samples gecomprimeerd in het RAM. Dit vraagt veel minder geheugen en verandert het geluid niet. De eerste start duurt langer, omdat de samples gecomprimeerd moeten worden."
   tooltip_convert: "Schakel dit in om alle samples naar 16-bits te converteren."
   tooltip_tuning: "Gebruik de originele stemming van de samples."
   
   chk_precache: "Samples vooraf cachen"
+  chk_compress: "Verliesvrije compressie"
   chk_convert: "Converteren naar 16-bits"
   chk_tuning: "Originele stemming gebruiken"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Audiobuffer:      %{val} frames"
   fmt_preload:     "Max. sample-RAM:  %{val} GB"
   fmt_precache:    "Vooraf cachen:    %{val}"
+  fmt_compress:    "Compressie:       %{val}"
   fmt_convert:     "Conv. naar 16-bit:%{val}"
   fmt_tuning:      "Orig. Stemming:   %{val}"
   fmt_lcd_config:  "LCD Configuratie: %{count} schermen"

@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Cargado desde caché de disco"
   progress_load_transients: "Precargando transitorios"
   progress_load_ram: "Cargando muestras en RAM"
+  progress_compress: "Comprimiendo muestras"
   progress_parse_ini: "Analizando GrandOrgue INI"
   progress_parse_xml: "Analizando XML"
   progress_assemble_organ: "Ensamblando órgano"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Número de frames de audio por búfer. Valores más altos reducen cortes pero aumentan la latencia."
   tooltip_preload: "RAM máxima para precargar muestras (en GB). Valores más altos dan al disco más tiempo para transmitir el resto de datos de la muestra, pero también usan más RAM. Aumente este valor si tiene un SSD más lento."
   tooltip_precache: "Activa esto para cargar completamente todas las muestras en RAM."
+  tooltip_compress: "Mantiene comprimidas en RAM las muestras precargadas. Necesita mucha menos memoria y no cambia el sonido. El primer inicio tarda más porque hay que comprimir las muestras."
   tooltip_convert: "Activa esto para convertir todas las muestras a 16 bits (menos uso de RAM)."
   tooltip_tuning: "Usa la afinación original de las muestras si no difieren por más de 20 cents."
 
   chk_precache: "Pre-caché de Muestras"
+  chk_compress: "Compresión sin pérdida"
   chk_convert: "Convertir a 16-bit"
   chk_tuning: "Usar Afinación Original"
 
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Búfer Audio:      %{val} frames"
   fmt_preload:     "RAM máx. muestras:%{val} GB"
   fmt_precache:    "Pre-caché:        %{val}"
+  fmt_compress:    "Compresión:       %{val}"
   fmt_convert:     "Conv. a 16-bit:   %{val}"
   fmt_tuning:      "Afinación Orig.:  %{val}"
   fmt_lcd_config:  "Configuración LCD: %{count} pantallas"

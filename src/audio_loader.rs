@@ -9,7 +9,8 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use crate::organ::valid_loop_range;
+use crate::organ::{PreloadedSample, valid_loop_range};
+use crate::organ_flac::FlacFrameReader;
 use crate::voice::{CHANNEL_COUNT, VOICE_BUFFER_FRAMES, VoiceStream};
 use crate::wav::{WavSampleReader, find_loop_info, parse_wav_metadata};
 
@@ -20,16 +21,17 @@ const FRAMES_PER_READ: usize = 2048;
 /// About a quarter of a second of 24-bit stereo at 48 kHz
 const READ_BUFFER_BYTES: usize = 64 * 1024;
 
-/// Asks a loader thread to read a sample from disk, starting after the preloaded part.
+/// Asks a loader thread for what follows the preloaded part of a sample. It is decoded
+/// from memory if the sample is there in compressed form, and read from disk otherwise.
 pub struct StreamJob {
     pub path: PathBuf,
     pub sample_rate: u32,
     pub is_looping: bool,
-    pub start_frame: usize,
+    pub preloaded: Option<Arc<PreloadedSample>>,
     pub stream: Arc<VoiceStream>,
 }
 
-/// Threads that keep the ring buffers of all streaming voices filled.
+/// Threads that keep the ring buffers of all voices filled that need more than the preloaded part.
 /// They stop when the pool is dropped and the last voice has ended.
 pub struct LoaderPool {
     senders: Vec<mpsc::Sender<StreamJob>>,
@@ -108,10 +110,46 @@ enum FillResult {
     Finished,
 }
 
-/// A sample that is being read from disk for one voice.
+/// Provides stereo frames from a file or from memory.
+enum FrameReader {
+    Wav {
+        reader: WavSampleReader<BufReader<File>>,
+        channels: usize,
+    },
+    Flac(FlacFrameReader),
+}
+
+impl FrameReader {
+    fn next_frame(&mut self) -> Option<[f32; 2]> {
+        match self {
+            Self::Wav { reader, channels } => {
+                let left = reader.next()?;
+                let right = if *channels == 1 {
+                    left
+                } else {
+                    reader.next().unwrap_or(0.0)
+                };
+                // Only the first two channels are used
+                for _ in CHANNEL_COUNT..*channels {
+                    reader.next();
+                }
+                Some([left, right])
+            }
+            Self::Flac(reader) => reader.next_frame(),
+        }
+    }
+
+    fn seek_to_frame(&mut self, frame: usize) -> Result<()> {
+        match self {
+            Self::Wav { reader, .. } => reader.seek_to_frame(frame),
+            Self::Flac(reader) => reader.seek_to_frame(frame),
+        }
+    }
+}
+
+/// A sample that is being loaded for one voice.
 struct SampleStream {
-    reader: WavSampleReader<BufReader<File>>,
-    channels: usize,
+    reader: FrameReader,
     position: usize,
     loop_range: Option<(usize, usize)>,
     producer: HeapProd<f32>,
@@ -120,32 +158,45 @@ struct SampleStream {
 
 impl SampleStream {
     fn open(job: &StreamJob) -> Result<Self> {
-        let mut reader = BufReader::with_capacity(READ_BUFFER_BYTES, File::open(&job.path)?);
-        let (fmt, chunks, data_start, data_size) = parse_wav_metadata(&mut reader, &job.path)?;
-        if fmt.sample_rate != job.sample_rate {
-            return Err(anyhow!("Rate mismatch"));
-        }
-
-        let loop_range = if job.is_looping {
-            valid_loop_range(find_loop_info(&chunks), fmt.frame_count(data_size))
+        let compressed = job
+            .preloaded
+            .as_ref()
+            .and_then(|preloaded| Some((preloaded.compressed()?, preloaded.loop_range())));
+        let start_frame = job.preloaded.as_ref().map_or(0, |p| p.frames_in_memory());
+        let (reader, loop_range) = if let Some((flac, loop_range)) = compressed {
+            let reader = FlacFrameReader::new(Arc::clone(flac), start_frame)?;
+            (FrameReader::Flac(reader), loop_range)
         } else {
-            None
+            let (mut reader, loop_range) = Self::open_wav(job)?;
+            reader.seek_to_frame(start_frame)?;
+            (reader, loop_range)
         };
-
-        let mut reader = WavSampleReader::new(reader, fmt, data_start, data_size)?;
-        reader.seek_to_frame(job.start_frame)?;
 
         let (producer, consumer) = HeapRb::<f32>::new(VOICE_BUFFER_FRAMES * CHANNEL_COUNT).split();
         *job.stream.consumer.lock().unwrap() = Some(consumer);
 
         Ok(Self {
             reader,
-            channels: fmt.num_channels as usize,
-            position: job.start_frame,
-            loop_range,
+            position: start_frame,
+            loop_range: loop_range.filter(|_| job.is_looping),
             producer,
             stream: Arc::clone(&job.stream),
         })
+    }
+
+    fn open_wav(job: &StreamJob) -> Result<(FrameReader, Option<(usize, usize)>)> {
+        let mut reader = BufReader::with_capacity(READ_BUFFER_BYTES, File::open(&job.path)?);
+        let (fmt, chunks, data_start, data_size) = parse_wav_metadata(&mut reader, &job.path)?;
+        if fmt.sample_rate != job.sample_rate {
+            return Err(anyhow!("Rate mismatch"));
+        }
+
+        let loop_range = valid_loop_range(find_loop_info(&chunks), fmt.frame_count(data_size));
+        let reader = FrameReader::Wav {
+            reader: WavSampleReader::new(reader, fmt, data_start, data_size)?,
+            channels: fmt.num_channels as usize,
+        };
+        Ok((reader, loop_range))
     }
 
     /// Reads the next part of the sample if there is room for it.
@@ -170,19 +221,10 @@ impl SampleStream {
                 }
             }
 
-            let Some(left) = self.reader.next() else {
+            let Some(next_frame) = self.reader.next_frame() else {
                 break;
             };
-            frame[0] = left;
-            frame[1] = if self.channels == 1 {
-                left
-            } else {
-                self.reader.next().unwrap_or(0.0)
-            };
-            // Only the first two channels are used
-            for _ in CHANNEL_COUNT..self.channels {
-                self.reader.next();
-            }
+            frame.copy_from_slice(&next_frame);
             self.position += 1;
             frames_read += 1;
         }
@@ -205,7 +247,6 @@ impl SampleStream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::organ::PreloadedSample;
     use crate::voice::Voice;
     use std::path::Path;
     use std::time::Instant;
@@ -254,6 +295,21 @@ mod tests {
         let (total_frames, loop_info) = crate::wav::read_sample_info(path).unwrap();
         let head = crate::wav_converter::load_sample_head(path, 48_000, preloaded_frames).unwrap();
         let preloaded = PreloadedSample::new(Arc::new(head), 2, total_frames, loop_info);
+        play_preloaded(path, Arc::new(preloaded), is_attack, frames)
+    }
+
+    /// Compresses a sample or reads it from the cache file.
+    fn compress(path: &Path, cache_path: &Path) -> Arc<PreloadedSample> {
+        let paths = [path.to_path_buf()];
+        crate::organ_flac::load_samples(&paths, 48_000, Some(cache_path), &None)[path].clone()
+    }
+
+    fn play_preloaded(
+        path: &Path,
+        preloaded: Arc<PreloadedSample>,
+        is_attack: bool,
+        frames: usize,
+    ) -> Vec<f32> {
         let pool = LoaderPool::new();
         let mut voice = Voice::new(
             path,
@@ -262,7 +318,7 @@ mod tests {
             false,
             is_attack,
             Instant::now(),
-            Some(Arc::new(preloaded)),
+            Some(preloaded),
             &pool,
             None,
         )
@@ -323,5 +379,65 @@ mod tests {
             }
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn plays_the_same_when_compressed() {
+        // No loop, loops within a FLAC block and across blocks, and long ones
+        for (i, loop_info) in [
+            None,
+            Some((9_000, 9_100)),
+            Some((12_200, 12_400)),
+            Some((500, 39_000)),
+            Some((5_000, 39_000)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = write_wav(&format!("compressed{i}.wav"), loop_info);
+            let cache_path = path.with_extension("flac.bin");
+            let expected_attack = play(&path, TOTAL_FRAMES, true, 100_000);
+            let expected_release = play(&path, TOTAL_FRAMES, false, TOTAL_FRAMES);
+
+            // The second time, the sample comes from the cache file
+            for _ in 0..2 {
+                let sample = compress(&path, &cache_path);
+                assert!(sample.compressed().is_some());
+                assert!(cache_path.exists());
+                assert!(play_preloaded(&path, sample.clone(), true, 100_000) == expected_attack);
+                assert!(play_preloaded(&path, sample, false, usize::MAX / 2) == expected_release);
+            }
+            std::fs::remove_file(path).unwrap();
+            std::fs::remove_file(cache_path).unwrap();
+        }
+    }
+
+    #[test]
+    fn replaces_outdated_or_damaged_compressed_samples() {
+        let path = write_wav("replaced.wav", None);
+        let cache_path = path.with_extension("flac.bin");
+        compress(&path, &cache_path);
+
+        // Change the first sample and the length of the file
+        let mut file = std::fs::read(&path).unwrap();
+        file[44..46].copy_from_slice(&123i16.to_le_bytes());
+        file.push(0);
+        std::fs::write(&path, file).unwrap();
+        let expected = play(&path, TOTAL_FRAMES, false, TOTAL_FRAMES);
+        let sample = compress(&path, &cache_path);
+        assert!(play_preloaded(&path, sample, false, TOTAL_FRAMES) == expected);
+
+        let cache = std::fs::read(&cache_path).unwrap();
+        let mut changed = cache.clone();
+        let middle = cache.len() / 2;
+        changed[middle] ^= 1;
+        for damaged in [&changed, &cache[..middle], &cache[..3], b"some other file"] {
+            std::fs::write(&cache_path, damaged).unwrap();
+            let sample = compress(&path, &cache_path);
+            assert!(play_preloaded(&path, sample, false, TOTAL_FRAMES) == expected);
+            assert!(std::fs::read(&cache_path).unwrap() == cache);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(cache_path).unwrap();
     }
 }

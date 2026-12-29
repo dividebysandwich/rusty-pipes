@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "キャッシュからロード完了"
   progress_load_transients: "トランジェントをプリロード中"
   progress_load_ram: "サンプルをRAMにロード中"
+  progress_compress: "サンプルを圧縮中"
   progress_parse_ini: "GrandOrgue INI解析中"
   progress_parse_xml: "XML解析中"
   progress_assemble_organ: "オルガン構築中"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "バッファごとのオーディオフレーム数。高い値はノイズを減らしますが、レイテンシーが増加します。"
   tooltip_preload: "サンプルのプリロードに使用する最大RAM (GB単位)。値を高くすると、ディスクが残りのサンプルデータをストリーミングする余裕ができますが、RAMの使用量も増えます。SSDが遅い場合はこの値を増やしてください。"
   tooltip_precache: "これを有効にすると、すべてのサンプルをディスクからストリーミングする代わりにRAMに完全に読み込みます。"
+  tooltip_compress: "プリキャッシュしたサンプルを圧縮したままRAMに保持します。必要なメモリが大幅に減り、音は変わりません。初回の起動はサンプルを圧縮するため時間がかかります。"
   tooltip_convert: "これを有効にすると、すべてのサンプルを16ビットに変換してRAM使用量を削減します。"
   tooltip_tuning: "サンプルの元のチューニングを使用します。"
   
   chk_precache: "サンプルをプリキャッシュ"
+  chk_compress: "可逆圧縮"
   chk_convert: "16ビットに変換"
   chk_tuning: "元のチューニングを使用"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "音声バッファ:     %{val} frames"
   fmt_preload:     "最大サンプルRAM:  %{val} GB"
   fmt_precache:    "プリキャッシュ:   %{val}"
+  fmt_compress:    "可逆圧縮:         %{val}"
   fmt_convert:     "16bit変換:        %{val}"
   fmt_tuning:      "元の調律:         %{val}"
   fmt_lcd_config:  "LCD設定: %{count} ディスプレイ"

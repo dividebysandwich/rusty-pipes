@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Air a luchdachadh bhon tasgadan diosga"
   progress_load_transients: "A' ro-luchdachadh neo-bhuanan"
   progress_load_ram: "A' luchdachadh sampaill gu RAM"
+  progress_compress: "A' dùmhlachadh shampaill"
   progress_parse_ini: "A' parsadh GrandOrgue INI"
   progress_parse_xml: "A' parsadh XML"
   progress_assemble_organ: "A' co-chur oargan"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Àireamh de fhrèamaichean fuaime gach bufair. Lughdaichidh luachan àirde glitichean ach meudaichidh iad dàil."
   tooltip_preload: "An RAM as motha airson sampaill a ro-luchdachadh (ann an GB). Bheir luachan nas àirde barrachd ùine don diosc agad airson an còrr den dàta sampaill a shruthadh, ach cleachdaidh seo barrachd RAM cuideachd. Meudaich an luach seo ma tha SSD nas slaodaiche agad."
   tooltip_precache: "Cuir seo an comas gus gach sampall a luchdachadh gu tur gu RAM an àite a bhith gan sruthadh bhon diosg."
+  tooltip_compress: "Cumaidh seo na sampaill ro-thasgte dùmhlaichte san RAM. Feumaidh e mòran nas lugha de chuimhne agus chan atharraich e an fhuaim. Bheir a' chiad tòiseachadh nas fhaide oir feumar na sampaill a dhùmhlachadh."
   tooltip_convert: "Cuir seo an comas gus gach sampall a thionndadh gu 16-bit (sàbhaladh RAM)."
   tooltip_tuning: "Cleachd gleusadh tùsail nan sampaill."
   
   chk_precache: "Ro-tasgadan Sampaill"
+  chk_compress: "Dùmhlachadh gun chall"
   chk_convert: "Tionndaidh gu 16-bit"
   chk_tuning: "Cleachd Gleusadh Tùsail"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Bufair Fuaime:        %{val} frèamaichean"
   fmt_preload:     "RAM sampaill as motha:%{val} GB"
   fmt_precache:    "Ro-tasgadan:          %{val}"
+  fmt_compress:    "Dùmhlachadh:          %{val}"
   fmt_convert:     "Tionnd. gu 16-bit:    %{val}"
   fmt_tuning:      "Gleusadh Tùsail:      %{val}"
   fmt_lcd_config:  "Rèiteachadh LCD: %{count} taisbeanaidhean"

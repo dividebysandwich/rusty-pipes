@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Aus Festplatten-Cache geladen"
   progress_load_transients: "Transienten vorladen"
   progress_load_ram: "Lade Samples in RAM"
+  progress_compress: "Komprimiere Samples"
   progress_parse_ini: "Parse GrandOrgue INI"
   progress_parse_xml: "Parse XML"
   progress_assemble_organ: "Stelle Orgel zusammen"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Anzahl der Audio-Frames pro Puffer. Höhere Werte verringern Aussetzer, erhöhen aber die Latenz."
   tooltip_preload: "Maximales RAM für das Vorladen von Samples (in GB). Höhere Werte geben der Festplatte mehr Zeit, die restlichen Sample-Daten zu streamen, verbrauchen aber auch mehr RAM. Erhöhen Sie diesen Wert bei einer langsameren SSD."
   tooltip_precache: "Aktivieren, um alle Samples vollständig in den RAM zu laden, anstatt sie von der Festplatte zu streamen."
+  tooltip_compress: "Hält die in den RAM geladenen Samples komprimiert. Das braucht viel weniger Speicher und ändert den Klang nicht. Der erste Start dauert länger, weil die Samples komprimiert werden müssen."
   tooltip_convert: "Aktivieren, um alle Samples in 16-Bit umzuwandeln (spart RAM)."
   tooltip_tuning: "Verwendet die Originalstimmung der Samples."
   
   chk_precache: "Samples vollständig in RAM laden"
+  chk_compress: "Verlustfreie Komprimierung"
   chk_convert: "In 16-Bit konvertieren"
   chk_tuning: "Originalstimmung verwenden"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Audio-Puffer:     %{val} Frames"
   fmt_preload:     "Max. Sample-RAM:  %{val} GB"
   fmt_precache:    "RAM-Cache:        %{val}"
+  fmt_compress:    "Komprimierung:    %{val}"
   fmt_convert:     "16-Bit Konv.:     %{val}"
   fmt_tuning:      "Orig. Stimmung:   %{val}"
   fmt_lcd_config:  "LCD-Konfiguration: %{count} Displays"

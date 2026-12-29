@@ -1253,6 +1253,7 @@ struct ConfigAudioSettingsRequest {
     audio_buffer_frames: Option<usize>,
     max_ram_gb: Option<f32>,
     precache: Option<bool>,
+    compress_precache: Option<bool>,
     convert_to_16bit: Option<bool>,
     original_tuning: Option<bool>,
 }
@@ -1577,6 +1578,9 @@ async fn config_set_audio_settings(
     }
     if let Some(v) = body.precache {
         st.precache = v;
+    }
+    if let Some(v) = body.compress_precache {
+        st.compress_precache = v;
     }
     if let Some(v) = body.convert_to_16bit {
         st.convert_to_16bit = v;

@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "已從磁碟快取載入"
   progress_load_transients: "預載瞬態 (Transients)"
   progress_load_ram: "正在載入採樣到記憶體"
+  progress_compress: "正在壓縮採樣"
   progress_parse_ini: "解析 GrandOrgue INI"
   progress_parse_xml: "解析 XML"
   progress_assemble_organ: "組裝管風琴"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "每個緩衝區的音訊幀數。數值越高可減少卡頓，但會增加延遲。"
   tooltip_preload: "用於預先載入取樣的最大記憶體（以 GB 為單位）。較高的值可以讓磁碟有更多時間串流傳輸剩餘的取樣資料，但這也會佔用更多記憶體。若您使用較慢的 SSD，請增加此值。"
   tooltip_precache: "啟用此選項可將所有採樣完全載入到記憶體中，而不是從硬碟串流傳輸。"
+  tooltip_compress: "將預快取的採樣以壓縮形式保存在記憶體中。所需記憶體大幅減少，聲音不變。首次啟動需要壓縮採樣，因此耗時較長。"
   tooltip_convert: "啟用此選項可將所有採樣轉換為 16 位元，以節省記憶體。"
   tooltip_tuning: "使用採樣的原始音準/調律。"
   
   chk_precache: "預快取採樣 (RAM)"
+  chk_compress: "無損壓縮"
   chk_convert: "轉換為 16 位元"
   chk_tuning: "使用原始音準"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "音訊緩衝區:       %{val} 幀"
   fmt_preload:     "最大取樣記憶體:    %{val} GB"
   fmt_precache:    "預快取:           %{val}"
+  fmt_compress:    "無損壓縮:         %{val}"
   fmt_convert:     "轉換為 16 位元:   %{val}"
   fmt_tuning:      "原始音準:         %{val}"
   fmt_lcd_config:  "LCD 設定: %{count} 個顯示器"

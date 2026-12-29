@@ -55,12 +55,15 @@ enum SettingRow {
     AudioBuffer = 9,
     MaxRAMGB = 10,
     Precache = 11,
-    ConvertTo16Bit = 12,
-    OriginalTuning = 13,
-    LcdConfiguration = 14,
-    Start = 15,
-    Quit = 16,
+    CompressPrecache = 12,
+    ConvertTo16Bit = 13,
+    OriginalTuning = 14,
+    LcdConfiguration = 15,
+    Start = 16,
+    Quit = 17,
 }
+
+const SETTING_ROWS: usize = SettingRow::Quit as usize + 1;
 
 impl SettingRow {
     // The "Safe Helper"
@@ -78,11 +81,12 @@ impl SettingRow {
             9 => Some(Self::AudioBuffer),
             10 => Some(Self::MaxRAMGB),
             11 => Some(Self::Precache),
-            12 => Some(Self::ConvertTo16Bit),
-            13 => Some(Self::OriginalTuning),
-            14 => Some(Self::LcdConfiguration),
-            15 => Some(Self::Start),
-            16 => Some(Self::Quit),
+            12 => Some(Self::CompressPrecache),
+            13 => Some(Self::ConvertTo16Bit),
+            14 => Some(Self::OriginalTuning),
+            15 => Some(Self::LcdConfiguration),
+            16 => Some(Self::Start),
+            17 => Some(Self::Quit),
             _ => None,
         }
     }
@@ -136,6 +140,11 @@ fn get_item_display(idx: usize, state: &ConfigState) -> String {
         SettingRow::Precache => t!(
             "tui_config.fmt_precache",
             val = bool_to_str(settings.precache)
+        )
+        .to_string(),
+        SettingRow::CompressPrecache => t!(
+            "tui_config.fmt_compress",
+            val = bool_to_str(settings.compress_precache)
         )
         .to_string(),
         SettingRow::ConvertTo16Bit => t!(
@@ -294,11 +303,15 @@ pub fn run_config_ui(
                     match key.code {
                         KeyCode::Char('q') | KeyCode::Esc => break 'config_loop,
                         KeyCode::Down | KeyCode::Char('j') => {
-                            let i = state.list_state.selected().map_or(0, |i| (i + 1) % 17);
+                            let i = state.list_state.selected().map_or(0, |i| (i + 1) % SETTING_ROWS);
                             state.list_state.select(Some(i));
                         }
                         KeyCode::Up | KeyCode::Char('k') => {
-                            let i = state.list_state.selected().map_or(16, |i| (i + 16) % 17);
+                            let last = SETTING_ROWS - 1;
+                            let i = state
+                                .list_state
+                                .selected()
+                                .map_or(last, |i| (i + last) % SETTING_ROWS);
                             state.list_state.select(Some(i));
                         }
                         KeyCode::Enter => {
@@ -376,6 +389,12 @@ pub fn run_config_ui(
                                         state.config_state.settings.precache =
                                             !state.config_state.settings.precache
                                     }
+                                    SettingRow::CompressPrecache => {
+                                        if state.config_state.settings.precache {
+                                            state.config_state.settings.compress_precache =
+                                                !state.config_state.settings.compress_precache
+                                        }
+                                    }
                                     SettingRow::ConvertTo16Bit => {
                                         state.config_state.settings.convert_to_16bit =
                                             !state.config_state.settings.convert_to_16bit
@@ -415,6 +434,7 @@ pub fn run_config_ui(
                                                 audio_buffer_frames: s.audio_buffer_frames,
                                                 max_ram_gb: s.max_ram_gb,
                                                 precache: s.precache,
+                                                compress_precache: s.compress_precache,
                                                 convert_to_16bit: s.convert_to_16bit,
                                                 original_tuning: s.original_tuning,
                                                 midi_file: state.config_state.midi_file.clone(),
@@ -768,8 +788,7 @@ fn draw_config_ui(frame: &mut Frame, state: &mut TuiConfigState) {
     frame.render_widget(title_widget, main_layout[0]);
 
     // Build config items
-    let num_config_items = SettingRow::Quit as usize + 1;
-    let items: Vec<ListItem> = (0..num_config_items)
+    let items: Vec<ListItem> = (0..SETTING_ROWS)
         .map(|i| {
             let text = get_item_display(i, &state.config_state);
             let mut list_item = ListItem::new(text.clone());
@@ -786,6 +805,11 @@ fn draw_config_ui(frame: &mut Frame, state: &mut TuiConfigState) {
 
             // Style the Disabled RAM option
             if row == Some(SettingRow::MaxRAMGB) && state.config_state.settings.precache {
+                list_item = list_item.style(Style::default().fg(Color::DarkGray));
+            }
+
+            // Compression only applies to pre-cached samples
+            if row == Some(SettingRow::CompressPrecache) && !state.config_state.settings.precache {
                 list_item = list_item.style(Style::default().fg(Color::DarkGray));
             }
 

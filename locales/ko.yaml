@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "디스크 캐시에서 로드됨"
   progress_load_transients: "트랜지언트 프리로딩"
   progress_load_ram: "샘플을 RAM에 로드 중"
+  progress_compress: "샘플 압축 중"
   progress_parse_ini: "GrandOrgue INI 파싱"
   progress_parse_xml: "XML 파싱"
   progress_assemble_organ: "오르간 조립 중"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "버퍼당 오디오 프레임 수입니다. 값이 높으면 끊김은 줄지만 레이턴시가 증가합니다."
   tooltip_preload: "샘플 프리로딩에 사용할 최대 RAM(GB). 값이 높으면 디스크가 나머지 샘플 데이터를 스트리밍할 시간이 더 많아지지만, RAM도 더 많이 사용합니다. SSD가 느린 경우 이 값을 늘리십시오."
   tooltip_precache: "이 옵션을 켜면 디스크 스트리밍 대신 모든 샘플을 RAM에 완전히 로드합니다."
+  tooltip_compress: "프리캐시한 샘플을 RAM에 압축된 상태로 유지합니다. 메모리가 훨씬 적게 필요하며 소리는 변하지 않습니다. 첫 시작 시에는 샘플을 압축해야 하므로 시간이 더 걸립니다."
   tooltip_convert: "RAM 사용량을 줄이기 위해 모든 샘플을 16비트로 변환합니다."
   tooltip_tuning: "샘플의 원래 튜닝을 사용합니다."
   
   chk_precache: "샘플 프리캐시 (RAM 로드)"
+  chk_compress: "무손실 압축"
   chk_convert: "16비트로 변환"
   chk_tuning: "원래 튜닝 사용"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "오디오 버퍼:      %{val} 프레임"
   fmt_preload:     "최대 샘플 RAM:    %{val} GB"
   fmt_precache:    "프리캐시:         %{val}"
+  fmt_compress:    "무손실 압축:      %{val}"
   fmt_convert:     "16비트 변환:      %{val}"
   fmt_tuning:      "원래 튜닝:        %{val}"
   fmt_lcd_config:  "LCD 구성: %{count}개 디스플레이"

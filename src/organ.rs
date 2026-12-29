@@ -13,6 +13,7 @@ use crate::wav::read_sample_info;
 use crate::wav_converter;
 use crate::wav_converter::SampleMetadata;
 
+use crate::organ_flac::{self, FlacSample};
 use crate::organ_grandorgue;
 use crate::organ_hauptwerk;
 
@@ -105,10 +106,12 @@ const PRELOADED_CHANNELS: usize = 2;
 
 /// The part of a sample that is kept in memory, shared by all voices that play it.
 /// This is either the start of the sample or all of it.
-#[derive(Debug)]
 pub struct PreloadedSample {
     /// Interleaved samples
     data: Arc<Vec<f32>>,
+    /// The whole sample as FLAC, if `data` is only the start of it and the rest isn't
+    /// streamed from disk
+    compressed: Option<Arc<FlacSample>>,
     channels: usize,
     /// Length of the whole sample
     total_frames: usize,
@@ -125,10 +128,38 @@ impl PreloadedSample {
     ) -> Self {
         Self {
             data,
+            compressed: None,
             channels: channels.max(1),
             total_frames,
             loop_range: valid_loop_range(loop_info, total_frames),
         }
+    }
+
+    /// Creates a sample that is completely in memory, but only its start is uncompressed.
+    pub fn new_compressed(
+        head: Vec<f32>,
+        flac: Arc<FlacSample>,
+        total_frames: usize,
+        loop_info: Option<(u32, u32)>,
+    ) -> Self {
+        let mut sample = Self::new(Arc::new(head), PRELOADED_CHANNELS, total_frames, loop_info);
+        if !sample.is_complete(false) {
+            sample.compressed = Some(flac);
+        }
+        sample
+    }
+
+    pub fn compressed(&self) -> Option<&Arc<FlacSample>> {
+        self.compressed.as_ref()
+    }
+
+    pub fn loop_range(&self) -> Option<(usize, usize)> {
+        self.loop_range
+    }
+
+    /// Size in bytes
+    pub fn size_in_memory(&self) -> usize {
+        size_of_val(self.data.as_slice()) + self.compressed.as_ref().map_or(0, |c| c.size_in_memory())
     }
 
     pub fn frames_in_memory(&self) -> usize {
@@ -143,7 +174,7 @@ impl PreloadedSample {
         }
     }
 
-    /// True if the sample can be played without reading anything from disk.
+    /// True if the sample can be played without a loader thread.
     pub fn is_complete(&self, is_looping: bool) -> bool {
         self.frames_in_memory() >= self.end_frame(is_looping)
     }
@@ -193,6 +224,17 @@ impl PreloadedSample {
     }
 }
 
+impl std::fmt::Debug for PreloadedSample {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Leaves out the audio data
+        f.debug_struct("PreloadedSample")
+            .field("frames_in_memory", &self.frames_in_memory())
+            .field("total_frames", &self.total_frames)
+            .field("loop_range", &self.loop_range)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Converts loop points from a file to a range of frames, if they fit the sample.
 pub fn valid_loop_range(
     loop_info: Option<(u32, u32)>,
@@ -222,6 +264,7 @@ impl Organ {
         path: &Path,
         convert_to_16_bit: bool,
         pre_cache: bool,
+        compress_precache: bool,
         original_tuning: bool,
         target_sample_rate: u32,
         progress_tx: Option<mpsc::Sender<(f32, String)>>,
@@ -260,7 +303,13 @@ impl Organ {
             return Err(anyhow!("Unsupported organ file format: {:?}", path));
         };
 
-        if pre_cache {
+        if compress_precache && !pre_cache {
+            log::info!("[Organ] Compression is ignored, as pre-caching is off.");
+        }
+        if pre_cache && compress_precache {
+            log::info!("[Organ] Pre-caching compressed samples. This may take a moment...");
+            organ.precache_compressed(target_sample_rate, &progress_tx);
+        } else if pre_cache {
             log::info!("[Organ] Pre-caching mode enabled. This may take a moment...");
 
             // Initialize the caches
@@ -545,6 +594,7 @@ impl Organ {
 
             let sample = PreloadedSample {
                 data: Arc::new(samples),
+                compressed: None,
                 channels: PRELOADED_CHANNELS,
                 total_frames,
                 loop_range: (loop_start < loop_end).then_some((loop_start, loop_end)),
@@ -825,6 +875,26 @@ impl Organ {
     }
 
     /// Runs the pre-caching in parallel after the organ struct is built.
+    fn precache_compressed(
+        &mut self,
+        target_sample_rate: u32,
+        progress_tx: &Option<mpsc::Sender<(f32, String)>>,
+    ) {
+        let paths: Vec<PathBuf> = self.get_all_unique_sample_paths().into_iter().collect();
+        let cache_path = self
+            .get_transient_cache_path()
+            .map(|path| path.with_extension("flac.bin"))
+            .inspect_err(|e| log::warn!("[Cache] No place for compressed samples: {}", e))
+            .ok();
+        let samples = organ_flac::load_samples(
+            &paths,
+            target_sample_rate,
+            cache_path.as_deref(),
+            progress_tx,
+        );
+        self.assign_preloaded_samples(&samples);
+    }
+
     fn run_parallel_precache(
         &mut self,
         target_sample_rate: u32,
