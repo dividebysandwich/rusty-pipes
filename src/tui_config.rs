@@ -273,6 +273,10 @@ pub fn run_config_ui(
                 state.config_state = s.state.clone_snapshot();
                 last_seen_revision = s.revision;
             }
+            if s.poll_midi_ports() {
+                state.config_state = s.state.clone_snapshot();
+                last_seen_revision = s.revision;
+            }
         }
 
         terminal.draw(|f| draw_config_ui(f, &mut state))?;
@@ -394,20 +398,6 @@ pub fn run_config_ui(
                                                 Some(t!("config.warn_select_organ").to_string());
                                         } else {
                                             let s = &state.config_state.settings;
-                                            // Collect active devices
-                                            let mut active_devices = Vec::new();
-                                            for (port, name) in
-                                                &state.config_state.system_midi_ports
-                                            {
-                                                if let Some(cfg) =
-                                                    s.midi_devices.iter().find(|d| d.name == *name)
-                                                {
-                                                    if cfg.enabled {
-                                                        active_devices
-                                                            .push((port.clone(), cfg.clone()));
-                                                    }
-                                                }
-                                            }
                                             final_config = Some(RuntimeConfig {
                                                 organ_file: s.organ_file.clone().unwrap(),
                                                 ir_file: s.ir_file.clone(),
@@ -418,7 +408,7 @@ pub fn run_config_ui(
                                                 convert_to_16bit: s.convert_to_16bit,
                                                 original_tuning: s.original_tuning,
                                                 midi_file: state.config_state.midi_file.clone(),
-                                                active_midi_devices: active_devices,
+                                                midi_devices: s.midi_devices.clone(),
                                                 gain: s.gain,
                                                 polyphony: s.polyphony,
                                                 max_new_voices_per_block: s

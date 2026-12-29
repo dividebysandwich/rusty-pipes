@@ -281,6 +281,8 @@ impl App for ConfigApp {
             return;
         }
 
+        shared_guard.poll_midi_ports();
+
         // --- Detect external mutations and sync mirrored indices ---
         if shared_guard.revision != self.last_seen_revision {
             self.sync_from_shared(&shared_guard.state);
@@ -700,15 +702,6 @@ impl App for ConfigApp {
 /// Construct a RuntimeConfig from the current shared state. Used by both
 /// the local Start button and the web /config/start endpoint (via main.rs).
 pub fn build_runtime_config(state: &ConfigState) -> RuntimeConfig {
-    let mut active_devices = Vec::new();
-    for (port, name) in &state.system_midi_ports {
-        if let Some(cfg) = state.settings.midi_devices.iter().find(|d| d.name == *name) {
-            if cfg.enabled {
-                active_devices.push((port.clone(), cfg.clone()));
-            }
-        }
-    }
-
     RuntimeConfig {
         organ_file: state.settings.organ_file.clone().unwrap_or_default(),
         ir_file: state.settings.ir_file.clone(),
@@ -719,7 +712,7 @@ pub fn build_runtime_config(state: &ConfigState) -> RuntimeConfig {
         convert_to_16bit: state.settings.convert_to_16bit,
         original_tuning: state.settings.original_tuning,
         midi_file: state.midi_file.clone(),
-        active_midi_devices: active_devices,
+        midi_devices: state.settings.midi_devices.clone(),
         gain: state.settings.gain,
         polyphony: state.settings.polyphony,
         max_new_voices_per_block: state.settings.max_new_voices_per_block,

@@ -34,6 +34,7 @@ mod input;
 mod loading_ui;
 mod midi;
 mod midi_control;
+mod midi_devices;
 mod midi_recorder;
 mod organ;
 mod organ_grandorgue;
@@ -51,9 +52,10 @@ mod wav;
 mod wav_converter;
 
 use app::{AppMessage, TuiMessage};
-use app_state::{AppState, connect_to_midi};
+use app_state::AppState;
 use config::{AppSettings, ConfigShared, ConfigState, MidiDeviceConfig, RuntimeConfig};
 use input::KeyboardLayout;
+use midi_devices::MidiDeviceWatcher;
 use organ::Organ;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -326,29 +328,6 @@ fn main() -> Result<()> {
 
     let config_result = if args.auto_start {
         // Create a RuntimeConfig directly from the merged settings
-        let mut active_midi_devices = Vec::new();
-        
-        // Use the midi_input_arc to find ports for enabled devices
-        if let Some(ref mi) = *midi_input_arc.lock().unwrap() {
-            // Get the list of actual port handles from the MIDI library
-            let available_ports = mi.ports(); 
-            
-            for dev_cfg in &settings.midi_devices {
-                if dev_cfg.enabled {
-                    // Look for a port handle that matches the saved device name
-                    for port in &available_ports {
-                        if let Ok(name) = mi.port_name(port) {
-                            if name == dev_cfg.name {
-                                // Push the actual Port object, not the index
-                                active_midi_devices.push((port.clone(), dev_cfg.clone()));
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         Ok(Some(RuntimeConfig {
             organ_file: settings.organ_file.clone().unwrap_or_default(),
             ir_file: settings.ir_file.clone(),
@@ -358,7 +337,7 @@ fn main() -> Result<()> {
             precache: settings.precache,
             convert_to_16bit: settings.convert_to_16bit,
             original_tuning: settings.original_tuning,
-            active_midi_devices,
+            midi_devices: settings.midi_devices.clone(),
             gain: settings.gain,
             polyphony: settings.polyphony,
             max_new_voices_per_block: settings.max_new_voices_per_block,
@@ -441,14 +420,6 @@ fn main() -> Result<()> {
     }
 
     // --- Save Final Settings (excluding runtime options) ---
-    // We reconstruct the midi_devices list based on the active connections + config logic.
-    // Note: This simple approach saves the state of devices that were active/configured in this session.
-    let devices_to_save: Vec<MidiDeviceConfig> = config
-        .active_midi_devices
-        .iter()
-        .map(|(_, cfg)| cfg.clone())
-        .collect();
-
     let settings_to_save = AppSettings {
         organ_file: Some(config.organ_file.clone()),
         ir_file: config.ir_file.clone(),
@@ -458,7 +429,8 @@ fn main() -> Result<()> {
         precache: config.precache,
         convert_to_16bit: config.convert_to_16bit,
         original_tuning: config.original_tuning,
-        midi_devices: devices_to_save,
+        // Includes devices that aren't connected right now, so they aren't forgotten
+        midi_devices: config.midi_devices.clone(),
         gain: config.gain,
         polyphony: config.polyphony,
         max_new_voices_per_block: config.max_new_voices_per_block,
@@ -726,20 +698,6 @@ fn main() -> Result<()> {
         {
             let mut state = app_state.lock().unwrap();
 
-            // Auto-connect to all outputs that match enabled input devices
-            for (_, device_config) in &config.active_midi_devices {
-                if let Ok(conn) = midi::connect_midi_out(&device_config.name) {
-                    log::info!("Auto-connected to MIDI Output: {}", device_config.name);
-                    state.midi_out.push(conn);
-                } else {
-                    // It's normal for some devices to be input-only
-                    log::debug!(
-                        "Could not connect to MIDI Output for {}",
-                        device_config.name
-                    );
-                }
-            }
-
             state.lcd_displays = config.lcd_displays.clone();
             state.refresh_lcds();
         }
@@ -854,57 +812,24 @@ fn main() -> Result<()> {
             midi::play_midi_file(path, tui_tx.clone(), stop_signal)?;
         }
 
-        // We store multiple connections to keep them alive
-        let mut midi_connections = Vec::new();
-
-        // Iterate over the configured MIDI devices
-        if !config.active_midi_devices.is_empty() {
-            for (port, dev_config) in &config.active_midi_devices {
-                log::info!("Connecting to MIDI Device: {}", dev_config.name);
-                let client_name = format!("Rusty Pipes - {}", dev_config.name);
-
-                // Create a new client for each connection (midir consumes the client on connect)
-                match MidiInput::new(&client_name) {
-                    Ok(client) => {
-                        if tui_mode {
-                            println!("{}", t!("main.connecting_midi", name = dev_config.name));
-                        }
-
-                        match connect_to_midi(
-                            client,
-                            port,
-                            &dev_config.name,
-                            &tui_tx,
-                            dev_config.clone(),
-                            Arc::clone(&shared_midi_recorder),
-                        ) {
-                            Ok(conn) => {
-                                midi_connections.push(conn);
-                                app_state
-                                    .lock()
-                                    .unwrap()
-                                    .add_midi_log(format!("Connected: {}", dev_config.name));
-                            }
-                            Err(e) => {
-                                log::error!("Failed to connect to {}: {}", dev_config.name, e);
-                                app_state.lock().unwrap().add_midi_log(
-                                    t!("errors.midi_connect_fail", name = dev_config.name, err = e)
-                                        .to_string(),
-                                );
-                            }
-                        }
-                    }
-                    Err(e) => log::error!(
-                        "Failed to create MIDI client for {}: {}",
-                        dev_config.name,
-                        e
-                    ),
-                }
+        // Connects the enabled devices now or as soon as they are switched on
+        if tui_mode {
+            let mut enabled_devices = config.midi_devices.iter().filter(|d| d.enabled).peekable();
+            if enabled_devices.peek().is_none() {
+                println!("{}", t!("main.no_midi_devices"));
             }
-            log::info!("MIDI initialization complete.");
-        } else if tui_mode {
-            println!("{}", t!("main.no_midi_devices"));
+            for device in enabled_devices {
+                println!("{}", t!("main.connecting_midi", name = device.name));
+            }
         }
+        let midi_device_watcher = MidiDeviceWatcher::start(
+            config.midi_devices.clone(),
+            tui_tx.clone(),
+            Arc::clone(&app_state),
+            Arc::clone(&shared_midi_recorder),
+        )
+        .inspect_err(|e| log::error!("Failed to initialize MIDI: {}", e))
+        .ok();
 
         // --- Run the TUI or GUI on the main thread ---
         let loop_action = if tui_mode {
@@ -921,7 +846,6 @@ fn main() -> Result<()> {
                 tui_tx,
                 Arc::clone(&app_state),
                 organ,
-                midi_connections, // Pass the Vector of connections
                 gui_ctx_tx,
                 reverb_files,
                 config.ir_file.clone(),
@@ -932,6 +856,7 @@ fn main() -> Result<()> {
         };
 
         gui_is_running.store(false, Ordering::SeqCst);
+        drop(midi_device_watcher);
 
         match loop_action {
             app::MainLoopAction::ReloadOrgan { file } => {

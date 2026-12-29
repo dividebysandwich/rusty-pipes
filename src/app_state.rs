@@ -123,7 +123,8 @@ pub struct AppState {
     pub last_sysex: Option<Vec<u8>>, // Kept for legacy compatibility if needed, but MidiEventSpec::SysEx covers this
 
     // LCD / MIDI Out
-    pub midi_out: Vec<MidiOutputConnection>,
+    /// Open outputs with the name of their device
+    pub midi_out: Vec<(String, MidiOutputConnection)>,
     pub lcd_displays: Vec<LcdDisplayConfig>,
 
     /// Active MIDI-learn session initiated from the web UI. The REST poll
@@ -337,7 +338,7 @@ impl AppState {
             };
 
             // Send to ALL connected value outputs
-            for conn in &mut self.midi_out {
+            for (_, conn) in &mut self.midi_out {
                 midi::send_lcd_sysex(
                     conn,
                     display.id,

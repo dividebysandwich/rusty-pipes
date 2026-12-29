@@ -1,7 +1,6 @@
 use anyhow::Result;
 use eframe::{App, Frame, egui};
 use egui::{Stroke, UiBuilder};
-use midir::MidiInputConnection;
 use rust_i18n::t;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -27,9 +26,6 @@ pub struct EguiApp {
     app_state: Arc<Mutex<AppState>>,
     audio_tx: Sender<AppMessage>,
     tui_tx: Sender<TuiMessage>,
-
-    // Need to hold the connection to keep it alive
-    _midi_connection: Vec<MidiInputConnection<()>>,
 
     // --- GUI-specific state ---
     selected_stop_index: Option<usize>,
@@ -57,7 +53,6 @@ pub fn run_gui_loop(
     tui_tx: Sender<TuiMessage>,
     app_state: Arc<Mutex<AppState>>,
     organ: Arc<Organ>,
-    midi_connection: Vec<MidiInputConnection<()>>,
     gui_ctx_tx: Sender<egui::Context>,
     reverb_files: Vec<(String, PathBuf)>,
     initial_ir_file: Option<PathBuf>,
@@ -86,7 +81,6 @@ pub fn run_gui_loop(
         app_state,
         audio_tx,
         tui_tx,
-        _midi_connection: midi_connection, // Store the connection
         selected_stop_index,
         stop_list_scroll_offset: 0.0,
         selection_changed_by_key: false,
