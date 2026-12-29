@@ -21,6 +21,9 @@ impl OrganLibrary {
     pub fn register(&mut self, path: &Path) -> String {
         self.add_missing_ids();
 
+        // The library has to work from every directory
+        let path = &std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+
         let same_file = |a: &Path, b: &Path| {
             a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
         };
@@ -36,12 +39,12 @@ impl OrganLibrary {
             .filter(|o| o.path.file_name() == path.file_name() && !o.path.exists());
         if let (Some(organ), None) = (moved.next(), moved.next()) {
             log::info!("Organ '{}' was moved to {:?}", organ.name, path);
-            organ.path = path.to_path_buf();
+            organ.path = path.clone();
             return organ.id.clone();
         }
 
         let name = self.unused_name(path);
-        self.add(name, path.to_path_buf()).id.clone()
+        self.add(name, path.clone()).id.clone()
     }
 
     /// Libraries saved by older versions have no IDs.
@@ -166,6 +169,15 @@ mod tests {
                 ("Friesach (Hauptwerk)", "friesach-hauptwerk")
             ]
         );
+    }
+
+    #[test]
+    fn relative_paths_are_saved_as_absolute_ones() {
+        let mut library = OrganLibrary::default();
+        assert_eq!(library.register(Path::new("Test.organ")), "test");
+        assert!(library.organs[0].path.is_absolute());
+        assert_eq!(library.register(Path::new("Test.organ")), "test");
+        assert_eq!(library.organs.len(), 1);
     }
 
     #[test]
