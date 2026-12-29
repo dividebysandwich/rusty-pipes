@@ -20,6 +20,7 @@ use crate::config::{
     load_organ_library,
 };
 use crate::gui_config::build_runtime_config;
+use crate::organ_library::update_organ_library;
 
 /// A handle that controls the lifecycle of the API Server.
 /// When this struct is dropped, the server shuts down and the background thread exits.
@@ -1823,26 +1824,21 @@ async fn config_add_organ(
     if !path.exists() || !path.is_file() {
         return HttpResponse::BadRequest().body("File not found");
     }
-    let mut library = match load_organ_library() {
-        Ok(l) => l,
+    let name = body.name.clone().filter(|s| !s.trim().is_empty());
+    let added = update_organ_library(|library| {
+        if library.find(&path).is_some() {
+            return false;
+        }
+        let id = library.register(&path);
+        if let (Some(name), Some(organ)) = (name, library.organs.iter_mut().find(|o| o.id == id)) {
+            organ.name = name;
+        }
+        true
+    });
+    match added {
+        Ok(true) => {}
+        Ok(false) => return HttpResponse::Conflict().body("Organ already in library"),
         Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
-    };
-    if library.organs.iter().any(|o| o.path == path) {
-        return HttpResponse::Conflict().body("Organ already in library");
-    }
-    let name = body
-        .name
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            path.file_stem()
-                .and_then(|s| s.to_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| path.to_string_lossy().to_string())
-        });
-    library.add(name, path);
-    if let Err(e) = config::save_organ_library(&library) {
-        return HttpResponse::InternalServerError().body(e.to_string());
     }
     broadcast(&data, WsMessage::Refetch);
     HttpResponse::Ok().json(serde_json::json!({"status": "ok"}))
@@ -1853,17 +1849,15 @@ async fn config_remove_organ(
     data: web::Data<ApiData>,
 ) -> impl Responder {
     let path = PathBuf::from(&body.path);
-    let mut library = match load_organ_library() {
-        Ok(l) => l,
+    let removed = update_organ_library(|library| {
+        let id = library.organs.iter().find(|o| o.path == path)?.id.clone();
+        library.remove(&id);
+        Some(())
+    });
+    match removed {
+        Ok(Some(())) => {}
+        Ok(None) => return HttpResponse::NotFound().body("Organ not found in library"),
         Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
-    };
-    let before = library.organs.len();
-    library.organs.retain(|o| o.path != path);
-    if library.organs.len() == before {
-        return HttpResponse::NotFound().body("Organ not found in library");
-    }
-    if let Err(e) = config::save_organ_library(&library) {
-        return HttpResponse::InternalServerError().body(e.to_string());
     }
     // If we're in config mode and the removed organ was the selection,
     // clear it so the user has to make a fresh choice.

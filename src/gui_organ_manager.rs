@@ -1,6 +1,7 @@
 use crate::app::MainLoopAction;
 use crate::app_state::AppState;
-use crate::config::{MidiEventSpec, OrganLibrary, load_organ_library, save_organ_library};
+use crate::config::{MidiEventSpec, OrganLibrary, load_organ_library};
+use crate::organ_library::update_organ_library;
 use eframe::egui;
 use rust_i18n::t;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ pub struct OrganManagerUi {
     new_organ_path: Option<PathBuf>,
 
     // For MIDI learning
-    learning_index: Option<usize>,
+    learning_id: Option<String>,
     last_learn_interaction: Instant,
 }
 
@@ -26,7 +27,7 @@ impl OrganManagerUi {
             visible: false,
             library,
             new_organ_path: None,
-            learning_index: None,
+            learning_id: None,
             last_learn_interaction: Instant::now(),
         }
     }
@@ -39,6 +40,18 @@ impl OrganManagerUi {
         self.visible = true;
     }
 
+    /// Changes the saved library and shows the result.
+    fn change_library(&mut self, change: impl FnOnce(&mut OrganLibrary)) {
+        let result = update_organ_library(|library| {
+            change(library);
+            library.clone()
+        });
+        match result {
+            Ok(library) => self.library = library,
+            Err(e) => log::error!("Failed to update the organ library: {}", e),
+        }
+    }
+
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -48,7 +61,7 @@ impl OrganManagerUi {
         let mut open = self.visible;
 
         // Check if we learned something recently
-        if self.learning_index.is_some() {
+        if self.learning_id.is_some() {
             let state = app_state.lock().unwrap();
             if let Some((event, time)) = &state.last_midi_event_received {
                 if *time > self.last_learn_interaction {
@@ -69,8 +82,8 @@ impl OrganManagerUi {
                 ui.add_space(10.0);
 
                 // --- List of Organs ---
-                let mut remove_index = None;
-                let mut dirty = false;
+                let mut remove_id = None;
+                let mut clear_id = None;
 
                 egui::ScrollArea::vertical()
                     .max_height(300.0)
@@ -79,7 +92,7 @@ impl OrganManagerUi {
                             .striped(true)
                             .num_columns(3)
                             .show(ui, |ui| {
-                                for (i, organ) in self.library.organs.iter_mut().enumerate() {
+                                for organ in &self.library.organs {
                                     ui.label(&organ.name);
                                     ui.label(
                                         organ
@@ -102,7 +115,7 @@ impl OrganManagerUi {
 
                                         // Remove Button
                                         if ui.button("❌").clicked() {
-                                            remove_index = Some(i);
+                                            remove_id = Some(organ.id.clone());
                                         }
                                     });
                                     ui.end_row();
@@ -117,8 +130,8 @@ impl OrganManagerUi {
 
                                         ui.label(format!("Trigger: {}", trigger_str));
 
-                                        if let Some(learn_idx) = self.learning_index {
-                                            if learn_idx == i {
+                                        if let Some(learning_id) = &self.learning_id {
+                                            if *learning_id == organ.id {
                                                 ui.add(
                                                     egui::Button::new(t!(
                                                         "midi_learn.status_listening"
@@ -133,15 +146,14 @@ impl OrganManagerUi {
                                             }
                                         } else {
                                             if ui.button(t!("midi_learn.btn_learn")).clicked() {
-                                                self.learning_index = Some(i);
+                                                self.learning_id = Some(organ.id.clone());
                                                 self.last_learn_interaction = Instant::now();
                                             }
                                         }
 
                                         if organ.activation_trigger.is_some() {
                                             if ui.button(t!("midi_learn.btn_clear")).clicked() {
-                                                organ.activation_trigger = None;
-                                                dirty = true;
+                                                clear_id = Some(organ.id.clone());
                                             }
                                         }
                                     });
@@ -150,15 +162,11 @@ impl OrganManagerUi {
                             });
                     });
 
-                if let Some(i) = remove_index {
-                    self.library.organs.remove(i);
-                    dirty = true;
+                if let Some(id) = remove_id {
+                    self.change_library(|library| library.remove(&id));
                 }
-
-                if dirty {
-                    if let Err(e) = save_organ_library(&self.library) {
-                        log::error!("Failed to save organ library: {}", e);
-                    }
+                if let Some(id) = clear_id {
+                    self.change_library(|library| library.set_trigger(&id, None));
                 }
 
                 ui.separator();
@@ -172,16 +180,9 @@ impl OrganManagerUi {
                         )
                         .pick_file()
                     {
-                        // Guess a name
-                        let name = path
-                            .file_stem()
-                            .map(|s| s.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "Unknown Organ".to_string());
-
-                        self.library.add(name, path);
-                        if let Err(e) = save_organ_library(&self.library) {
-                            log::error!("Failed to save organ library: {}", e);
-                        }
+                        self.change_library(|library| {
+                            library.register(&path);
+                        });
                     }
                 }
             });
@@ -190,16 +191,12 @@ impl OrganManagerUi {
     }
 
     pub fn is_learning(&self) -> bool {
-        self.learning_index.is_some()
+        self.learning_id.is_some()
     }
 
     pub fn handle_learning(&mut self, event: MidiEventSpec) {
-        if let Some(idx) = self.learning_index {
-            if let Some(organ) = self.library.organs.get_mut(idx) {
-                organ.activation_trigger = Some(event);
-                let _ = save_organ_library(&self.library);
-            }
-            self.learning_index = None;
+        if let Some(id) = self.learning_id.take() {
+            self.change_library(|library| library.set_trigger(&id, Some(event)));
         }
     }
 

@@ -174,6 +174,12 @@ pub fn get_preset_file_path() -> PathBuf {
     preset_dir.join(PRESET_FILE_NAME)
 }
 
+/// Presets of older versions are saved under the name of the organ. The prefix
+/// makes sure that an ID is never mistaken for a name.
+fn get_preset_key(organ_id: &str) -> String {
+    format!("id:{}", organ_id)
+}
+
 fn format_mm_ss(total_seconds: u32) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
@@ -246,8 +252,8 @@ impl AppState {
     pub fn restore_organ_state(&mut self, audio_tx: &Sender<AppMessage>) -> Result<()> {
         let saved = OrganState::load(&OrganState::get_file_path(&self.organ_id));
         for stop in &saved.stops {
-            let Some(index) = stop.find_in(&self.organ) else {
-                log::warn!("Saved stop '{}' no longer exists", stop.name);
+            let Some(index) = stop.find_in(&self.organ, saved.stop_count) else {
+                log::warn!("Could not find the saved stop '{}'", stop.name);
                 continue;
             };
             for &channel in stop.channels.iter().filter(|&&channel| channel < 16) {
@@ -278,6 +284,7 @@ impl AppState {
             .collect();
         stops.sort_by_key(|stop| stop.index);
         let _ = self.organ_state_tx.send(OrganState {
+            stop_count: self.organ.stops.len(),
             stops,
             tremulants: self.active_tremulants.clone(),
         });
@@ -439,7 +446,7 @@ impl AppState {
             .and_then(|config: PresetConfig| {
                 // Find the presets for this organ
                 config
-                    .get(organ_id)
+                    .get(&get_preset_key(organ_id))
                     .or_else(|| config.get(organ_name))
                     .cloned()
             })
@@ -451,7 +458,7 @@ impl AppState {
     /// block the audio thread, REST handlers, or the UI.
     fn save_all_presets_to_file(&self) -> Result<()> {
         let preset_path = get_preset_file_path();
-        let organ_id = self.organ_id.clone();
+        let preset_key = get_preset_key(&self.organ_id);
         let presets = self.presets.clone();
 
         std::thread::spawn(move || {
@@ -462,7 +469,7 @@ impl AppState {
                 })
                 .unwrap_or_default();
 
-            config.insert(organ_id, presets);
+            config.insert(preset_key, presets);
 
             let result = File::create(&preset_path).and_then(|f| {
                 serde_json::to_writer_pretty(BufWriter::new(f), &config)

@@ -58,10 +58,12 @@ impl MidiControlMap {
         let config_path = confy::get_configuration_file_path("rusty-pipes", "settings")
             .expect("Could not get configuration file path");
         let parent = config_path.parent().expect("Could not get config parent");
-        parent.join(format!("{}.midi_map.json", organ_id))
+        parent.join(format!("{}.midi.json", organ_id))
     }
 
-    /// Older versions used the name of the organ instead of its ID.
+    /// Older versions used the name of the organ instead of its ID, and another
+    /// extension. That one isn't written anymore, because an ID can only differ
+    /// from a name by its case, which some file systems ignore.
     pub fn load(organ_id: &str, organ_name: &str) -> Self {
         let mut path = Self::get_file_path(organ_id);
         if !path.exists() {
@@ -69,7 +71,7 @@ impl MidiControlMap {
                 .chars()
                 .map(|x| if x.is_alphanumeric() { x } else { '_' })
                 .collect();
-            path = Self::get_file_path(&safe_name);
+            path.set_file_name(format!("{}.midi_map.json", safe_name));
         }
         if path.exists() {
             if let Ok(file) = File::open(&path) {

@@ -1,6 +1,7 @@
 use crate::app::MainLoopAction;
 use crate::app_state::AppState;
-use crate::config::{OrganLibrary, load_organ_library, save_organ_library};
+use crate::config::{OrganLibrary, load_organ_library};
+use crate::organ_library::update_organ_library;
 use crate::tui_filepicker::run_file_picker;
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -45,6 +46,26 @@ impl OrganManagerTuiState {
         }
     }
 
+    /// Changes the saved library and shows the result.
+    fn change_library(&mut self, change: impl FnOnce(&mut OrganLibrary)) {
+        let result = update_organ_library(|library| {
+            change(library);
+            library.clone()
+        });
+        match result {
+            Ok(library) => self.library = library,
+            Err(e) => log::error!("Failed to update the organ library: {}", e),
+        }
+    }
+
+    fn get_id(&self, index: usize) -> String {
+        self.library
+            .organs
+            .get(index)
+            .map(|organ| organ.id.clone())
+            .unwrap_or_default()
+    }
+
     pub fn navigation_up(&mut self) {
         if self.library.organs.is_empty() {
             return;
@@ -81,10 +102,8 @@ impl OrganManagerTuiState {
         if let Some(remove_idx) = self.confirm_remove_index {
             match key {
                 KeyCode::Char('y') | KeyCode::Enter => {
-                    self.library.organs.remove(remove_idx);
-                    if let Err(e) = save_organ_library(&self.library) {
-                        log::error!("Failed to save organ library: {}", e);
-                    }
+                    let id = self.get_id(remove_idx);
+                    self.change_library(|library| library.remove(&id));
                     // Adjust selection
                     if self.library.organs.is_empty() {
                         self.list_state.select(None);
@@ -138,18 +157,11 @@ impl OrganManagerTuiState {
                     &["organ", "json", "xml", "Organ_Hauptwerk_xml"],
                 ) {
                     Ok(Some(path)) => {
-                        // Guess name
-                        let name = path
-                            .file_stem()
-                            .map(|s| s.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "Unknown Organ".to_string());
-
-                        self.library.add(name, path);
-                        if let Err(e) = save_organ_library(&self.library) {
-                            log::error!("Failed to save organ library: {}", e);
-                        }
+                        let mut id = String::new();
+                        self.change_library(|library| id = library.register(&path));
                         // Select the new one
-                        self.list_state.select(Some(self.library.organs.len() - 1));
+                        let index = self.library.organs.iter().position(|o| o.id == id);
+                        self.list_state.select(index.or(self.list_state.selected()));
                     }
                     Ok(None) => {} // Cancelled
                     Err(e) => {
@@ -176,12 +188,8 @@ impl OrganManagerTuiState {
             // Clear Trigger
             KeyCode::Char('c') => {
                 if let Some(idx) = self.list_state.selected() {
-                    if let Some(organ) = self.library.organs.get_mut(idx) {
-                        organ.activation_trigger = None;
-                        if let Err(e) = save_organ_library(&self.library) {
-                            log::error!("Failed to save organ library: {}", e);
-                        }
-                    }
+                    let id = self.get_id(idx);
+                    self.change_library(|library| library.set_trigger(&id, None));
                 }
             }
 
@@ -200,12 +208,8 @@ impl OrganManagerTuiState {
                     let event_clone = event.clone();
                     drop(state); // Drop lock before mutating self (though self isn't locked, but good practice)
 
-                    if let Some(organ) = self.library.organs.get_mut(idx) {
-                        organ.activation_trigger = Some(event_clone);
-                        if let Err(e) = save_organ_library(&self.library) {
-                            log::error!("Failed to save organ library: {}", e);
-                        }
-                    }
+                    let id = self.get_id(idx);
+                    self.change_library(|library| library.set_trigger(&id, Some(event_clone)));
                     self.learning_index = None;
                 }
             }

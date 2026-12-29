@@ -286,6 +286,9 @@ pub struct OrganProfile {
     pub id: String,
     pub name: String,
     pub path: PathBuf,
+    /// Size of the definition file, to recognise it after it was moved.
+    #[serde(default)]
+    pub definition_size: u64,
     /// MIDI SysEx command bytes that trigger loading this organ.
     /// We use a hex string for easier JSON editing/viewing, but store as Vec codes in runtime if needed.
     #[serde(default)]
@@ -295,6 +298,9 @@ pub struct OrganProfile {
 #[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
 pub struct OrganLibrary {
     pub organs: Vec<OrganProfile>,
+    /// Organs that were removed. Their IDs must not be used for other organs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<OrganProfile>,
 }
 
 pub fn load_organ_library() -> Result<OrganLibrary> {

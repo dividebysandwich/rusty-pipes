@@ -779,9 +779,24 @@ fn main() -> Result<()> {
         let thread_handle = thread::spawn(move || {
             log::info!("MIDI logic thread started.");
             let mut egui_ctx: Option<egui::Context> = None;
+            let mut close_requested = false;
 
             // This is a blocking loop, it waits for messages from either the MIDI callback or the file player.
             while !logic_stop_clone.load(Ordering::Relaxed) {
+                if egui_ctx.is_none() {
+                    if let Ok(ctx) = gui_ctx_rx.try_recv() {
+                        egui_ctx = Some(ctx);
+                    }
+                }
+                if close_requested {
+                    // The window may not exist yet when the request arrives
+                    if let Some(ctx) = &egui_ctx {
+                        // This closes the window, causing run_gui_loop to return in the main thread
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        close_requested = false;
+                    }
+                }
+
                 // Use recv_timeout instead of recv
                 // This wakes up every 250ms to check the while-loop condition (stop_signal)
                 match tui_rx.recv_timeout(std::time::Duration::from_millis(250)) {
@@ -791,20 +806,11 @@ fn main() -> Result<()> {
                             break;
                         }
 
-                        if egui_ctx.is_none() {
-                            if let Ok(ctx) = gui_ctx_rx.try_recv() {
-                                egui_ctx = Some(ctx);
-                            }
-                        }
-
                         if let TuiMessage::ForceClose = msg {
                             log::info!("Received ForceClose request. Closing the UI.");
                             // This alone ends the TUI
                             gui_running_clone.store(false, Ordering::SeqCst);
-                            if let Some(ctx) = &egui_ctx {
-                                // This closes the window, causing run_gui_loop to return in the main thread
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
+                            close_requested = true;
                             continue; // Skip passing this to app_state
                         }
 

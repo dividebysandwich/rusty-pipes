@@ -1,50 +1,72 @@
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
+use std::sync::Mutex;
 
-use crate::config::{OrganLibrary, OrganProfile, load_organ_library, save_organ_library};
+use anyhow::Result;
+
+use crate::config::{
+    MidiEventSpec, OrganLibrary, OrganProfile, load_organ_library, save_organ_library,
+};
+
+/// Held while the library file is read, changed and written.
+static LIBRARY_LOCK: Mutex<()> = Mutex::new(());
 
 impl OrganLibrary {
-    /// Adds an organ with a new, unique ID.
-    pub fn add(&mut self, name: String, path: PathBuf) -> &OrganProfile {
-        let id = self.unused_id(&name);
-        self.organs.push(OrganProfile {
-            id,
-            name,
-            path,
-            activation_trigger: None,
-        });
-        &self.organs[self.organs.len() - 1]
+    /// Finds an organ by its definition file. Names are not unique.
+    pub fn find(&self, path: &Path) -> Option<&OrganProfile> {
+        self.organs.iter().find(|o| is_same_file(&o.path, path))
     }
 
     /// Returns the ID of the organ with this definition file. Organs that aren't
-    /// in the library yet are added. An organ is recognised by its path, because
-    /// different organs can have the same name.
+    /// in the library yet are added. Those that were removed get their old ID back.
     pub fn register(&mut self, path: &Path) -> String {
         self.add_missing_ids();
 
         // The library has to work from every directory
         let path = &std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let size = fs::metadata(path).map_or(0, |m| m.len());
 
-        let same_file = |a: &Path, b: &Path| {
-            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        if let Some(organ) = find_known(&mut self.organs, path, size) {
+            organ.definition_size = size;
+            return organ.id.clone();
+        }
+
+        let removed = find_known(&mut self.removed, path, size).cloned();
+        let organ = if let Some(organ) = removed {
+            self.removed.retain(|o| o.id != organ.id);
+            OrganProfile {
+                definition_size: size,
+                ..organ
+            }
+        } else {
+            let name = self.unused_name(path);
+            OrganProfile {
+                id: self.unused_id(&name),
+                name,
+                path: path.clone(),
+                definition_size: size,
+                activation_trigger: None,
+            }
         };
-        if let Some(organ) = self.organs.iter().find(|o| same_file(&o.path, path)) {
-            return organ.id.clone();
-        }
+        let id = organ.id.clone();
+        self.organs.push(organ);
+        id
+    }
 
-        // The file was moved if it is gone from its old place. If there are
-        // several candidates we can't know which one it was.
-        let mut moved = self
-            .organs
-            .iter_mut()
-            .filter(|o| o.path.file_name() == path.file_name() && !o.path.exists());
-        if let (Some(organ), None) = (moved.next(), moved.next()) {
-            log::info!("Organ '{}' was moved to {:?}", organ.name, path);
-            organ.path = path.clone();
-            return organ.id.clone();
+    /// The ID stays reserved, because the saved settings of the organ are kept.
+    pub fn remove(&mut self, id: &str) {
+        if let Some(index) = self.organs.iter().position(|o| o.id == id) {
+            let mut organ = self.organs.remove(index);
+            organ.activation_trigger = None;
+            self.removed.push(organ);
         }
+    }
 
-        let name = self.unused_name(path);
-        self.add(name, path.clone()).id.clone()
+    pub fn set_trigger(&mut self, id: &str, trigger: Option<MidiEventSpec>) {
+        if let Some(organ) = self.organs.iter_mut().find(|o| o.id == id) {
+            organ.activation_trigger = trigger;
+        }
     }
 
     /// Libraries saved by older versions have no IDs.
@@ -61,15 +83,12 @@ impl OrganLibrary {
         first_unused(
             &id,
             |i| format!("{}-{}", id, i),
-            |id| self.organs.iter().any(|o| o.id == id),
+            |id| self.organs.iter().chain(&self.removed).any(|o| o.id == id),
         )
     }
 
     fn unused_name(&self, path: &Path) -> String {
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Unknown Organ".to_string());
+        let name = get_file_name(path);
         let is_used = |name: &str| self.organs.iter().any(|o| o.name == name);
         if !is_used(&name) {
             return name;
@@ -83,6 +102,41 @@ impl OrganLibrary {
         let name = format!("{} ({})", name, format);
         first_unused(&name, |i| format!("{} {}", name, i), is_used)
     }
+}
+
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Finds the organ with this definition file, also if the file was moved. A
+/// missing file alone doesn't prove that, its drive could be unplugged.
+fn find_known<'a>(
+    organs: &'a mut [OrganProfile],
+    path: &Path,
+    size: u64,
+) -> Option<&'a mut OrganProfile> {
+    if let Some(index) = organs.iter().position(|o| is_same_file(&o.path, path)) {
+        return Some(&mut organs[index]);
+    }
+    let mut moved = organs.iter_mut().filter(|o| {
+        size > 0
+            && o.definition_size == size
+            && o.path.file_name() == path.file_name()
+            && !o.path.exists()
+    });
+    // If there are several we can't know which one it was
+    let (Some(organ), None) = (moved.next(), moved.next()) else {
+        return None;
+    };
+    log::info!("Organ '{}' was moved to {:?}", organ.name, path);
+    organ.path = path.to_path_buf();
+    Some(organ)
+}
+
+fn get_file_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Unknown Organ".to_string())
 }
 
 /// Returns the candidate itself, or the first numbered variant that isn't used.
@@ -113,30 +167,38 @@ fn make_id(name: &str) -> String {
     }
 }
 
+/// Changes the saved library. It is read again first, so that the desktop,
+/// terminal and web UI don't overwrite each other's changes.
+pub fn update_organ_library<R>(change: impl FnOnce(&mut OrganLibrary) -> R) -> Result<R> {
+    let _lock = LIBRARY_LOCK.lock().unwrap();
+    let mut library = load_organ_library()?;
+    let before = library.clone();
+    library.add_missing_ids();
+    let result = change(&mut library);
+    if library != before {
+        save_organ_library(&library)?;
+    }
+    Ok(result)
+}
+
 /// Makes sure that an organ is in the saved library and returns its ID.
 pub fn register_organ(path: &Path) -> String {
-    let mut library = match load_organ_library() {
-        Ok(library) => library,
-        Err(e) => {
-            // Don't replace a library that we can't read
-            log::error!("Failed to load organ library: {}", e);
-            return OrganLibrary::default().register(path);
-        }
-    };
-    let before = library.clone();
-    let id = library.register(path);
-    if library != before {
-        if let Err(e) = save_organ_library(&library) {
-            log::error!("Failed to save organ library: {}", e);
-        }
+    let mut registered = None;
+    let result = update_organ_library(|library| registered = Some(library.register(path)));
+    if let Err(e) = result {
+        log::error!("Failed to update the organ library: {}", e);
     }
-    id
+    registered.unwrap_or_else(|| {
+        // The library can't be read, so any normal ID could belong to another organ
+        let mut hasher = DefaultHasher::new();
+        path.hash(&mut hasher);
+        format!("{}-{:016x}", make_id(&get_file_name(path)), hasher.finish())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     fn names_and_ids(library: &OrganLibrary) -> Vec<(&str, &str)> {
         library
@@ -197,7 +259,7 @@ mod tests {
         let file = |folder: &str| {
             fs::create_dir_all(dir.join(folder)).unwrap();
             let path = dir.join(folder).join("Test.organ");
-            fs::write(&path, "").unwrap();
+            fs::write(&path, "[Organ]").unwrap();
             path
         };
         let mut library = OrganLibrary::default();
@@ -215,6 +277,32 @@ mod tests {
         fs::remove_file(&b).unwrap();
         fs::remove_file(&c).unwrap();
         assert_eq!(library.register(&file("d")), "test-grandorgue-2");
+
+        // Another organ with the same file name, while the first one can't be found
+        let other = file("other");
+        fs::write(&other, "[Organ] something else").unwrap();
+        let mut library = OrganLibrary::default();
+        library.register(&file("usb"));
+        fs::remove_dir_all(dir.join("usb")).unwrap();
+        assert_eq!(library.register(&other), "test-grandorgue");
+        assert_eq!(library.organs[0].path, dir.join("usb").join("Test.organ"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn removed_organs_keep_their_id() {
+        let mut library = OrganLibrary::default();
+        let first = Path::new("/a/Friesach.organ");
+        library.register(first);
+        library.remove("friesach");
+        assert!(library.organs.is_empty());
+        // Another organ with the same name must not get the saved settings
+        assert_eq!(
+            library.register(Path::new("/b/Friesach.organ")),
+            "friesach-2"
+        );
+        assert_eq!(library.register(first), "friesach");
+        assert!(library.removed.is_empty());
+        assert_eq!(library.organs.len(), 2);
     }
 }
