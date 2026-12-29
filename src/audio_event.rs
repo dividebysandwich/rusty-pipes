@@ -1,5 +1,4 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -7,10 +6,11 @@ use std::time::{Duration, Instant};
 use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::StereoConvolver;
+use crate::audio_loader::LoaderPool;
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
 use crate::organ::Organ;
-use crate::voice::{SpawnJob, VOICE_STEALING_FADE_TIME, Voice};
+use crate::voice::{VOICE_STEALING_FADE_TIME, Voice};
 
 /// If voice limit is exceeded, this finds the oldest *release* samples
 /// and forces them to fade out quickly.
@@ -36,7 +36,7 @@ pub fn enforce_voice_limit(voices: &mut HashMap<u64, Voice>, sample_rate: u32, p
 
     for (voice_id, _) in candidates.iter().take(voices_to_steal) {
         if let Some(voice) = voices.get_mut(voice_id) {
-            log::warn!("[AudioThread] Stealing Voice ID {}", voice_id);
+            log::debug!("[AudioThread] Stealing Voice ID {}", voice_id);
             voice.is_fading_out = true;
             voice.is_fading_in = false;
 
@@ -56,7 +56,7 @@ pub fn trigger_note_release(
     voices: &mut HashMap<u64, Voice>,
     sample_rate: u32,
     voice_counter: &mut u64,
-    spawner_tx: &mpsc::Sender<SpawnJob>,
+    loader_pool: &LoaderPool,
 ) {
     let press_duration = stopped_note.start_time.elapsed().as_millis() as i64;
     let note = stopped_note.note;
@@ -77,14 +77,13 @@ pub fn trigger_note_release(
                 let total_gain = rank.gain_db + pipe.gain_db;
                 match Voice::new(
                     &release.path,
-                    Arc::clone(&organ),
                     sample_rate,
                     total_gain,
                     false,
                     false,
                     Instant::now(),
                     release.preloaded_bytes.clone(),
-                    spawner_tx,
+                    loader_pool,
                     rank.windchest_group_id.clone(),
                 ) {
                     Ok(mut voice) => {
@@ -94,7 +93,7 @@ pub fn trigger_note_release(
                         voices.insert(release_voice_id, voice);
 
                         if let Some(attack_voice) = voices.get_mut(&stopped_note.voice_id) {
-                            attack_voice.is_cancelled.store(true, Ordering::SeqCst);
+                            attack_voice.cancel_stream();
                             attack_voice.is_awaiting_release_sample = true;
                             attack_voice.release_voice_id = Some(release_voice_id);
                         } else {
@@ -110,7 +109,7 @@ pub fn trigger_note_release(
 
             if !release_created {
                 if let Some(voice) = voices.get_mut(&stopped_note.voice_id) {
-                    voice.is_cancelled.store(true, Ordering::SeqCst);
+                    voice.cancel_stream();
                     voice.is_fading_out = true;
                 }
             }
@@ -125,7 +124,7 @@ pub fn handle_note_off(
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
     sample_rate: u32,
     voice_counter: &mut u64,
-    spawner_tx: &mpsc::Sender<SpawnJob>,
+    loader_pool: &LoaderPool,
 ) {
     if let Some(notes_to_stop) = active_notes.remove(&note) {
         for stopped_note in notes_to_stop {
@@ -135,7 +134,7 @@ pub fn handle_note_off(
                 voices,
                 sample_rate,
                 voice_counter,
-                spawner_tx,
+                loader_pool,
             );
         }
     }
@@ -149,7 +148,7 @@ pub fn process_note_on(
     voice_counter: &mut u64,
     stop_map: &HashMap<String, usize>,
     sample_rate: u32,
-    spawner_tx: &mpsc::Sender<SpawnJob>,
+    loader_pool: &LoaderPool,
 ) {
     if let AppMessage::NoteOn(note, _vel, stop_name) = msg {
         let note_on_time = Instant::now();
@@ -163,14 +162,13 @@ pub fn process_note_on(
                         let total_gain = rank.gain_db + pipe.gain_db;
                         match Voice::new(
                             &pipe.attack_sample_path,
-                            Arc::clone(&organ),
                             sample_rate,
                             total_gain,
                             false,
                             true,
                             note_on_time,
                             pipe.preloaded_bytes.clone(),
-                            spawner_tx,
+                            loader_pool,
                             rank.windchest_group_id.clone(),
                         ) {
                             Ok(voice) => {
@@ -210,7 +208,7 @@ pub fn process_message(
     voices: &mut HashMap<u64, Voice>,
     voice_counter: &mut u64,
     stop_map: &HashMap<String, usize>,
-    spawner_tx: &mpsc::Sender<SpawnJob>,
+    loader_pool: &LoaderPool,
     pending_queue: &mut VecDeque<AppMessage>,
     active_tremulants: &mut HashMap<String, bool>,
     audio_recorder: &mut Option<AudioRecorder>,
@@ -247,7 +245,7 @@ pub fn process_message(
                             voices,
                             sample_rate,
                             voice_counter,
-                            spawner_tx,
+                            loader_pool,
                         );
                     }
 
@@ -268,7 +266,7 @@ pub fn process_message(
                     active_notes,
                     sample_rate,
                     voice_counter,
-                    spawner_tx,
+                    loader_pool,
                 );
             }
         }

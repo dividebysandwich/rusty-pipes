@@ -12,7 +12,7 @@ use symphonia::core::audio::SampleBuffer;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::probe::Hint;
 
-use crate::wav::{IsWavPackError, OtherChunk, WavFmt, parse_smpl_chunk};
+use crate::wav::{IsWavPackError, OtherChunk, WavFmt, WavSampleReader, parse_smpl_chunk};
 
 const I16_MAX_F: f32 = 32768.0; // 2^15
 const I24_MAX_F: f32 = 8388608.0; // 2^23
@@ -790,41 +790,27 @@ pub fn load_sample_head(
                 ));
             }
 
-            let bytes_per_frame = (fmt.bits_per_sample / 8) as u32 * fmt.num_channels as u32;
-            let total_frames = data_size / bytes_per_frame;
-            let frames_to_read = (max_frames as u32).min(total_frames);
+            // Use the same reader as for the rest of the sample, so that both parts match
+            let frames_to_read = max_frames.min(fmt.frame_count(data_size));
+            let channels = fmt.num_channels as usize;
+            let mut samples = WavSampleReader::new(reader, fmt, data_offset, data_size)?;
 
-            // Seek to data
-            reader.seek(SeekFrom::Start(data_offset))?;
-
-            // We always output Stereo (2 channels) for the RingBuffer
-            let mut interleaved_stereo = Vec::with_capacity(frames_to_read as usize * 2);
-
+            // We always output Stereo (2 channels)
+            let mut interleaved_stereo = Vec::with_capacity(frames_to_read * 2);
             for _ in 0..frames_to_read {
-                // Read all channels for this frame
-                let mut frame_samples = Vec::with_capacity(fmt.num_channels as usize);
-
-                for _ in 0..fmt.num_channels {
-                    let sample_f32 = match (fmt.audio_format, fmt.bits_per_sample) {
-                        (1, 16) => (reader.read_i16::<LittleEndian>()? as f32) / I16_MAX_F,
-                        (1, 24) => (read_i24(&mut reader)? as f32) / I24_MAX_F,
-                        (1, 32) => (reader.read_i32::<LittleEndian>()? as f32) / I32_MAX_F,
-                        (3, 32) => reader.read_f32::<LittleEndian>()?,
-                        _ => 0.0, // Unsupported fallback
-                    };
-                    frame_samples.push(sample_f32);
-                }
-
-                // Push to output based on channel count
-                if fmt.num_channels == 1 {
-                    // Mono -> Stereo
-                    interleaved_stereo.push(frame_samples[0]); // L
-                    interleaved_stereo.push(frame_samples[0]); // R
+                let Some(left) = samples.next() else {
+                    break;
+                };
+                let right = if channels == 1 {
+                    left
                 } else {
-                    // Stereo (or take first 2 of multi-channel)
-                    interleaved_stereo.push(frame_samples[0]); // L
-                    interleaved_stereo.push(frame_samples[1]); // R
+                    samples.next().unwrap_or(0.0)
+                };
+                // Take the first 2 of multi-channel
+                for _ in 2..channels {
+                    samples.next();
                 }
+                interleaved_stereo.extend([left, right]);
             }
 
             Ok(interleaved_stereo)

@@ -1,6 +1,7 @@
 use anyhow::{Error, Result, anyhow};
 use byteorder::{LittleEndian, ReadBytesExt as OtherReadBytesExt};
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::fs::File;
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 const I16_MAX_F: f32 = 32768.0; // 2^15
@@ -15,6 +16,18 @@ pub struct WavFmt {
     pub sample_rate: u32,
     pub bits_per_sample: u16,
 }
+
+impl WavFmt {
+    fn bytes_per_frame(&self) -> usize {
+        self.num_channels as usize * (self.bits_per_sample / 8) as usize
+    }
+
+    /// Number of whole frames in a data chunk of the given size.
+    pub fn frame_count(&self, data_size: u32) -> usize {
+        data_size as usize / self.bytes_per_frame().max(1)
+    }
+}
+
 /// A struct to hold metadata chunks (like 'smpl') that we want to preserve.
 #[derive(Debug, Clone)]
 pub struct OtherChunk {
@@ -114,6 +127,21 @@ pub fn parse_wav_metadata<R: Read + Seek>(
     Ok((format, other_chunks, data_offset, data_size))
 }
 
+/// Returns the loop points stored in a WAV file's chunks, if any.
+pub fn find_loop_info(chunks: &[OtherChunk]) -> Option<(u32, u32)> {
+    chunks
+        .iter()
+        .find(|chunk| &chunk.id == b"smpl")
+        .and_then(|chunk| parse_smpl_chunk(&chunk.data))
+}
+
+/// Reads a WAV file's length in frames and its loop points without loading its samples.
+pub fn read_sample_info(path: &Path) -> Result<(usize, Option<(u32, u32)>)> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let (fmt, chunks, _, data_size) = parse_wav_metadata(&mut reader, path)?;
+    Ok((fmt.frame_count(data_size), find_loop_info(&chunks)))
+}
+
 /// An iterator that reads samples from a WAV file's data chunk
 /// and converts them to f32.
 pub struct WavSampleReader<R: Read + Seek> {
@@ -154,6 +182,18 @@ impl<R: Read + Seek> WavSampleReader<R> {
         // Combine, then sign-extend from 24th bit
         let sample = (b1 | (b2 << 8) | (b3 << 16)) << 8 >> 8;
         Ok(sample)
+    }
+}
+
+impl<R: Read + Seek> WavSampleReader<BufReader<R>> {
+    /// Continues reading at the given frame. Keeps the buffered data if the frame
+    /// is in it, which makes short loops cheap.
+    pub fn seek_to_frame(&mut self, frame: usize) -> Result<()> {
+        let target = (frame * self.fmt.bytes_per_frame()).min(self.data_chunk_size as usize);
+        self.reader
+            .seek_relative(target as i64 - self.bytes_read as i64)?;
+        self.bytes_read = target as u32;
+        Ok(())
     }
 }
 
