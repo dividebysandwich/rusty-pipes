@@ -6,7 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use tokio::sync::broadcast;
 
+use crate::app::WsMessage;
 use crate::audio::{
     get_audio_device_names, get_default_audio_device_name, get_supported_sample_rates,
 };
@@ -103,15 +105,19 @@ fn stable_midi_name(name: &str) -> &str {
 }
 
 /// Matches the saved devices with the connected ports. A known device that got
-/// a new port number keeps its settings, a new one is added (disabled).
+/// a new port number keeps its settings, a new one is added (disabled). Equal
+/// devices can't be told apart, so an enabled entry is preferred.
 pub fn sync_midi_devices(devices: &mut Vec<MidiDeviceConfig>, port_names: &[String]) {
     for name in port_names {
         if devices.iter().any(|d| d.name == *name) {
             continue;
         }
-        let known_device = devices.iter_mut().find(|d| {
-            stable_midi_name(&d.name) == stable_midi_name(name) && !port_names.contains(&d.name)
-        });
+        let known_device = devices
+            .iter_mut()
+            .filter(|d| {
+                stable_midi_name(&d.name) == stable_midi_name(name) && !port_names.contains(&d.name)
+            })
+            .min_by_key(|d| !d.enabled);
         if let Some(device) = known_device {
             device.name = name.clone();
         } else {
@@ -415,17 +421,24 @@ pub struct ConfigShared {
     /// this to decide whether to refresh internal mirror fields (e.g. the
     /// audio device combo's selected index).
     pub revision: u64,
+    /// Tells connected web clients about changes found by `poll_midi_ports`.
+    ws_broadcaster: broadcast::Sender<WsMessage>,
     last_midi_scan: Instant,
 }
 
 impl ConfigShared {
-    pub fn new(state: ConfigState, midi_input_arc: Arc<Mutex<Option<MidiInput>>>) -> Self {
+    pub fn new(
+        state: ConfigState,
+        midi_input_arc: Arc<Mutex<Option<MidiInput>>>,
+        ws_broadcaster: broadcast::Sender<WsMessage>,
+    ) -> Self {
         Self {
             state,
             midi_input_arc,
             web_start_request: None,
             web_quit_request: false,
             revision: 0,
+            ws_broadcaster,
             last_midi_scan: Instant::now(),
         }
     }
@@ -445,6 +458,7 @@ impl ConfigShared {
             self.revision = old_revision;
             return false;
         }
+        let _ = self.ws_broadcaster.send(WsMessage::Refetch);
         true
     }
 
@@ -614,6 +628,18 @@ mod tests {
                 ("Keys:Keys 20:0".to_string(), true, 1),
                 ("Keys:Keys 24:0".to_string(), false, 0),
             ]
+        );
+        // An enabled device wins over a disabled one with the same name
+        let mut devices = vec![
+            MidiDeviceConfig {
+                enabled: false,
+                ..device("Keys:Keys 20:0", 1)
+            },
+            device("Keys:Keys 24:0", 2),
+        ];
+        assert_eq!(
+            sync(&mut devices, &["Keys:Keys 28:0"])[1],
+            ("Keys:Keys 28:0".to_string(), true, 2)
         );
         // Names without a port number only match exactly
         let mut devices = vec![device("Organ 1", 1)];

@@ -55,6 +55,7 @@ pub fn connect_to_midi(
     tui_tx: &Sender<TuiMessage>,
     config: MidiDeviceConfig, // New Argument
     shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
+    held_notes: midi::HeldNotes,
 ) -> Result<MidiInputConnection<()>> {
     // We delegate to the logic in midi.rs, which sets up the callback
     // with the specific channel mapping rules found in `config`.
@@ -65,6 +66,7 @@ pub fn connect_to_midi(
         tui_tx,
         config,
         shared_midi_recorder,
+        held_notes,
     )
 }
 

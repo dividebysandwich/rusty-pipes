@@ -274,8 +274,21 @@ pub fn run_config_ui(
                 last_seen_revision = s.revision;
             }
             if s.poll_midi_ports() {
+                // Keep the cursor on the same device
+                let selected = state
+                    .midi_dev_list_state
+                    .selected()
+                    .and_then(|i| state.config_state.system_midi_ports.get(i))
+                    .map(|(_, name)| name.clone());
                 state.config_state = s.state.clone_snapshot();
                 last_seen_revision = s.revision;
+                let index = state
+                    .config_state
+                    .system_midi_ports
+                    .iter()
+                    .position(|(_, name)| Some(name) == selected.as_ref())
+                    .unwrap_or(0);
+                state.midi_dev_list_state.select(Some(index));
             }
         }
 

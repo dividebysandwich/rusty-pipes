@@ -1,6 +1,7 @@
 use anyhow::Result;
 use midir::{MidiInput, MidiInputPort, MidiOutput, MidiOutputConnection};
 use midly::{MetaMessage, MidiMessage as MidlyMidiMessage, Smf, TrackEventKind};
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,7 +35,11 @@ pub fn midi_note_to_name(note: u8) -> String {
     format!("{}{}", note_name, octave)
 }
 
+/// The keys currently held on one MIDI device, as (mapped channel, note).
+pub type HeldNotes = Arc<Mutex<HashSet<(u8, u8)>>>;
+
 /// Connects to a specific MIDI port with a specific configuration.
+/// `held_notes` always contains the keys that are down on this device.
 pub fn connect_to_midi(
     midi_input: MidiInput,
     port: &MidiInputPort,
@@ -42,6 +47,7 @@ pub fn connect_to_midi(
     tui_tx: &Sender<TuiMessage>,
     config: MidiDeviceConfig,
     shared_recorder: Arc<Mutex<Option<MidiRecorder>>>,
+    held_notes: HeldNotes,
 ) -> Result<midir::MidiInputConnection<()>> {
     let tx_clone = tui_tx.clone();
     let name_clone = device_name.to_string();
@@ -57,6 +63,7 @@ pub fn connect_to_midi(
                     &config,
                     &name_clone,
                     &shared_recorder,
+                    &held_notes,
                 );
             },
             (),
@@ -71,6 +78,7 @@ fn process_live_midi_message(
     config: &MidiDeviceConfig,
     _device_name: &str, // Useful if you want to log *which* device sent the message
     shared_recorder: &Arc<Mutex<Option<MidiRecorder>>>,
+    held_notes: &HeldNotes,
 ) {
     if message.len() < 3 {
         return;
@@ -110,6 +118,8 @@ fn process_live_midi_message(
         }
     }
 
+    track_held_notes(held_notes, msg_type, target_channel, message[1], message[2]);
+
     // Reconstruct the status byte with the new channel
     let new_status = msg_type | (target_channel & 0x0F);
 
@@ -120,6 +130,23 @@ fn process_live_midi_message(
 
     // Pass to the parser
     parse_and_send(&mapped_message, tui_tx, target_channel);
+}
+
+fn track_held_notes(held_notes: &HeldNotes, msg_type: u8, channel: u8, data1: u8, data2: u8) {
+    let Ok(mut held) = held_notes.lock() else {
+        return;
+    };
+    match (msg_type, data1, data2) {
+        (0x90, note, velocity) if velocity > 0 => {
+            held.insert((channel, note));
+        }
+        (0x80 | 0x90, note, _) => {
+            held.remove(&(channel, note));
+        }
+        // All Notes Off
+        (0xB0, 123, _) => held.retain(|(held_channel, _)| *held_channel != channel),
+        _ => {}
+    }
 }
 
 /// Parses the (mapped) message and sends TUI/Audio events.
@@ -543,4 +570,32 @@ pub fn send_lcd_sysex(
     log::debug!("Sending Sysex message: {:?}", msg);
 
     let _ = conn.send(&msg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracks_the_keys_held_on_a_device() {
+        let held = HeldNotes::default();
+        let notes = |held: &HeldNotes| {
+            let mut notes: Vec<_> = held.lock().unwrap().iter().copied().collect();
+            notes.sort();
+            notes
+        };
+        track_held_notes(&held, 0x90, 0, 60, 100);
+        track_held_notes(&held, 0x90, 1, 60, 100);
+        track_held_notes(&held, 0x90, 1, 64, 100);
+        track_held_notes(&held, 0x90, 2, 67, 100);
+        track_held_notes(&held, 0x80, 0, 60, 0);
+        // Velocity 0 is a note off, too
+        track_held_notes(&held, 0x90, 2, 67, 0);
+        assert_eq!(notes(&held), [(1, 60), (1, 64)]);
+        // Other controllers don't matter, All Notes Off does
+        track_held_notes(&held, 0xB0, 1, 11, 0);
+        assert_eq!(notes(&held).len(), 2);
+        track_held_notes(&held, 0xB0, 1, 123, 0);
+        assert!(notes(&held).is_empty());
+    }
 }

@@ -280,6 +280,16 @@ fn main() -> Result<()> {
         settings.audio_device_name = Some(d);
     }
 
+    // Reconnected devices may have a new port number. Update the saved names, so
+    // that the ones listed by --list-midi-devices are found.
+    if let Some(midi_in) = midi_input_arc.lock().unwrap().as_ref() {
+        let names: Vec<String> = midi_devices::list_midi_ports(midi_in)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        config::sync_midi_devices(&mut settings.midi_devices, &names);
+    }
+
     // --- CLI: MIDI Device Selection ---
     // If a device is specified via CLI, we ensure it exists in settings and is enabled.
     // We treat it as a passthrough (1:1 mapping), which is the default for MidiDeviceConfig.
@@ -360,6 +370,7 @@ fn main() -> Result<()> {
         let config_shared = Arc::new(Mutex::new(ConfigShared::new(
             initial_state,
             Arc::clone(&midi_input_arc),
+            ws_broadcaster.clone(),
         )));
 
         // Server already running; flip it into Config mode so the web UI
