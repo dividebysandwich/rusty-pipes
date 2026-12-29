@@ -1117,7 +1117,7 @@ fn ui(frame: &mut Frame, state: &mut TuiState) {
             draw_organ_manager(
                 frame,
                 &mut state.organ_manager_state,
-                &app_state_locked.organ.name,
+                &app_state_locked.organ_id,
             );
         }
     }

@@ -1017,7 +1017,7 @@ fn tick_learn_session(state: &mut AppState) -> Option<MidiLearnStatusResponse> {
         .map(|(e, _)| e.clone())?;
 
     let description = describe_event(&event);
-    let organ_name = state.organ.name.clone();
+    let organ_id = state.organ_id.clone();
     match &session.target {
         WebLearnTarget::Stop {
             stop_index,
@@ -1037,7 +1037,7 @@ fn tick_learn_session(state: &mut AppState) -> Option<MidiLearnStatusResponse> {
             state.midi_control_map.learn_preset(*slot_index, event);
         }
     }
-    let _ = state.midi_control_map.save(&organ_name);
+    let _ = state.midi_control_map.save(&organ_id);
     state.add_midi_log(format!(
         "Web MIDI Learn: {} -> {}",
         session.target_name, description
@@ -1114,8 +1114,8 @@ async fn clear_stop_binding(
     }
     let mut state = play.app_state.lock().unwrap();
     state.midi_control_map.clear_stop(stop_index, channel);
-    let organ_name = state.organ.name.clone();
-    let _ = state.midi_control_map.save(&organ_name);
+    let organ_id = state.organ_id.clone();
+    let _ = state.midi_control_map.save(&organ_id);
     state.add_midi_log(format!(
         "Cleared MIDI binding for stop {} ch {}",
         stop_index,
@@ -1138,8 +1138,8 @@ async fn clear_tremulant_binding(
     let trem_id = path.into_inner();
     let mut state = play.app_state.lock().unwrap();
     state.midi_control_map.clear_tremulant(&trem_id);
-    let organ_name = state.organ.name.clone();
-    let _ = state.midi_control_map.save(&organ_name);
+    let organ_id = state.organ_id.clone();
+    let _ = state.midi_control_map.save(&organ_id);
     state.add_midi_log(format!("Cleared MIDI binding for tremulant '{}'", trem_id));
     HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
 }
@@ -1161,8 +1161,8 @@ async fn clear_preset_binding(
     }
     let mut state = play.app_state.lock().unwrap();
     state.midi_control_map.clear_preset(slot - 1);
-    let organ_name = state.organ.name.clone();
-    let _ = state.midi_control_map.save(&organ_name);
+    let organ_id = state.organ_id.clone();
+    let _ = state.midi_control_map.save(&organ_id);
     state.add_midi_log(format!("Cleared MIDI binding for preset F{}", slot));
     HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
 }

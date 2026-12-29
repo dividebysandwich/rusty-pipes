@@ -188,8 +188,8 @@ impl AppState {
         polyphony: usize,
         keyboard_layout: KeyboardLayout,
     ) -> Result<Self> {
-        let presets = Self::load_presets(&organ.name);
-        let midi_control_map = MidiControlMap::load(&organ.name);
+        let presets = Self::load_presets(organ_id, &organ.name);
+        let midi_control_map = MidiControlMap::load(organ_id, &organ.name);
         let organ_state_tx = start_organ_state_writer(OrganState::get_file_path(organ_id));
         let mut midi_log = VecDeque::with_capacity(MIDI_LOG_CAPACITY);
         // Initialize with empty lines
@@ -426,7 +426,8 @@ impl AppState {
     }
 
     /// Loads the MIDI channel mapping preset bank for the specified organ from the JSON file.
-    fn load_presets(organ_name: &str) -> PresetBank {
+    /// Older versions used the name of the organ instead of its ID.
+    fn load_presets(organ_id: &str, organ_name: &str) -> PresetBank {
         let preset_path = get_preset_file_path();
         File::open(preset_path)
             .map_err(anyhow::Error::from) // Convert std::io::Error
@@ -437,7 +438,10 @@ impl AppState {
             .ok() // Convert Result to Option
             .and_then(|config: PresetConfig| {
                 // Find the presets for this organ
-                config.get(organ_name).cloned()
+                config
+                    .get(organ_id)
+                    .or_else(|| config.get(organ_name))
+                    .cloned()
             })
             .unwrap_or_else(Default::default) // Return an empty bank [None; 12] if not found
     }
@@ -447,7 +451,7 @@ impl AppState {
     /// block the audio thread, REST handlers, or the UI.
     fn save_all_presets_to_file(&self) -> Result<()> {
         let preset_path = get_preset_file_path();
-        let organ_name = self.organ.name.clone();
+        let organ_id = self.organ_id.clone();
         let presets = self.presets.clone();
 
         std::thread::spawn(move || {
@@ -458,7 +462,7 @@ impl AppState {
                 })
                 .unwrap_or_default();
 
-            config.insert(organ_name, presets);
+            config.insert(organ_id, presets);
 
             let result = File::create(&preset_path).and_then(|f| {
                 serde_json::to_writer_pretty(BufWriter::new(f), &config)

@@ -54,19 +54,23 @@ impl MidiControlMap {
         }
     }
 
-    pub fn get_file_path(organ_name: &str) -> PathBuf {
+    pub fn get_file_path(organ_id: &str) -> PathBuf {
         let config_path = confy::get_configuration_file_path("rusty-pipes", "settings")
             .expect("Could not get configuration file path");
         let parent = config_path.parent().expect("Could not get config parent");
-        let safe_name: String = organ_name
-            .chars()
-            .map(|x| if x.is_alphanumeric() { x } else { '_' })
-            .collect();
-        parent.join(format!("{}.midi_map.json", safe_name))
+        parent.join(format!("{}.midi_map.json", organ_id))
     }
 
-    pub fn load(organ_name: &str) -> Self {
-        let path = Self::get_file_path(organ_name);
+    /// Older versions used the name of the organ instead of its ID.
+    pub fn load(organ_id: &str, organ_name: &str) -> Self {
+        let mut path = Self::get_file_path(organ_id);
+        if !path.exists() {
+            let safe_name: String = organ_name
+                .chars()
+                .map(|x| if x.is_alphanumeric() { x } else { '_' })
+                .collect();
+            path = Self::get_file_path(&safe_name);
+        }
         if path.exists() {
             if let Ok(file) = File::open(&path) {
                 let reader = BufReader::new(file);
@@ -78,8 +82,8 @@ impl MidiControlMap {
         Self::new()
     }
 
-    pub fn save(&self, organ_name: &str) -> Result<()> {
-        let path = Self::get_file_path(organ_name);
+    pub fn save(&self, organ_id: &str) -> Result<()> {
+        let path = Self::get_file_path(organ_id);
         let file = File::create(path)?;
         let writer = BufWriter::new(file);
         serde_json::to_writer_pretty(writer, self)?;

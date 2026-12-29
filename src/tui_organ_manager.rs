@@ -216,7 +216,7 @@ impl OrganManagerTuiState {
 pub fn draw_organ_manager(
     frame: &mut Frame,
     state: &mut OrganManagerTuiState,
-    current_organ_name: &str,
+    current_organ_id: &str,
 ) {
     let area = centered_rect(frame.area(), 80, 80);
     frame.render_widget(Clear, area);
@@ -243,7 +243,7 @@ pub fn draw_organ_manager(
         .organs
         .iter()
         .map(|organ| {
-            let is_active = organ.name == current_organ_name;
+            let is_active = organ.id == current_organ_id;
 
             let marker = if is_active { ">> " } else { "   " };
             let name = &organ.name;
