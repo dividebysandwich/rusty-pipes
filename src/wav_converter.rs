@@ -7,7 +7,7 @@ use rubato::{
 };
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::probe::Hint;
@@ -479,6 +479,24 @@ pub fn load_sample_as_f32(
     }
 }
 
+/// The folder for the converted version of a sample. It is always inside the cache, even if the
+/// organ definition has absolute paths or `..` in them.
+fn folder_in_cache(cache_dir: &Path, relative_path: &Path) -> PathBuf {
+    let mut folder = cache_dir.to_path_buf();
+    for component in relative_path
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+    {
+        match component {
+            Component::Normal(name) => folder.push(name),
+            Component::ParentDir => folder.push("_parent"),
+            _ => {}
+        }
+    }
+    folder
+}
+
 /// Checks and processes audio file. Supports WavPack input, always outputs WAV to cache.
 pub fn process_sample_file(
     relative_path: &Path,
@@ -558,11 +576,7 @@ pub fn process_sample_file(
         original_stem, target_sample_rate, pitch_tuning_cents, target_bits
     );
 
-    let parent_in_cache = if let Some(parent) = relative_path.parent() {
-        cache_dir.join(parent)
-    } else {
-        cache_dir.to_path_buf()
-    };
+    let parent_in_cache = folder_in_cache(cache_dir, relative_path);
 
     let cache_full_path = parent_in_cache.join(new_file_name);
 
@@ -984,11 +998,7 @@ pub fn try_extract_release_sample(
         original_stem, target_sample_rate, pitch_tuning_cents, target_bits
     );
 
-    let parent_in_cache = if let Some(parent) = relative_path.parent() {
-        cache_dir.join(parent)
-    } else {
-        cache_dir.to_path_buf()
-    };
+    let parent_in_cache = folder_in_cache(cache_dir, relative_path);
     let cache_full_path = parent_in_cache.join(new_file_name);
 
     if cache_full_path.exists() {
@@ -1147,4 +1157,21 @@ pub fn try_extract_release_sample(
     writer.flush()?;
 
     Ok(Some(cache_full_path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converted_samples_stay_in_the_cache() {
+        let folder = |path: &str| folder_in_cache(Path::new("/cache"), Path::new(path));
+        assert_eq!(folder("Pedal/001.wav"), Path::new("/cache/Pedal"));
+        assert_eq!(folder("001.wav"), Path::new("/cache"));
+        assert_eq!(
+            folder("../Pedal/001.wav"),
+            Path::new("/cache/_parent/Pedal")
+        );
+        assert_eq!(folder("/home/001.wav"), Path::new("/cache/home"));
+    }
 }

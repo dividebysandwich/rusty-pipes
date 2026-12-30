@@ -5,7 +5,7 @@ use rust_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, canonicalize};
 use std::io::{Cursor, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 
 use crate::organ::{
@@ -111,7 +111,9 @@ fn resolve_definition_content(data: Vec<u8>) -> Result<String> {
                         continue;
                     }
 
-                    let name = file.name();
+                    let Ok(name) = file.name() else {
+                        continue;
+                    };
                     let name_lower = name.replace('\\', "/").to_lowercase();
 
                     if name_lower.contains("__macosx")
@@ -121,7 +123,7 @@ fn resolve_definition_content(data: Vec<u8>) -> Result<String> {
                         continue;
                     }
 
-                    let path = Path::new(name);
+                    let path = Path::new(name.as_ref());
                     let ext = path
                         .extension()
                         .and_then(|e| e.to_str())
@@ -176,7 +178,7 @@ fn resolve_definition_content(data: Vec<u8>) -> Result<String> {
                     let mut file = archive.by_index(idx)?;
                     log::info!(
                         "Extracted inner definition file: {} (Size: {})",
-                        file.name(),
+                        String::from_utf8_lossy(file.name_raw()),
                         file.size()
                     );
 
@@ -264,6 +266,14 @@ pub fn load_grandorgue_dir(
     )
 }
 
+/// Whether a path from an organ definition can't lead out of the folder it is joined to.
+/// An archive could otherwise write files anywhere.
+fn stays_inside(relative_path: &Path) -> bool {
+    relative_path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
 /// Zip Loader: Extracts definition, finds samples, extracts samples, then loads.
 pub fn load_grandorgue_zip(
     zip_path: &Path,
@@ -287,8 +297,10 @@ pub fn load_grandorgue_zip(
         let mut found = None;
         for i in 0..archive.len() {
             let file = archive.by_index(i)?;
-            if file.name().to_lowercase().ends_with(".organ") {
-                found = Some(file.name().to_string());
+            if let Ok(name) = file.name()
+                && name.to_lowercase().ends_with(".organ")
+            {
+                found = Some(name.to_string());
                 break;
             }
         }
@@ -327,6 +339,10 @@ pub fn load_grandorgue_zip(
 
         for (i, task) in tasks.iter().enumerate() {
             let entry_name = task.relative_path.to_string_lossy().replace('\\', "/");
+            if !stays_inside(&task.relative_path) {
+                log::warn!("Sample outside of the archive ignored: {}", entry_name);
+                continue;
+            }
             let dest_path = source_path_for_closure.join(&task.relative_path);
 
             // Skip if already extracted
@@ -354,7 +370,10 @@ pub fn load_grandorgue_zip(
                 for idx in 0..len {
                     // Open file once
                     let mut file = archive.by_index(idx)?;
-                    if file.name().eq_ignore_ascii_case(&entry_name) {
+                    if file
+                        .name()
+                        .is_ok_and(|name| name.eq_ignore_ascii_case(&entry_name))
+                    {
                         let mut out = fs::File::create(&dest_path)?;
                         // We use the same file handle we just checked
                         std::io::copy(&mut file, &mut out)?;
@@ -1070,4 +1089,19 @@ where
     organ.tremulants = tremulants_map;
 
     Ok(organ)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archives_only_write_into_their_folder() {
+        for path in ["a.wav", "Pedal/Subbass 16/036-C.wav", "./a.wav"] {
+            assert!(stays_inside(Path::new(path)), "{path}");
+        }
+        for path in ["../a.wav", "Pedal/../../a.wav", "/tmp/a.wav"] {
+            assert!(!stays_inside(Path::new(path)), "{path}");
+        }
+    }
 }
