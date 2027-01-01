@@ -494,6 +494,104 @@ fn alternate_rank_is_used_while_its_tremulant_is_on() {
     );
 }
 
+/// Stop B plays the pipes of Stop A, a fifth higher than its keys.
+fn organ_with_borrowed_pipes(dir: &std::path::Path) -> Organ {
+    let mut organ = build_fixture_organ(dir, FixtureMode::Precached);
+    organ.stops[1].links = vec![StopRankLink {
+        note_offset: 7,
+        ..StopRankLink::simple("001")
+    }];
+    organ
+}
+
+#[test]
+fn a_shared_pipe_sounds_once_until_its_last_key_is_released() {
+    let dir = TempDir::new("shared");
+    let mut h = Harness::new(organ_with_borrowed_pipes(dir.path()), FIXTURE_RATE, 0.5);
+    h.render(2);
+    h.send(on(67, "Stop A"));
+    h.render(10);
+    h.send(on(60, "Stop B"));
+    h.render(10);
+    h.send(off(67, "Stop A"));
+    h.render(10);
+    h.send(off(60, "Stop B"));
+    h.render(40);
+    // As if one key had been held all the time
+    assert_same(&h.out, &plain("Stop A", 67));
+}
+
+#[test]
+fn a_shared_pipe_can_be_played_again() {
+    let dir = TempDir::new("shared");
+    let mut h = Harness::new(organ_with_borrowed_pipes(dir.path()), FIXTURE_RATE, 0.5);
+    h.send(on(67, "Stop A"));
+    h.send(on(60, "Stop B"));
+    h.render(10);
+    h.send(AppMessage::AllNotesOff);
+    h.render(80);
+    assert_eq!(h.engine.voice_count(), 0);
+
+    h.out.clear();
+    h.render(2);
+    h.send(on(60, "Stop B"));
+    h.render(30);
+    h.send(off(60, "Stop B"));
+    h.render(40);
+    assert_same(&h.out, &plain("Stop A", 67));
+}
+
+/// How many voices sound when two stops play the same pipe.
+fn count_voices_of_shared_pipe(organ: Organ) -> usize {
+    let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+    h.send(AppMessage::SetTremulantActive("001".to_string(), true));
+    h.send(on(67, "Stop A"));
+    h.send(on(60, "Stop B"));
+    h.render(10);
+    h.engine.voice_count()
+}
+
+#[test]
+fn a_bell_is_struck_by_every_key() {
+    let dir = TempDir::new("shared");
+    assert_eq!(
+        count_voices_of_shared_pipe(organ_with_borrowed_pipes(dir.path())),
+        1
+    );
+
+    let mut organ = organ_with_borrowed_pipes(dir.path());
+    organ.ranks.get_mut("001").unwrap().is_percussive = true;
+    assert_eq!(count_voices_of_shared_pipe(organ), 2);
+
+    // Hauptwerk organs don't mark them, but their samples have no loop
+    let mut organ = organ_with_borrowed_pipes(dir.path());
+    for pipe in organ.ranks.get_mut("001").unwrap().pipes.values_mut() {
+        let (samples, meta) =
+            crate::wav_converter::load_sample_as_f32(&pipe.attack_sample_path, FIXTURE_RATE)
+                .unwrap();
+        let channels = meta.channel_count as usize;
+        let frames = samples.len() / channels;
+        let sample = crate::organ::PreloadedSample::new(Arc::new(samples), channels, frames, None);
+        pipe.preloaded_bytes = Some(Arc::new(sample));
+    }
+    assert_eq!(count_voices_of_shared_pipe(organ), 2);
+}
+
+#[test]
+fn a_recorded_tremulant_is_not_shared_with_a_calculated_one() {
+    let dir = TempDir::new("shared");
+    let mut organ = organ_with_borrowed_pipes(dir.path());
+    // Stop A plays rank 001 as the recorded tremulant of rank 002
+    organ.stops[0].links = vec![StopRankLink {
+        alt: Some(AltRank {
+            rank_id: "001".into(),
+            tremulant_id: "001".into(),
+        }),
+        ..StopRankLink::simple("002")
+    }];
+    assert_eq!(count_voices_of_shared_pipe(organ), 2);
+}
+
 // --- Organ mode, end to end: MIDI -> console routing -> engine ---
 
 use crate::app_state::AppState;

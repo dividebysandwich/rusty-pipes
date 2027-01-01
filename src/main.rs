@@ -23,6 +23,7 @@ mod audio_convolver;
 mod audio_engine;
 mod audio_event;
 mod audio_loader;
+mod audio_pipes;
 mod audio_recorder;
 #[cfg(test)]
 mod audio_tests;
