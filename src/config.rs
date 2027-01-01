@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::audio::{
     get_audio_device_names, get_default_audio_device_name, get_supported_sample_rates,
+    is_same_device,
 };
 use crate::input::KeyboardLayout;
 use crate::voice::MAX_NEW_VOICES_PER_BLOCK;
@@ -483,9 +484,10 @@ impl ConfigState {
 
         // Try to select the saved audio device
         if let Some(saved_name) = &settings.audio_device_name {
-            if available_audio_devices.contains(saved_name) {
-                selected_audio_device_name = Some(saved_name.clone());
-            }
+            selected_audio_device_name = available_audio_devices
+                .iter()
+                .find(|name| is_same_device(name, saved_name))
+                .cloned();
         }
 
         // If no saved device, try to select the system default
