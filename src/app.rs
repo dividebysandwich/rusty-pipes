@@ -135,6 +135,8 @@ pub struct ActiveNote {
     pub stop_index: usize,
     /// The rank this note is playing on.
     pub rank_id: String,
+    /// The rank is played as the recorded tremulant of another one.
+    pub is_alt: bool,
     pub voice_id: u64,
 }
 

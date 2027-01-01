@@ -7,6 +7,7 @@ use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::StereoConvolver;
 use crate::audio_event::{EngineClock, enforce_voice_limit, process_message, process_note_on};
 use crate::audio_loader::LoaderPool;
+use crate::audio_pipes::HeldPipes;
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
 use crate::organ::{Organ, StopRankLink};
@@ -41,6 +42,7 @@ pub struct AudioEngine {
     enclosure_gain: Vec<f32>,
     enclosure_gain_prev: Vec<f32>,
     active_notes: HashMap<u8, Vec<ActiveNote>>,
+    held_pipes: HeldPipes,
     voices: HashMap<u64, Voice>,
     voice_counter: u64,
 
@@ -117,6 +119,7 @@ impl AudioEngine {
             enclosure_gain: vec![1.0; enclosure_count],
             enclosure_gain_prev: vec![1.0; enclosure_count],
             active_notes: HashMap::new(),
+            held_pipes: HeldPipes::default(),
             voices: HashMap::with_capacity(128),
             voice_counter: 0,
             mix_buffer: vec![0.0; buffer_size_frames * CHANNEL_COUNT],
@@ -181,6 +184,7 @@ impl AudioEngine {
                 self.sample_rate,
                 self.buffer_size_frames,
                 &mut self.active_notes,
+                &mut self.held_pipes,
                 &self.organ,
                 &mut self.voices,
                 &mut self.voice_counter,
@@ -204,6 +208,7 @@ impl AudioEngine {
             organ,
             voices,
             active_notes,
+            held_pipes,
             voice_counter,
             stop_name_to_index_map,
             stop_links,
@@ -221,6 +226,7 @@ impl AudioEngine {
                     msg,
                     clock,
                     active_notes,
+                    held_pipes,
                     organ,
                     voices,
                     voice_counter,

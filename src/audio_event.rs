@@ -7,6 +7,7 @@ use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::StereoConvolver;
 use crate::audio_loader::LoaderPool;
+use crate::audio_pipes::{HeldPipes, PipeKey, PipeStart};
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
 use crate::organ::{Organ, StopRankLink};
@@ -80,14 +81,23 @@ impl EngineClock {
 pub fn trigger_note_release(
     stopped_note: ActiveNote,
     clock: EngineClock,
+    held_pipes: &mut HeldPipes,
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     sample_rate: u32,
     voice_counter: &mut u64,
     loader_pool: &LoaderPool,
 ) {
-    let press_duration = clock.press_duration_ms(&stopped_note, sample_rate);
     let note = stopped_note.pipe_note;
+    let pipe_key = PipeKey {
+        rank_id: stopped_note.rank_id.clone(),
+        note,
+        is_alt: stopped_note.is_alt,
+    };
+    if !held_pipes.let_go(&pipe_key, stopped_note.voice_id) {
+        return;
+    }
+    let press_duration = clock.press_duration_ms(&stopped_note, sample_rate);
 
     if let Some(rank) = organ.ranks.get(&stopped_note.rank_id) {
         if let Some(pipe) = rank.pipes.get(&note) {
@@ -153,6 +163,7 @@ pub fn handle_note_off(
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
+    held_pipes: &mut HeldPipes,
     sample_rate: u32,
     voice_counter: &mut u64,
     loader_pool: &LoaderPool,
@@ -162,6 +173,7 @@ pub fn handle_note_off(
             trigger_note_release(
                 stopped_note,
                 clock,
+                held_pipes,
                 organ,
                 voices,
                 sample_rate,
@@ -179,6 +191,7 @@ pub fn process_note_on(
     msg: AppMessage,
     clock: EngineClock,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
+    held_pipes: &mut HeldPipes,
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     voice_counter: &mut u64,
@@ -216,6 +229,31 @@ pub fn process_note_on(
                 };
                 if let Some(rank) = organ.ranks.get(rank_id) {
                     if let Some(pipe) = rank.pipes.get(&pipe_note) {
+                        let pipe_key = PipeKey {
+                            rank_id: rank_id.clone(),
+                            note: pipe_note,
+                            is_alt,
+                        };
+                        let is_looping = pipe
+                            .preloaded_bytes
+                            .as_ref()
+                            .is_some_and(|sample| sample.loop_range().is_some());
+                        // Every key strikes a bell again
+                        let can_share = is_looping && !rank.is_percussive;
+                        let is_playing = |voice_id| voices.contains_key(&voice_id);
+                        if can_share && let Some(start) = held_pipes.join(&pipe_key, is_playing) {
+                            new_notes.push(ActiveNote {
+                                note,
+                                pipe_note,
+                                start_time: start.time,
+                                start_frame: start.frame,
+                                stop_index: *stop_index,
+                                rank_id: rank_id.clone(),
+                                is_alt,
+                                voice_id: start.voice_id,
+                            });
+                            continue;
+                        }
                         let total_gain = rank.gain_db + pipe.gain_db;
                         match Voice::new(
                             &pipe.attack_sample_path,
@@ -238,6 +276,14 @@ pub fn process_note_on(
                                 let voice_id = *voice_counter;
                                 *voice_counter += 1;
                                 voices.insert(voice_id, voice);
+                                if can_share {
+                                    let start = PipeStart {
+                                        voice_id,
+                                        time: note_on_time,
+                                        frame: clock.frame(),
+                                    };
+                                    held_pipes.start(pipe_key, start);
+                                }
                                 new_notes.push(ActiveNote {
                                     note,
                                     pipe_note,
@@ -245,6 +291,7 @@ pub fn process_note_on(
                                     start_frame: clock.frame(),
                                     stop_index: *stop_index,
                                     rank_id: rank_id.clone(),
+                                    is_alt,
                                     voice_id,
                                 });
                             }
@@ -270,6 +317,7 @@ pub fn process_message(
     sample_rate: u32,
     buffer_size_frames: usize,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
+    held_pipes: &mut HeldPipes,
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     voice_counter: &mut u64,
@@ -308,6 +356,7 @@ pub fn process_message(
                         trigger_note_release(
                             stopped,
                             clock,
+                            held_pipes,
                             organ,
                             voices,
                             sample_rate,
@@ -332,6 +381,7 @@ pub fn process_message(
                     organ,
                     voices,
                     active_notes,
+                    held_pipes,
                     sample_rate,
                     voice_counter,
                     loader_pool,
