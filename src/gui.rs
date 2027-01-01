@@ -131,7 +131,8 @@ const MOUSE_DEBOUNCE_DELAY: Duration = Duration::from_millis(100);
 
 impl App for EguiApp {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut Frame) {
+    fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut Frame) {
+        let ctx = &root_ui.ctx().clone();
         // Mouse Debouncing Logic
         let input = ctx.input(|i| i.clone());
         // Check if the pointer exists (hovering) AND if it moved (delta is non-zero)
@@ -371,7 +372,7 @@ impl App for EguiApp {
 
         // Draw the UI (no more mode switching)
         self.draw_main_app_ui(
-            ctx,
+            root_ui,
             &midi_log,
             &active_notes_display,
             organ.clone(),
@@ -443,23 +444,24 @@ impl EguiApp {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn draw_main_app_ui(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         midi_log: &VecDeque<std::string::String>,
         active_notes: &HashMap<u8, Vec<u8>>,
         organ: Arc<Organ>,
         stop_channels: HashMap<usize, BTreeSet<u8>>,
         presets: &[std::option::Option<Preset>; 12],
     ) {
-        self.draw_footer(ctx);
-        self.draw_preset_panel(ctx, presets, organ.clone());
-        self.draw_log_and_midi_indicator_panel(ctx, midi_log, active_notes);
+        let ctx = &root_ui.ctx().clone();
+        self.draw_footer(root_ui);
+        self.draw_preset_panel(root_ui, presets, organ.clone());
+        self.draw_log_and_midi_indicator_panel(root_ui, midi_log, active_notes);
 
         // Determine background based on theme
-        let is_dark = ctx.style().visuals.dark_mode;
+        let is_dark = ctx.global_style().visuals.dark_mode;
         let panel_fill = if is_dark {
             egui::Color32::from_rgb(30, 30, 30) // Dark gray
         } else {
-            ctx.style().visuals.panel_fill // Standard light mode background
+            ctx.global_style().visuals.panel_fill // Standard light mode background
         };
 
         let panel_frame = egui::Frame {
@@ -470,7 +472,7 @@ impl EguiApp {
 
         egui::CentralPanel::default()
             .frame(panel_frame)
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 ui.heading(egui::RichText::new(organ.name.clone()).heading().strong());
                 ui.separator();
 
@@ -485,13 +487,14 @@ impl EguiApp {
                 let scroll_out = scroll.show(ui, |ui| {
                     self.draw_stop_list_columns(ui, organ.clone(), stop_channels.clone());
                 });
-                self.stop_list_scroll_offset = scroll_out.state.offset.y;
+                self.stop_list_scroll_offset = scroll_out.state.clamped_offset().y;
             });
     }
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
-    fn draw_footer(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
+    fn draw_footer(&mut self, root_ui: &mut egui::Ui) {
+        let ctx = &root_ui.ctx().clone();
+        egui::Panel::bottom("footer").show(root_ui, |ui| {
             ui.horizontal(|ui| {
                 // Theme Toggle Button
                 let is_dark = ui.visuals().dark_mode;
@@ -590,13 +593,13 @@ impl EguiApp {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn draw_preset_panel(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         presets: &[std::option::Option<Preset>; 12],
         organ: Arc<Organ>,
     ) {
-        egui::SidePanel::right("preset_panel")
-            .default_width(250.0)
-            .show(ctx, |ui| {
+        egui::Panel::right("preset_panel")
+            .default_size(250.0)
+            .show(root_ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("sidebar_main_scroll") // Unique ID helps egui track scroll position
                     .show(ui, |ui| {
@@ -1204,17 +1207,18 @@ impl EguiApp {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn draw_log_and_midi_indicator_panel(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         midi_log: &std::collections::VecDeque<String>,
         active_notes: &HashMap<u8, Vec<u8>>,
     ) {
+        let ctx = &root_ui.ctx().clone();
         const LOG_WIDTH: f32 = 300.0;
-        let visuals = ctx.style().visuals.clone();
+        let visuals = ctx.global_style().visuals.clone();
 
-        egui::TopBottomPanel::bottom("bottom_panel")
+        egui::Panel::bottom("bottom_panel")
             .resizable(true)
-            .default_height(100.0)
-            .show(ctx, |ui| {
+            .default_size(100.0)
+            .show(root_ui, |ui| {
                 let full_rect = ui.available_rect_before_wrap();
                 let split_x = (full_rect.left() + LOG_WIDTH).min(full_rect.right());
                 let (log_rect, indicator_rect) = full_rect.split_left_right_at_x(split_x);

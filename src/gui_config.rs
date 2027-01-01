@@ -255,7 +255,8 @@ impl ConfigApp {
 }
 
 impl App for ConfigApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut Frame) {
+    fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut Frame) {
+        let ctx = &root_ui.ctx().clone();
         // Wake up periodically so we can detect web-driven start/quit
         // requests and incoming shared-state mutations even when the user
         // isn't interacting with the GUI.
@@ -302,7 +303,7 @@ impl App for ConfigApp {
         let mut start_clicked = false;
         let mut quit_clicked = false;
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(root_ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {

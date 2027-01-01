@@ -29,9 +29,9 @@ fft-convolver = "0.4.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.149"
 quick-xml = { version = "0.39", features = ["serde", "serialize"] }
-eframe = "0.33.3"
-egui = "0.33.3"
-rfd = "0.17.2"
+eframe = { version = "0.38.1", features = ["glow"] }
+egui = "0.38.1"
+rfd = "0.18.0"
 confy = "2.0"
 dirs = "6.0"
 hotpath = { version = "0.14.0", optional = true }
