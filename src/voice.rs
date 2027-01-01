@@ -63,6 +63,14 @@ pub struct Voice {
     /// Set if closing these enclosures also dulls the tone.
     pub swell_tone: Option<SwellTone>,
 
+    /// Index into the engine's pitches of pipes, and the part of its
+    /// frequency that the sample gets higher by with each step of that pitch.
+    pub pitch: Option<(usize, f32)>,
+    /// Frames of silence that are still to come before the sample
+    lead_in: usize,
+    /// How long the release of this pipe waits after its key
+    pub release_delay_frames: usize,
+
     pub input_buffer: Vec<f32>,
     pub buffer_start_idx: usize,
     pub cursor_pos: f32,
@@ -128,10 +136,23 @@ impl Voice {
             perspective: 0,
             enclosures: Arc::default(),
             swell_tone: None,
+            pitch: None,
+            lead_in: 0,
+            release_delay_frames: 0,
             input_buffer: Vec::new(),
             buffer_start_idx: 0,
             cursor_pos: 0.0,
         })
+    }
+
+    /// Lets the sample start later, like a pipe that takes its time to speak.
+    pub fn delay(&mut self, frames: usize) {
+        self.lead_in = frames;
+    }
+
+    /// True as long as nothing of the sample has been asked for yet.
+    pub fn is_waiting(&self) -> bool {
+        self.lead_in > 0
     }
 
     /// Stops loading the rest of the sample. What is already in memory can still be played.
@@ -206,6 +227,13 @@ impl Voice {
         }
 
         let end = self.buffer_start_idx + wanted;
+        if self.lead_in > 0 {
+            let missing = end.saturating_sub(self.input_buffer.len()) / CHANNEL_COUNT;
+            let silent = missing.min(self.lead_in);
+            let filled = self.input_buffer.len();
+            self.input_buffer.resize(filled + silent * CHANNEL_COUNT, 0.0);
+            self.lead_in -= silent;
+        }
         if let Some(preloaded) = &self.preloaded {
             preloaded.read(
                 &mut self.preloaded_position,

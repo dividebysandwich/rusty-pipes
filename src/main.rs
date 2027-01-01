@@ -803,6 +803,7 @@ fn main() -> Result<()> {
         let gui_is_running = Arc::new(AtomicBool::new(true));
         let gui_running_clone = gui_is_running.clone();
 
+        let console_is_moving = Arc::clone(&app_state.lock().unwrap().console_is_moving);
         let thread_handle = thread::spawn(move || {
             log::info!("MIDI logic thread started.");
             let mut egui_ctx: Option<egui::Context> = None;
@@ -824,9 +825,23 @@ fn main() -> Result<()> {
                     }
                 }
 
+                // Switches of the console that follow others after a delay
+                let is_moving = console_is_moving.load(Ordering::Relaxed);
+                if is_moving {
+                    let mut app_state_locked = logic_app_state.lock().unwrap();
+                    app_state_locked.advance_console(&logic_audio_tx);
+                    if let Some(ctx) = &egui_ctx {
+                        if gui_running_clone.load(Ordering::Relaxed) {
+                            ctx.request_repaint_after(Duration::from_millis(4));
+                        }
+                    }
+                }
+
                 // Use recv_timeout instead of recv
-                // This wakes up every 250ms to check the while-loop condition (stop_signal)
-                match tui_rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                // This wakes up often enough to check the while-loop condition
+                // (stop_signal) and to notice that the console has begun to move
+                let wait = if is_moving { 4 } else { 20 };
+                match tui_rx.recv_timeout(std::time::Duration::from_millis(wait)) {
                     Ok(msg) => {
                         if logic_stop_clone.load(Ordering::Relaxed) {
                             log::info!("MIDI logic thread stop signal received. Exiting.");

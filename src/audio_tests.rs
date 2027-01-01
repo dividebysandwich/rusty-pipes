@@ -252,6 +252,7 @@ fn bench_organ(dir: &std::path::Path) -> Organ {
                     gain_db: p.gain_db,
                     pitch_tuning_cents: 0.0,
                     swell_filters: Arc::default(),
+                    voicing: Default::default(),
                     releases: Vec::new(),
                     preloaded_bytes: None,
                 };
@@ -403,6 +404,9 @@ fn render_note(organ: Organ, setup: &[AppMessage], stop: &str, note: u8) -> Vec<
             AppMessage::SetTremulantActive(id, on) => {
                 AppMessage::SetTremulantActive(id.clone(), *on)
             }
+            AppMessage::SetPipePitch(i, steps) => AppMessage::SetPipePitch(*i, *steps),
+            AppMessage::SetPipeTone(i, decibels) => AppMessage::SetPipeTone(*i, *decibels),
+            AppMessage::SetPipeDelays(on) => AppMessage::SetPipeDelays(*on),
             _ => unreachable!(),
         });
     }
@@ -573,6 +577,80 @@ fn a_closed_enclosure_takes_off_what_is_above_the_corner() {
         assert!((0.74..0.77).contains(&half_open), "{}", half_open);
         assert!((0.95..1.01).contains(&far_below), "{}", far_below);
     }
+}
+
+/// The pipes of Stop A follow the first pitch and tone that sliders of a
+/// console set, and take ten blocks to speak if they are to wait.
+fn organ_with_voiced_pipes(dir: &std::path::Path) -> Organ {
+    let mut organ = build_fixture_organ(dir, FixtureMode::Precached);
+    organ.voicing.pitches = vec![(0, 0.0)];
+    organ.voicing.tones = vec![(0, 0.0)];
+    organ.voicing.has_delays = true;
+    for pipe in organ.ranks.get_mut("001").unwrap().pipes.values_mut() {
+        pipe.voicing.pitch = Some((0, 0.001));
+        pipe.voicing.tone = Some((0, 20.0));
+        pipe.voicing.speech_delay_ms = (10 * BLOCK) as f32 * 1000.0 / FIXTURE_RATE as f32;
+    }
+    organ
+}
+
+#[test]
+fn a_slider_retunes_its_pipes() {
+    let dir = TempDir::new("voiced");
+    let frequency = |setup: &[AppMessage], stop: &str| {
+        let out = render_note(organ_with_voiced_pipes(dir.path()), setup, stop, 64);
+        let held = &out[4 * BLOCK * 2..30 * BLOCK * 2];
+        let left: Vec<f32> = held.iter().step_by(2).copied().collect();
+        estimate_freq(&left, FIXTURE_RATE)
+    };
+    for (steps, ratio) in [(100.0, 1.1), (-50.0, 0.95)] {
+        let retuned = [AppMessage::SetPipePitch(0, steps)];
+        let higher = frequency(&retuned, "Stop A") / frequency(&[], "Stop A");
+        assert!((higher / ratio - 1.0).abs() < 0.005, "{}", higher);
+        // The other stop doesn't follow the slider
+        let other = frequency(&retuned, "Stop B") / frequency(&[], "Stop B");
+        assert!((other - 1.0).abs() < 0.001, "{}", other);
+    }
+}
+
+#[test]
+fn a_slider_changes_the_tone_of_its_pipes() {
+    let dir = TempDir::new("voiced");
+    let level = |setup: &[AppMessage], stop: &str| {
+        let out = render_note(organ_with_voiced_pipes(dir.path()), setup, stop, 64);
+        rms(&out[4 * BLOCK * 2..30 * BLOCK * 2])
+    };
+    // The pipes sound far above where their overtones are said to begin
+    for (decibels, gain) in [(6.0, 2.0), (-6.0, 0.5)] {
+        let shaped = [AppMessage::SetPipeTone(0, decibels)];
+        let louder = level(&shaped, "Stop A") / level(&[], "Stop A");
+        assert!((louder / gain - 1.0).abs() < 0.03, "{}", louder);
+        let other = level(&shaped, "Stop B") / level(&[], "Stop B");
+        assert!((other - 1.0).abs() < 0.001, "{}", other);
+    }
+}
+
+#[test]
+fn a_pipe_takes_its_time_to_speak() {
+    let dir = TempDir::new("voiced");
+    let organ = || organ_with_voiced_pipes(dir.path());
+    // Nothing waits unless the console asks for it
+    assert_same(&render_note(organ(), &[], "Stop A", 64), &plain("Stop A", 64));
+    let delayed = render_note(organ(), &[AppMessage::SetPipeDelays(true)], "Stop A", 64);
+    let plain = plain("Stop A", 64);
+    let (start, late) = (2 * BLOCK * 2, 12 * BLOCK * 2);
+    assert_eq!(rms(&delayed[..late]), 0.0);
+    assert_same(&delayed[late..30 * BLOCK * 2], &plain[start..20 * BLOCK * 2]);
+
+    // A key that is let go of before that is never heard
+    let mut h = Harness::new(organ(), FIXTURE_RATE, 0.5);
+    h.send(AppMessage::SetPipeDelays(true));
+    h.send(on(64, "Stop A"));
+    h.render(5);
+    h.send(off(64, "Stop A"));
+    h.render(40);
+    assert_eq!(rms(&h.out), 0.0);
+    assert_eq!(h.engine.voice_count(), 0);
 }
 
 #[test]

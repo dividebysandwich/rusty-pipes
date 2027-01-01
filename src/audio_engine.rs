@@ -13,6 +13,10 @@ use crate::midi_recorder::MidiRecorder;
 use crate::organ::{Organ, StopRankLink};
 use crate::voice::{CHANNEL_COUNT, TREMULANT_AM_BOOST, TremulantLfo, Voice};
 
+/// The most that a slider of a console can add to the overtones of a pipe or
+/// take off them.
+const MAX_TONE_DB: f32 = 24.0;
+
 /// The sample-mixing engine. Owns all voices and renders one block of
 /// interleaved stereo audio per `process_block` call. It has no knowledge of
 /// the audio device, so it can be driven by the real-time thread or offline.
@@ -45,6 +49,14 @@ pub struct AudioEngine {
     enclosure_gain_prev: Vec<f32>,
     enclosure_position: Vec<f32>,
     enclosure_position_prev: Vec<f32>,
+    /// What sliders of the console do to the pitch (in steps of their control)
+    /// and to the overtones (as a gain) of the pipes that follow them.
+    pipe_pitch: Vec<f32>,
+    pipe_pitch_prev: Vec<f32>,
+    pipe_tone: Vec<f32>,
+    pipe_tone_prev: Vec<f32>,
+    /// Whether pipes wait before they speak, if their organ says how long.
+    delays_pipes: bool,
     active_notes: HashMap<u8, Vec<ActiveNote>>,
     held_pipes: HeldPipes,
     voices: HashMap<u64, Voice>,
@@ -102,6 +114,8 @@ impl AudioEngine {
             organ.stops.iter().map(|s| s.effective_links()).collect();
         let perspective_count = organ.perspectives.len().max(1);
         let enclosure_count = organ.enclosures.len();
+        let pitch_count = organ.voicing.pitches.len();
+        let tone_count = organ.voicing.tones.len();
 
         Self {
             organ,
@@ -125,6 +139,11 @@ impl AudioEngine {
             enclosure_gain_prev: vec![1.0; enclosure_count],
             enclosure_position: vec![1.0; enclosure_count],
             enclosure_position_prev: vec![1.0; enclosure_count],
+            pipe_pitch: vec![0.0; pitch_count],
+            pipe_pitch_prev: vec![0.0; pitch_count],
+            pipe_tone: vec![1.0; tone_count],
+            pipe_tone_prev: vec![1.0; tone_count],
+            delays_pipes: false,
             active_notes: HashMap::new(),
             held_pipes: HeldPipes::default(),
             voices: HashMap::with_capacity(128),
@@ -186,6 +205,17 @@ impl AudioEngine {
                     *p = position.clamp(0.0, 1.0);
                 }
             }
+            AppMessage::SetPipePitch(index, steps) => {
+                if let Some(p) = self.pipe_pitch.get_mut(index).filter(|_| steps.is_finite()) {
+                    *p = steps;
+                }
+            }
+            AppMessage::SetPipeTone(index, decibels) => {
+                if let Some(t) = self.pipe_tone.get_mut(index).filter(|_| decibels.is_finite()) {
+                    *t = 10f32.powf(decibels.clamp(-MAX_TONE_DB, MAX_TONE_DB) / 20.0);
+                }
+            }
+            AppMessage::SetPipeDelays(on) => self.delays_pipes = on,
             _ => process_message(
                 msg,
                 clock,
@@ -228,6 +258,7 @@ impl AudioEngine {
             active_tremulants_ids,
             loader_pool,
             pending_note_queue,
+            delays_pipes,
             ..
         } = self;
 
@@ -246,6 +277,7 @@ impl AudioEngine {
                     stop_name_to_index_map,
                     stop_links,
                     active_tremulants_ids,
+                    *delays_pipes,
                     sample_rate,
                     loader_pool,
                 );
@@ -315,6 +347,10 @@ impl AudioEngine {
             enclosure_gain_prev,
             enclosure_position,
             enclosure_position_prev,
+            pipe_pitch,
+            pipe_pitch_prev,
+            pipe_tone,
+            pipe_tone_prev,
             ..
         } = self;
 
@@ -414,7 +450,9 @@ impl AudioEngine {
                 // We need more than one buffer worth of data to be safe.
                 // Check for the end first, as data can arrive in between.
                 let is_finished = rv.is_stream_finished();
-                if !rv.input_buffer.is_empty() || rv.has_frames(buffer_size_frames + 1) {
+                if rv.is_waiting() {
+                    // The pipe goes on until its release begins
+                } else if !rv.input_buffer.is_empty() || rv.has_frames(buffer_size_frames + 1) {
                     crossfades_to_start.push((attack_id, release_id));
                 } else if is_finished {
                     // If the loader finished but gave us no data, abort the wait
@@ -456,8 +494,16 @@ impl AudioEngine {
                 (1.0, 1.0)
             };
 
-            let pitch_start = 1.0 + (trem_start_am - 1.0) * 0.1;
-            let pitch_end = 1.0 + (trem_end_am - 1.0) * 0.1;
+            // A slider of the console can retune the pipe
+            let (tuned_start, tuned_end) = voice.pitch.map_or((1.0, 1.0), |(index, per_step)| {
+                let tuned = |steps: &[f32]| {
+                    let steps = steps.get(index).copied().unwrap_or(0.0);
+                    (1.0 + steps * per_step).clamp(0.5, 2.0)
+                };
+                (tuned(pipe_pitch_prev), tuned(pipe_pitch))
+            });
+            let pitch_start = (1.0 + (trem_start_am - 1.0) * 0.1) * tuned_start;
+            let pitch_end = (1.0 + (trem_end_am - 1.0) * 0.1) * tuned_end;
             let avg_pitch = (pitch_start + pitch_end) * 0.5;
 
             let needed_frames_float = buffer_size_frames as f32 * avg_pitch;
@@ -510,13 +556,15 @@ impl AudioEngine {
                 dyn_end *= enclosure_gain.get(e).copied().unwrap_or(1.0);
             }
 
-            // A closing swell box also dulls the tone
+            // A closing swell box also dulls the tone, and a slider can change it
             let tone = voice.swell_tone.as_ref();
-            let treble_at = |positions: &[f32]| tone.map_or(1.0, |t| t.treble_at(positions));
-            let mut treble = treble_at(enclosure_position_prev);
-            let treble_end = treble_at(enclosure_position);
+            let treble_at = |positions: &[f32], tones: &[f32]| {
+                tone.map_or(1.0, |t| t.treble_at(positions, tones))
+            };
+            let mut treble = treble_at(enclosure_position_prev, pipe_tone_prev);
+            let treble_end = treble_at(enclosure_position, pipe_tone);
             let treble_delta = (treble_end - treble) / buffer_size_frames as f32;
-            let is_box_open = treble >= 1.0 && treble_end >= 1.0;
+            let is_box_open = treble == 1.0 && treble_end == 1.0;
             if is_box_open {
                 if let Some(tone) = voice.swell_tone.as_mut() {
                     tone.pause();
@@ -628,6 +676,8 @@ impl AudioEngine {
         perspective_gain_prev.copy_from_slice(perspective_gain);
         enclosure_gain_prev.copy_from_slice(enclosure_gain);
         enclosure_position_prev.copy_from_slice(enclosure_position);
+        pipe_pitch_prev.copy_from_slice(pipe_pitch);
+        pipe_tone_prev.copy_from_slice(pipe_tone);
 
         // Remove voices
         if !voices_to_remove.is_empty() {

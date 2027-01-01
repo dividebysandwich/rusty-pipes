@@ -245,6 +245,30 @@ pub struct Voicing {
     pub levels: Vec<VoicedLevel>,
     /// Indices of the enclosures that are the sliders.
     pub sliders: Vec<usize>,
+    /// The controls of the network that retune pipes, each with its value
+    /// while no slider has been touched. See `PipeVoicing::pitch`.
+    pub pitches: Vec<(usize, f32)>,
+    /// The same for those that make the overtones of pipes stronger or weaker.
+    pub tones: Vec<(usize, f32)>,
+    /// Whether pipes take their time to speak, see `PipeVoicing::speech_delay_ms`.
+    pub has_delays: bool,
+    /// The switch that turns these delays on and off, if the console has one.
+    pub delay_switch: Option<usize>,
+}
+
+/// What sliders and switches of the console do to a single pipe.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PipeVoicing {
+    /// Index into `Voicing::pitches`, and the part of its frequency that the
+    /// pipe gets higher by with each step of that control.
+    pub pitch: Option<(usize, f32)>,
+    /// Index into `Voicing::tones`, and the frequency above which a step of
+    /// that control adds a decibel.
+    pub tone: Option<(usize, f32)>,
+    /// How long after its key the pipe starts to speak, in milliseconds.
+    pub speech_delay_ms: f32,
+    /// How long after its key it stops.
+    pub release_delay_ms: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -403,7 +427,7 @@ impl SwellFilter {
 
 /// Represents a single pipe with its attack and release samples.
 #[allow(dead_code)]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Pipe {
     pub attack_sample_path: PathBuf,
     pub gain_db: f32,
@@ -411,6 +435,7 @@ pub struct Pipe {
     /// The swell boxes that change the tone of the pipe (indices into
     /// `Organ::enclosures`).
     pub swell_filters: Arc<[(usize, SwellFilter)]>,
+    pub voicing: PipeVoicing,
     pub releases: Vec<ReleaseSample>,
     pub preloaded_bytes: Option<Arc<PreloadedSample>>,
 }

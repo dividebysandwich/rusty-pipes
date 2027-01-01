@@ -22,7 +22,7 @@ use crate::organ::{
     Tremulant,
 };
 use crate::organ_switches::{set_member, turn_on, update_engaged};
-use crate::switch_network::{CONTROL_MAX, NetworkState};
+use crate::switch_network::{CONTROL_MAX, Moving, NetworkState};
 
 /// How deep coupler chains without a filter are followed (manual -> coupler
 /// -> manual -> ...).
@@ -252,8 +252,15 @@ pub struct ConsoleState {
     pub engaged_switches: BTreeSet<usize>,
     /// The values of the controls of `Organ::switch_network`.
     pub control_values: Vec<f32>,
+    /// The controls that are on their way, e.g. one that delays a switch.
+    moving: Moving,
     /// The positions of the sliders that the levels of the ranks were last set for.
     voiced_positions: Vec<f32>,
+    /// How far the sliders have moved each of `Voicing::pitches` from where it
+    /// is at rest, in steps of the control.
+    pub pitch_offsets: Vec<f32>,
+    /// The same for `Voicing::tones`.
+    pub tone_offsets: Vec<f32>,
     /// 0.0 = closed, 1.0 = open, per enclosure.
     pub enclosure_positions: Vec<f32>,
     /// The real pedals assigned to the enclosures.
@@ -393,6 +400,8 @@ impl ConsoleState {
                 state.move_control(organ, i);
             }
         }
+        // What was on its way when the organ was closed has long arrived
+        state.advance(organ, None);
         state.follow_controls(organ);
         state.follow_switches(organ);
         for (i, perspective) in organ.perspectives.iter().enumerate() {
@@ -482,6 +491,7 @@ impl ConsoleState {
                 let mut state = NetworkState {
                     engaged: &mut self.engaged_switches,
                     values: &mut self.control_values,
+                    moving: &mut self.moving,
                 };
                 network.set_switch(&mut state, index, on);
             }
@@ -523,9 +533,43 @@ impl ConsoleState {
             let mut state = NetworkState {
                 engaged: &mut self.engaged_switches,
                 values: &mut self.control_values,
+                moving: &mut self.moving,
             };
             network.set_control(&mut state, control, value);
         }
+    }
+
+    /// Whether something on the console is still on its way, so that
+    /// `advance` has to be called.
+    pub fn is_moving(&self) -> bool {
+        !self.moving.is_empty()
+    }
+
+    /// Lets time pass for what takes some on the console, like a switch that
+    /// follows another with a delay. `None` takes everything to where it
+    /// comes to rest. Returns whether something is still on its way.
+    pub fn advance(&mut self, organ: &Organ, ms: Option<f32>) -> bool {
+        let Some(network) = &organ.switch_network else {
+            return false;
+        };
+        let mut state = NetworkState {
+            engaged: &mut self.engaged_switches,
+            values: &mut self.control_values,
+            moving: &mut self.moving,
+        };
+        match ms {
+            Some(ms) => network.advance(&mut state, ms),
+            None => {
+                network.settle(&mut state);
+                false
+            }
+        }
+    }
+
+    /// Whether the pipes wait before they speak, as far as they have delays.
+    pub fn delays_pipes(&self, organ: &Organ) -> bool {
+        let switch = organ.voicing.delay_switch;
+        organ.voicing.has_delays && switch.is_none_or(|s| self.engaged_switches.contains(&s))
     }
 
     /// Moves the pedals and sliders that the console has moved by itself, e.g.
@@ -554,9 +598,11 @@ impl ConsoleState {
         let voicing = &organ.voicing;
         let position = |index: &usize| self.enclosure_positions.get(*index).copied();
         let positions: Vec<f32> = voicing.sliders.iter().filter_map(position).collect();
-        let Some(network) = organ.switch_network.as_ref().filter(|_| {
-            !voicing.levels.is_empty() && positions != self.voiced_positions
-        }) else {
+        let is_used =
+            !(voicing.levels.is_empty() && voicing.pitches.is_empty() && voicing.tones.is_empty());
+        let network = organ.switch_network.as_ref();
+        let Some(network) = network.filter(|_| is_used && positions != self.voiced_positions)
+        else {
             return Vec::new();
         };
         // The levels only follow the sliders: what else acts on them while the
@@ -571,6 +617,9 @@ impl ConsoleState {
         let defaults = switches.filter(|(_, s)| s.default_engaged).map(|(i, _)| i);
         let values = network.evaluate_controls(&defaults.collect(), &controls);
         self.voiced_positions = positions;
+        let offset = |(control, rest): &(usize, f32)| values.get(*control).map_or(0.0, |v| v - rest);
+        self.pitch_offsets = voicing.pitches.iter().map(offset).collect();
+        self.tone_offsets = voicing.tones.iter().map(offset).collect();
         let mut changed = Vec::new();
         for level in &voicing.levels {
             let value = values.get(level.control).copied().unwrap_or(level.full);

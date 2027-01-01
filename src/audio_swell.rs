@@ -9,6 +9,8 @@ use crate::voice::CHANNEL_COUNT;
 /// Weakens what lies above a corner frequency, more so the further the box closes.
 pub struct SwellTone {
     boxes: Arc<[(usize, SwellFilter)]>,
+    /// Index of the tone of the pipe that a slider of the console sets
+    shaped_by: Option<usize>,
     coefficient: f32,
     state: [f32; CHANNEL_COUNT],
     /// False while the box is open and the filter is left out
@@ -16,28 +18,42 @@ pub struct SwellTone {
 }
 
 impl SwellTone {
-    /// Without a box that changes the tone there is nothing to do.
-    pub fn new(boxes: &Arc<[(usize, SwellFilter)]>, sample_rate: u32) -> Option<Self> {
+    /// Without a box that changes the tone there is nothing to do, unless a
+    /// slider of the console does: `shaping` is the index of the tone that it
+    /// sets and the frequency where the overtones of the pipe begin.
+    pub fn new(
+        boxes: &Arc<[(usize, SwellFilter)]>,
+        shaping: Option<(usize, f32)>,
+        sample_rate: u32,
+    ) -> Option<Self> {
         // One filter is enough: several boxes only differ in how much they take
         let filters = boxes.iter().map(|(_, filter)| filter);
-        let strongest = filters.min_by(|a, b| a.closed_gain.total_cmp(&b.closed_gain))?;
-        let corner = (strongest.corner_hz / sample_rate as f32).clamp(0.0, 0.49);
+        let strongest = filters.min_by(|a, b| a.closed_gain.total_cmp(&b.closed_gain));
+        let corner_hz = match (strongest, shaping) {
+            (Some(strongest), _) => strongest.corner_hz,
+            (None, Some((_, from_hz))) => from_hz,
+            (None, None) => return None,
+        };
+        let corner = (corner_hz / sample_rate as f32).clamp(0.0, 0.49);
         let g = (std::f32::consts::PI * corner).tan();
         Some(Self {
             boxes: Arc::clone(boxes),
+            shaped_by: shaping.map(|(index, _)| index),
             coefficient: g / (1.0 + g),
             state: [0.0; CHANNEL_COUNT],
             is_running: false,
         })
     }
 
-    /// Gain of the high frequencies for the positions of all boxes (1.0 = open).
-    pub fn treble_at(&self, positions: &[f32]) -> f32 {
+    /// Gain of the high frequencies for the positions of all boxes (1.0 = open)
+    /// and the tones that the sliders of the console ask for.
+    pub fn treble_at(&self, positions: &[f32], tones: &[f32]) -> f32 {
         let gain = |&(index, filter): &(usize, SwellFilter)| {
             let position = positions.get(index).copied().unwrap_or(1.0);
             filter.closed_gain + (1.0 - filter.closed_gain) * position
         };
-        self.boxes.iter().map(gain).product()
+        let shaped = self.shaped_by.and_then(|index| tones.get(index));
+        self.boxes.iter().map(gain).product::<f32>() * shaped.copied().unwrap_or(1.0)
     }
 
     /// At a treble of 1.0 nothing changes, so the filter can be left out until
@@ -81,7 +97,7 @@ mod tests {
     const RATE: u32 = 48_000;
 
     fn tone(boxes: &[(usize, SwellFilter)]) -> SwellTone {
-        SwellTone::new(&boxes.into(), RATE).unwrap()
+        SwellTone::new(&boxes.into(), None, RATE).unwrap()
     }
 
     fn closed_box(max_hz: f32, min_hz: f32) -> SwellTone {
@@ -90,7 +106,7 @@ mod tests {
 
     /// How much a tone loses in a closed box.
     fn loss_db(mut tone: SwellTone, frequency: f32) -> f32 {
-        let treble = tone.treble_at(&[0.0]);
+        let treble = tone.treble_at(&[0.0], &[]);
         let (mut before, mut after) = (0.0, 0.0);
         for i in 0..RATE {
             let x = (std::f32::consts::TAU * frequency * i as f32 / RATE as f32).sin();
@@ -135,9 +151,27 @@ mod tests {
     fn each_box_takes_its_own_share() {
         let strong = SwellFilter::new(100.0, 700.0, 12.0);
         let boxes = tone(&[(0, strong), (2, SwellFilter::plain(0.0))]);
-        assert_eq!(boxes.treble_at(&[1.0, 0.0, 0.0]), 1.0);
-        assert_eq!(boxes.treble_at(&[0.0, 0.0, 1.0]), strong.closed_gain);
-        assert!(SwellTone::new(&Arc::default(), RATE).is_none());
+        assert_eq!(boxes.treble_at(&[1.0, 0.0, 0.0], &[]), 1.0);
+        assert_eq!(boxes.treble_at(&[0.0, 0.0, 1.0], &[]), strong.closed_gain);
+        assert!(SwellTone::new(&Arc::default(), None, RATE).is_none());
+    }
+
+    #[test]
+    fn a_slider_makes_the_overtones_stronger_or_weaker() {
+        // A pipe of 100 Hz whose overtones get 6 dB
+        for (gain, frequency, loss) in [(2.0, 100.0, -2.0..0.0), (2.0, 4000.0, -6.1..-5.7), (0.5, 4000.0, 5.7..6.1)] {
+            let mut tone = SwellTone::new(&Arc::default(), Some((1, 250.0)), RATE).unwrap();
+            let treble = tone.treble_at(&[], &[1.0, gain]);
+            let (mut before, mut after) = (0.0, 0.0);
+            for i in 0..RATE {
+                let x = (std::f32::consts::TAU * frequency * i as f32 / RATE as f32).sin();
+                let (y, _) = tone.process(x, x, treble);
+                before += x * x;
+                after += y * y;
+            }
+            let lost = 10.0 * (before / after).log10();
+            assert!(loss.contains(&lost), "{} Hz lost {} dB", frequency, lost);
+        }
     }
 
     #[test]

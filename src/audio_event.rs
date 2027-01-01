@@ -99,6 +99,15 @@ pub fn trigger_note_release(
         return;
     }
     let press_duration = clock.press_duration_ms(&stopped_note, sample_rate);
+    let attack_voice = voices.get_mut(&stopped_note.voice_id);
+    let release_delay = attack_voice.as_ref().map_or(0, |v| v.release_delay_frames);
+    if let Some(voice) = attack_voice.filter(|v| v.is_waiting()) {
+        // The pipe had not begun to speak yet, so it never does
+        voice.cancel_stream();
+        voice.is_fading_out = true;
+        voice.fade_level = 0.0;
+        return;
+    }
 
     if let Some(rank) = organ.ranks.get(&stopped_note.rank_id) {
         if let Some(pipe) = rank.pipes.get(&note) {
@@ -129,7 +138,10 @@ pub fn trigger_note_release(
                         voice.fade_level = 0.0;
                         voice.perspective = rank.perspective;
                         voice.enclosures = Arc::clone(&rank.enclosures);
-                        voice.swell_tone = SwellTone::new(&pipe.swell_filters, sample_rate);
+                        voice.swell_tone =
+                            SwellTone::new(&pipe.swell_filters, pipe.voicing.tone, sample_rate);
+                        voice.pitch = pipe.voicing.pitch;
+                        voice.delay(release_delay);
                         let release_voice_id = *voice_counter;
                         *voice_counter += 1;
                         voices.insert(release_voice_id, voice);
@@ -200,9 +212,11 @@ pub fn process_note_on(
     stop_map: &HashMap<String, usize>,
     stop_links: &[Vec<StopRankLink>],
     active_tremulants: &HashMap<String, bool>,
+    delays_pipes: bool,
     sample_rate: u32,
     loader_pool: &LoaderPool,
 ) {
+    let frames = |ms: f32| (ms.clamp(0.0, 5000.0) * sample_rate as f32 / 1000.0) as usize;
     if let AppMessage::NoteOn(note, _vel, stop_name) = msg {
         let note_on_time = Instant::now();
         if let Some(stop_index) = stop_map.get(&stop_name) {
@@ -275,7 +289,17 @@ pub fn process_note_on(
                             Ok(mut voice) => {
                                 voice.perspective = rank.perspective;
                                 voice.enclosures = Arc::clone(&rank.enclosures);
-                                voice.swell_tone = SwellTone::new(&pipe.swell_filters, sample_rate);
+                                voice.swell_tone = SwellTone::new(
+                                    &pipe.swell_filters,
+                                    pipe.voicing.tone,
+                                    sample_rate,
+                                );
+                                voice.pitch = pipe.voicing.pitch;
+                                if delays_pipes {
+                                    voice.delay(frames(pipe.voicing.speech_delay_ms));
+                                    voice.release_delay_frames =
+                                        frames(pipe.voicing.release_delay_ms);
+                                }
                                 let voice_id = *voice_counter;
                                 *voice_counter += 1;
                                 voices.insert(voice_id, voice);

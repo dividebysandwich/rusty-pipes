@@ -6,17 +6,23 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::organ::{Enclosure, Organ, VoicedLevel, Voicing};
+use crate::organ::{Enclosure, Organ, PipeVoicing, VoicedLevel, Voicing};
 use crate::organ_hauptwerk::{Fields, field, field_num, numeric};
 use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
 use crate::switch_network::{
-    CONTROL_MAX, Control, ControlLink, ControlOperation, Link, LinkAction, NetworkCombination,
-    NetworkState, Stage, StoredSwitch, SwitchNetwork,
+    CONTROL_MAX, Control, ControlLink, ControlOperation, Link, LinkAction, Motion, Moving,
+    NetworkCombination, NetworkState, Stage, StoredSwitch, SwitchNetwork,
 };
 
 /// More switches than any console has. A definition that needs more is
 /// played without its network.
 const MAX_SWITCHES: usize = 30_000;
+
+/// How long a step of a control takes whose link gives it a speed.
+const SPEED_FIELD: &str = "WillisTypeIncSpeedInMillisecondsPerStepWithOneStepDiff";
+
+/// How far the switch that delays a pipe can be from the one that opens it.
+const MAX_DELAY_DISTANCE: usize = 6;
 
 /// How many switches that are not knobs are offered in the lists.
 const MAX_SHARED_SWITCHES: usize = 48;
@@ -34,6 +40,21 @@ pub(crate) struct Outputs<'a> {
     pub enclosures: Vec<(&'a str, usize)>,
     /// ID of the control that scales the volume of a rank, and the ID of the rank
     pub levels: Vec<(&'a str, &'a str)>,
+    pub pipes: PipeOutputs<'a>,
+}
+
+/// What the definition sets for single pipes, each given by the ID of its
+/// rank and its note.
+#[derive(Default, Clone)]
+pub(crate) struct PipeOutputs<'a> {
+    /// The ID of the control that retunes the pipe, and the part of its
+    /// frequency that a step of the control adds
+    pub pitches: Vec<(&'a str, u8, &'a str, f32)>,
+    /// The ID of the control that adds to the level of its overtones, and the
+    /// frequency where these begin
+    pub tones: Vec<(&'a str, u8, &'a str, f32)>,
+    /// The ID of the switch that opens the pipe
+    pub pallets: Vec<(&'a str, u8, &'a str)>,
 }
 
 /// Where the switches and controls of the definition ended up.
@@ -112,6 +133,8 @@ fn find_needed<'a>(source: &Source<'a>, outputs: &Outputs<'a>) -> Needed<'a> {
     switches.extend(shown.filter_map(|s| field(s, "SwitchID")));
     controls.extend(outputs.enclosures.iter().map(|(id, _)| *id));
     controls.extend(outputs.levels.iter().map(|(id, _)| *id));
+    controls.extend(outputs.pipes.pitches.iter().map(|(_, _, id, _)| *id));
+    controls.extend(outputs.pipes.tones.iter().map(|(_, _, id, _)| *id));
     let shown = source.list("ContinuousControl").iter();
     let shown = shown.filter(|c| field(c, "ImageSetInstanceID").is_some());
     controls.extend(shown.filter_map(|c| field(c, "ControlID")));
@@ -262,9 +285,21 @@ fn read_control_links(
         let Ok(condition) = condition(row, switches) else {
             continue;
         };
-        // Only a plain link rescales. The others follow with a delay, which is left out.
-        let is_plain = field(row, "LinkTypeCode") == Some("1");
+        // Only a plain link rescales. The others take time to follow.
+        let link_type = field(row, "LinkTypeCode");
+        let is_plain = link_type == Some("1");
+        let motion = match link_type {
+            Some("2") => Motion::Speed {
+                ms_per_step: number(row, SPEED_FIELD, 0.0).max(0.0),
+            },
+            Some("3") => Motion::Inertia {
+                pull: number(row, "InertiaModelTypePositiveAcceleratingCoeff", 0.0),
+                damping: number(row, "InertiaModelTypePositiveDampingCoeff", 0.0),
+            },
+            _ => Motion::Instant,
+        };
         links.push(ControlLink {
+            motion,
             increment: number(row, "SourceControlValueIncrement", 0.0) * is_plain as u8 as f32,
             coefficient: if is_plain {
                 number(row, "SourceControlValueCoefficient", 1.0)
@@ -305,6 +340,174 @@ fn read_control_links(
         });
     }
     links
+}
+
+/// How long a pipe waits after its key, and the ID of the switch that has to
+/// be on for it to wait at all.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PipeDelay<'a> {
+    on_ms: f32,
+    off_ms: f32,
+    switch: Option<&'a str>,
+}
+
+/// Finds the delays between the keys and the pipes. A definition builds one
+/// from a control that rises while a switch is on and falls while it is off,
+/// and that turns another switch on at the top and off at the bottom. Keys
+/// are not played through the switches, so these delays are found here and
+/// left to the pipes.
+struct DelaySearch<'a> {
+    links_to: HashMap<&'a str, Vec<&'a Fields>>,
+    stages_of: HashMap<&'a str, Vec<&'a Fields>>,
+    control_links_to: HashMap<&'a str, Vec<&'a Fields>>,
+    defaults: HashMap<&'a str, f32>,
+    keys: HashSet<&'a str>,
+    /// By the switch that a control turns
+    of_switch: HashMap<&'a str, Option<PipeDelay<'a>>>,
+    of_pallet: HashMap<&'a str, Option<PipeDelay<'a>>>,
+}
+
+impl<'a> DelaySearch<'a> {
+    fn new(source: &Source<'a>) -> Self {
+        let controls = source.list("ContinuousControl").iter();
+        let defaults = controls.filter_map(|c| {
+            Some((field(c, "ControlID")?, field_num::<f32>(c, "DefaultValue").unwrap_or(0.0)))
+        });
+        let keys = source.list("DivisionInput").iter();
+        Self {
+            links_to: source.group("SwitchLinkage", "DestSwitchID"),
+            stages_of: source.group("ContinuousControlStageSwitch", "ControlledSwitchID"),
+            control_links_to: source.group("ContinuousControlLinkage", "DestControlID"),
+            defaults: defaults.collect(),
+            keys: keys.filter_map(|k| field(k, "SwitchID")).collect(),
+            of_switch: HashMap::new(),
+            of_pallet: HashMap::new(),
+        }
+    }
+
+    /// The switches that can turn this one on, or have to be on for that.
+    fn before(&self, switch: &str) -> impl Iterator<Item = &'a str> + '_ {
+        let links = self.links_to.get(switch).into_iter().flatten();
+        links.flat_map(|link| {
+            let source = field(link, "SourceSwitchID");
+            source.into_iter().chain(field(link, "ConditionSwitchID"))
+        })
+    }
+
+    /// The delay of the pipe that a switch opens: the nearest one before it.
+    fn find(&mut self, pallet: &'a str) -> Option<PipeDelay<'a>> {
+        if let Some(found) = self.of_pallet.get(pallet) {
+            return *found;
+        }
+        let mut found = None;
+        let mut seen: HashSet<&str> = HashSet::from([pallet]);
+        let mut next = vec![pallet];
+        for _ in 0..MAX_DELAY_DISTANCE {
+            let mut further = Vec::new();
+            for switch in next {
+                found = found.or_else(|| self.delay_at(switch));
+                further.extend(self.before(switch).filter(|s| seen.insert(s)));
+            }
+            if found.is_some() || further.is_empty() || seen.len() > 256 {
+                break;
+            }
+            next = further;
+        }
+        self.of_pallet.insert(pallet, found);
+        found
+    }
+
+    /// The value that a control has while nothing happens.
+    fn value_at_rest(&self, control: &str, depth: usize) -> f32 {
+        let links = self.control_links_to.get(control).into_iter().flatten();
+        // One that follows another with inertia has arrived there
+        let mut followed = links.filter(|link| {
+            field(link, "LinkTypeCode") == Some("3") && field(link, "ConditionSwitchID").is_none()
+        });
+        match followed.next().and_then(|link| field(link, "SourceControlID")) {
+            Some(source) if depth < 4 => self.value_at_rest(source, depth + 1),
+            _ => self.defaults.get(control).copied().unwrap_or(0.0),
+        }
+    }
+
+    /// The delay with which a switch follows a key, if it does.
+    fn delay_at(&mut self, switch: &'a str) -> Option<PipeDelay<'a>> {
+        if let Some(found) = self.of_switch.get(switch) {
+            return *found;
+        }
+        let found = self.read_delay(switch);
+        self.of_switch.insert(switch, found);
+        found
+    }
+
+    fn read_delay(&self, switch: &'a str) -> Option<PipeDelay<'a>> {
+        let stages = self.stages_of.get(switch)?;
+        let stage = |flag: &str| {
+            let mut stages = stages.iter().filter(|s| is_yes(s, flag));
+            let stage = stages.next()?;
+            let value = field_num::<f32>(stage, "ContinuousControlValue")?;
+            Some((field(stage, "ContinuousControlID")?, value))
+        };
+        let (control, top) = stage("EngageWhenValueIncreasing")?;
+        let (falling_control, bottom) = stage("DisengageWhenValueDecreasing")?;
+        if control != falling_control || top <= bottom {
+            return None;
+        }
+        // The links that move the control, by the state of the switch that sets it off
+        let mut trigger = None;
+        let (mut on_ms, mut off_ms) = (None, None);
+        for link in self.control_links_to.get(control)? {
+            if field(link, "LinkTypeCode") != Some("2") {
+                continue;
+            }
+            let condition = field(link, "ConditionSwitchID")?;
+            if *trigger.get_or_insert(condition) != condition {
+                return None;
+            }
+            let source = field(link, "SourceControlID")?;
+            let push = self.value_at_rest(source, 0) - CONTROL_MAX / 2.0;
+            let ms_per_step = field_num::<f32>(link, SPEED_FIELD).unwrap_or(0.0).max(0.0);
+            let ms = (top - bottom) * ms_per_step / push.abs();
+            let is_on = field(link, "ConditionSwitchLinkIfEngaged") != Some("N");
+            match (is_on, push > 0.0) {
+                (true, true) => on_ms = Some(ms),
+                (false, false) => off_ms = Some(ms),
+                _ => return None,
+            }
+        }
+        let (on_ms, off_ms) = (on_ms?, off_ms?);
+        if !on_ms.is_finite() || !off_ms.is_finite() {
+            return None;
+        }
+
+        // It has to follow a key, and may need a switch to be on for that
+        let trigger = trigger?;
+        let links = self.links_to.get(trigger)?;
+        let mut conditions = links.iter().map(|link| {
+            let is_on = field(link, "ConditionSwitchLinkIfEngaged") != Some("N");
+            field(link, "ConditionSwitchID").filter(|_| is_on)
+        });
+        let condition = conditions.next()?;
+        if conditions.any(|other| other != condition) {
+            return None;
+        }
+        let mut seen: HashSet<&str> = HashSet::from([trigger]);
+        let mut next = vec![trigger];
+        let mut follows_key = false;
+        for _ in 0..4 {
+            let mut further = Vec::new();
+            for switch in next {
+                follows_key |= self.keys.contains(switch);
+                further.extend(self.before(switch).filter(|s| seen.insert(s)));
+            }
+            next = further;
+        }
+        follows_key.then_some(PipeDelay {
+            on_ms,
+            off_ms,
+            switch: condition,
+        })
+    }
 }
 
 /// The switch that the player turns for each of the `outputs`: the nearest one
@@ -398,6 +601,7 @@ pub(crate) fn build_switch_network(
         tremulants: outputs.tremulants.clone(),
         enclosures: outputs.enclosures.clone(),
         levels: outputs.levels.clone(),
+        pipes: outputs.pipes.clone(),
     };
     let needed = find_needed(&source, outputs);
     if needed.switches.is_empty() || needed.switches.len() > MAX_SWITCHES {
@@ -541,6 +745,7 @@ pub(crate) fn build_switch_network(
     let mut state = NetworkState {
         engaged: &mut engaged,
         values: &mut values,
+        moving: &mut Moving::default(),
     };
     let mut working = 0;
     for ((switch, _), knob) in named.iter().zip(&knobs) {
@@ -549,8 +754,10 @@ pub(crate) fn build_switch_network(
         };
         let was_on = state.engaged.contains(&knob);
         network.set_switch(&mut state, knob, true);
+        network.settle(&mut state);
         working += state.engaged.contains(switch) as usize;
         network.set_switch(&mut state, knob, was_on);
+        network.settle(&mut state);
     }
     if working * 2 < stops.len().max(1) {
         log::warn!(
@@ -692,6 +899,15 @@ pub(crate) fn build_switch_network(
         sliders.iter().map(|(_, c)| (*c, value(*c))).collect()
     };
     let full = network.evaluate_controls(&defaults, &all_up(None));
+    let rest = network.evaluate_controls(&defaults, &[]);
+    // The controls that retune pipes or change their tone, in the order of their IDs
+    let list_controls = |of_pipes: &[(&str, u8, &str, f32)]| -> Vec<usize> {
+        let ids = of_pipes.iter().map(|(_, _, id, _)| *id);
+        let indices: BTreeSet<usize> = ids.filter_map(|id| control_index.get(id).copied()).collect();
+        indices.into_iter().collect()
+    };
+    let pitch_controls = list_controls(&outputs.pipes.pitches);
+    let tone_controls = list_controls(&outputs.pipes.tones);
     let mut level_controls: Vec<&str> = outputs.levels.iter().map(|(id, _)| *id).collect();
     level_controls.sort_by_key(|id| numeric(id));
     level_controls.dedup();
@@ -713,7 +929,8 @@ pub(crate) fn build_switch_network(
         let without = network.evaluate_controls(&defaults, &all_up(Some(*control)));
         let changed = level_controls.iter().filter(|(_, c)| without[*c] != full[*c]);
         let changed: Vec<usize> = changed.map(|(_, c)| *c).collect();
-        if !changed.is_empty() {
+        let mut others = pitch_controls.iter().chain(&tone_controls);
+        if !changed.is_empty() || others.any(|c| without[*c] != full[*c]) {
             voicing.sliders.push(*index);
             dependent.extend(changed);
         }
@@ -741,6 +958,72 @@ pub(crate) fn build_switch_network(
                 let boxes = rank.enclosures.iter().copied().chain([enclosure]);
                 rank.enclosures = boxes.collect();
             }
+        }
+    }
+    // Pipes whose control never moves are left alone
+    let moves = |control: &usize| voicing.sliders.iter().any(|slider| {
+        let control_of_slider = organ.enclosures[*slider].control;
+        let without = network.evaluate_controls(&defaults, &all_up(control_of_slider));
+        without[*control] != full[*control]
+    });
+    let pitch_controls: Vec<usize> = pitch_controls.into_iter().filter(moves).collect();
+    let tone_controls: Vec<usize> = tone_controls.into_iter().filter(moves).collect();
+    voicing.pitches = pitch_controls.iter().map(|c| (*c, rest[*c])).collect();
+    voicing.tones = tone_controls.iter().map(|c| (*c, rest[*c])).collect();
+    let slot = |controls: &[usize], id: &str| {
+        let control = control_index.get(id)?;
+        controls.iter().position(|c| c == control)
+    };
+    let mut voicings: HashMap<(&str, u8), PipeVoicing> = HashMap::new();
+    for (rank, note, id, per_step) in &outputs.pipes.pitches {
+        if let Some(slot) = slot(&pitch_controls, id) {
+            voicings.entry((rank, *note)).or_default().pitch = Some((slot, *per_step));
+        }
+    }
+    for (rank, note, id, from_hz) in &outputs.pipes.tones {
+        if let Some(slot) = slot(&tone_controls, id) {
+            voicings.entry((rank, *note)).or_default().tone = Some((slot, *from_hz));
+        }
+    }
+
+    // --- Pipes that take their time to speak ---
+    let mut delays = DelaySearch::new(&source);
+    let mut delay_switches: HashMap<Option<usize>, usize> = HashMap::new();
+    let mut delayed = Vec::new();
+    for (rank, note, pallet) in &outputs.pipes.pallets {
+        let Some(delay) = delays.find(pallet) else {
+            continue;
+        };
+        // One that is turned on by a switch the console doesn't have is left out
+        let switch = delay.switch.map(|id| refs.switches.get(id).copied());
+        if let Some(switch) = switch.map_or(Some(None), |s| s.map(Some)) {
+            *delay_switches.entry(switch).or_default() += 1;
+            delayed.push((*rank, *note, switch, delay));
+        }
+    }
+    // There is one switch for all of them
+    let delay_switch = delay_switches.into_iter().max_by_key(|(switch, count)| (*count, *switch));
+    if let Some((delay_switch, _)) = delay_switch {
+        voicing.has_delays = true;
+        voicing.delay_switch = delay_switch;
+        for (rank, note, switch, delay) in delayed {
+            if switch == delay_switch {
+                let of_pipe = voicings.entry((rank, note)).or_default();
+                of_pipe.speech_delay_ms = delay.on_ms;
+                of_pipe.release_delay_ms = delay.off_ms;
+            }
+        }
+    }
+    log::debug!(
+        "Pipes: {} controls for pitch, {} for tone, {} pipes set",
+        voicing.pitches.len(),
+        voicing.tones.len(),
+        voicings.len()
+    );
+    for ((rank, note), of_pipe) in voicings {
+        let rank = organ.ranks.get_mut(rank);
+        if let Some(pipe) = rank.and_then(|r| r.pipes.get_mut(&note)) {
+            pipe.voicing = of_pipe;
         }
     }
     organ.voicing = voicing;
@@ -900,6 +1183,7 @@ mod tests {
             tremulants: Vec::new(),
             enclosures: Vec::new(),
             levels: vec![("22", "r1")],
+            pipes: PipeOutputs::default(),
         };
         let refs = build_switch_network(&mut organ, &extras, &outputs, &HashSet::new());
         assert_eq!(refs.unwrap().enclosures["20"], 0);
@@ -944,6 +1228,173 @@ mod tests {
         console.move_control(&organ, 1);
         assert_eq!(console.follow_controls(&organ), [2]);
         assert_eq!(console.enclosure_positions[2], 1.0);
+    }
+
+    /// A stop (1) whose pipe is opened by the switch 6. That one follows the
+    /// key (3) at once, or with a delay while the switch 2 is on: then the
+    /// switch 5 lets the control 30 rise until it turns the switch 6 on. The
+    /// slider 20 retunes the pipe through the control 23.
+    fn console_with_voiced_pipes() -> Organ {
+        let extras: HashMap<String, Vec<Fields>> = [
+            (
+                "Switch",
+                rows(&[
+                    &[("SwitchID", "1"), ("Name", "Flute 8"), ("Disp_ImageSetInstanceID", "1")],
+                    &[
+                        ("SwitchID", "2"),
+                        ("Name", "Pipe delays"),
+                        ("Disp_ImageSetInstanceID", "2"),
+                        ("DefaultToEngaged", "Y"),
+                    ],
+                    &[("SwitchID", "3"), ("Name", "Key")],
+                    &[("SwitchID", "4"), ("Name", "Routed")],
+                    &[("SwitchID", "5"), ("Name", "Trigger")],
+                    &[("SwitchID", "6"), ("Name", "Pallet")],
+                ]),
+            ),
+            (
+                "DivisionInput",
+                rows(&[&[("SwitchID", "3"), ("DivisionID", "1"), ("NormalMIDINoteNumber", "60")]]),
+            ),
+            (
+                "SwitchLinkage",
+                rows(&[
+                    &[("SourceSwitchID", "3"), ("DestSwitchID", "4"), ("ConditionSwitchID", "1")],
+                    &[("SourceSwitchID", "4"), ("DestSwitchID", "5"), ("ConditionSwitchID", "2")],
+                    &[
+                        ("SourceSwitchID", "4"),
+                        ("DestSwitchID", "6"),
+                        ("ConditionSwitchID", "2"),
+                        ("ConditionSwitchLinkIfEngaged", "N"),
+                    ],
+                ]),
+            ),
+            (
+                "ContinuousControl",
+                rows(&[
+                    &[("ControlID", "20"), ("Name", "Detuning"), ("ImageSetInstanceID", "30")],
+                    &[("ControlID", "21"), ("Name", "Up")],
+                    &[("ControlID", "22"), ("Name", "Down"), ("DefaultValue", "127")],
+                    &[("ControlID", "23"), ("Name", "Sharp")],
+                    &[("ControlID", "24"), ("Name", "On"), ("DefaultValue", "127")],
+                    &[("ControlID", "25"), ("Name", "Off")],
+                    &[("ControlID", "30"), ("Name", "Delay")],
+                ]),
+            ),
+            (
+                "ContinuousControlLinkage",
+                rows(&[
+                    &[
+                        ("SourceControlID", "20"),
+                        ("DestControlID", "23"),
+                        ("LinkTypeCode", "1"),
+                        ("SourceControlValueIncrement", "63"),
+                    ],
+                    // These two have long arrived where they go with inertia
+                    &[("SourceControlID", "24"), ("DestControlID", "21"), ("LinkTypeCode", "3")],
+                    &[("SourceControlID", "25"), ("DestControlID", "22"), ("LinkTypeCode", "3")],
+                    &[
+                        ("SourceControlID", "21"),
+                        ("DestControlID", "30"),
+                        ("LinkTypeCode", "2"),
+                        (SPEED_FIELD, "10"),
+                        ("ConditionSwitchID", "5"),
+                    ],
+                    &[
+                        ("SourceControlID", "22"),
+                        ("DestControlID", "30"),
+                        ("LinkTypeCode", "2"),
+                        (SPEED_FIELD, "2"),
+                        ("ConditionSwitchID", "5"),
+                        ("ConditionSwitchLinkIfEngaged", "N"),
+                    ],
+                ]),
+            ),
+            (
+                "ContinuousControlStageSwitch",
+                rows(&[
+                    &[
+                        ("ContinuousControlID", "30"),
+                        ("ContinuousControlValue", "127"),
+                        ("ControlledSwitchID", "6"),
+                        ("EngageWhenValueIncreasing", "Y"),
+                    ],
+                    &[
+                        ("ContinuousControlID", "30"),
+                        ("ContinuousControlValue", "0"),
+                        ("ControlledSwitchID", "6"),
+                        ("DisengageWhenValueDecreasing", "Y"),
+                    ],
+                ]),
+            ),
+        ]
+        .map(|(name, rows)| (name.to_string(), rows))
+        .into();
+        let mut rank = crate::organ::Rank::default();
+        for note in [60, 61] {
+            rank.pipes.insert(note, crate::organ::Pipe::default());
+        }
+        let mut organ = Organ {
+            stops: vec![Stop {
+                name: "Flute 8".to_string(),
+                ..Default::default()
+            }],
+            ranks: [("r1".to_string(), rank)].into(),
+            ..Default::default()
+        };
+        let outputs = Outputs {
+            stops: vec![(0, "1")],
+            couplers: Vec::new(),
+            tremulants: Vec::new(),
+            enclosures: Vec::new(),
+            levels: Vec::new(),
+            pipes: PipeOutputs {
+                pitches: vec![("r1", 60, "23", 0.001)],
+                tones: Vec::new(),
+                pallets: vec![("r1", 60, "6"), ("r1", 61, "4")],
+            },
+        };
+        build_switch_network(&mut organ, &extras, &outputs, &HashSet::new()).unwrap();
+        organ
+    }
+
+    #[test]
+    fn a_slider_retunes_pipes() {
+        let organ = console_with_voiced_pipes();
+        let voicing = &organ.voicing;
+        assert_eq!(organ.enclosures[0].name, "Detuning");
+        assert_eq!(voicing.sliders, [0]);
+        // The control that retunes is at 63 while the slider is down
+        let sharp = organ.switch_network.as_ref().unwrap();
+        let sharp = sharp.controls.iter().position(|c| c.name == "Sharp").unwrap();
+        assert_eq!(voicing.pitches, [(sharp, 63.0)]);
+        assert_eq!(organ.ranks["r1"].pipes[&60].voicing.pitch, Some((0, 0.001)));
+        assert_eq!(organ.ranks["r1"].pipes[&61].voicing.pitch, None);
+
+        let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        assert_eq!(console.pitch_offsets, [0.0]);
+        console.enclosure_positions[0] = 0.5;
+        console.move_control(&organ, 0);
+        console.follow_controls(&organ);
+        assert_eq!(console.pitch_offsets, [64.0]);
+    }
+
+    #[test]
+    fn pipes_take_their_time_after_a_key() {
+        let organ = console_with_voiced_pipes();
+        // From one end to the other at 63.5 steps for each 10 or 2 milliseconds
+        let delayed = organ.ranks["r1"].pipes[&60].voicing;
+        assert_eq!((delayed.speech_delay_ms, delayed.release_delay_ms), (20.0, 4.0));
+        let at_once = organ.ranks["r1"].pipes[&61].voicing;
+        assert_eq!((at_once.speech_delay_ms, at_once.release_delay_ms), (0.0, 0.0));
+        assert!(organ.voicing.has_delays);
+        assert_eq!(organ.voicing.delay_switch, Some(1));
+
+        // The player can turn the delays off
+        let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        assert!(console.delays_pipes(&organ));
+        console.set_switch(&organ, 1, false);
+        assert!(!console.delays_pipes(&organ));
     }
 
     #[test]
@@ -1095,6 +1546,23 @@ mod real_organ_tests {
                 sliders
             );
 
+            let pipes = organ.ranks.values().flat_map(|r| r.pipes.values());
+            let pipes: Vec<&crate::organ::Pipe> = pipes.collect();
+            let delays = pipes.iter().map(|p| p.voicing.speech_delay_ms).filter(|ms| *ms > 0.0);
+            let releases = pipes.iter().map(|p| p.voicing.release_delay_ms).filter(|ms| *ms > 0.0);
+            println!(
+                "  pipes {}: pitch {} by {} controls, tone {} by {} controls, delays {} up to {:.0} ms, at release up to {:.0} ms, switch {:?}",
+                pipes.len(),
+                pipes.iter().filter(|p| p.voicing.pitch.is_some()).count(),
+                voicing.pitches.len(),
+                pipes.iter().filter(|p| p.voicing.tone.is_some()).count(),
+                voicing.tones.len(),
+                delays.clone().count(),
+                delays.fold(0.0, f32::max),
+                releases.fold(0.0, f32::max),
+                voicing.delay_switch.map(|s| organ.switches[s].name.as_str())
+            );
+
             for panel in organ.console_graphics.iter().flat_map(|g| &g.panels) {
                 use crate::console_graphics::{PanelElement, PanelTarget};
                 let mut counts = [0; 5];
@@ -1137,9 +1605,11 @@ mod real_organ_tests {
             for (index, stop) in organ.stops.iter().enumerate() {
                 let Some(knob) = stop.knob else { continue };
                 console.set_switch(&organ, knob, true);
+                console.advance(&organ, None);
                 console.follow_switches(&organ);
                 let is_on = console.engaged_stops.contains(&index);
                 console.set_switch(&organ, knob, false);
+                console.advance(&organ, None);
                 console.follow_switches(&organ);
                 let is_off = !console.engaged_stops.contains(&index);
                 working += (is_on && is_off) as usize;
@@ -1151,7 +1621,15 @@ mod real_organ_tests {
 
             if let Ok(script) = std::env::var("RUSTY_PIPES_TEST_PRESSES") {
                 for step in script.split(';') {
-                    if let Some((pedal, position)) = step.split_once('=') {
+                    if let Some(ms) = step.strip_prefix("wait=") {
+                        // Time passes in steps like those of the app
+                        let ms: usize = ms.parse().unwrap();
+                        for _ in 0..ms / 5 {
+                            console.advance(&organ, Some(5.0));
+                        }
+                        console.follow_controls(&organ);
+                        console.follow_switches(&organ);
+                    } else if let Some((pedal, position)) = step.split_once('=') {
                         let index = organ.enclosures.iter().position(|e| e.name == pedal);
                         let index = index.unwrap_or_else(|| panic!("no pedal {pedal}"));
                         console.enclosure_positions[index] = position.parse().unwrap();
@@ -1167,11 +1645,30 @@ mod real_organ_tests {
                         .map(|l| format!("{:.2}", console.enclosure_positions[l.enclosure]))
                         .collect();
                     println!("     levels {}", levels.join(" "));
+                    // How far the pipes are out of tune, in cents
+                    let cents = pipes.iter().filter_map(|p| {
+                        let (index, per_step) = p.voicing.pitch?;
+                        let steps = console.pitch_offsets.get(index)?;
+                        Some(1200.0 * (1.0 + steps * per_step).log2())
+                    });
+                    let (low, high) = cents.fold((0.0f32, 0.0f32), |(low, high), c| (low.min(c), high.max(c)));
+                    println!(
+                        "     pitch {:.1} to {:.1} cents, delays {}, moving {}",
+                        low,
+                        high,
+                        console.delays_pipes(&organ),
+                        console.is_moving()
+                    );
                     if let Ok(filter) = std::env::var("RUSTY_PIPES_TEST_SHOW") {
                         let on = console.engaged_switches.iter();
                         let on = on.map(|&i| organ.switches[i].name.as_str());
                         let on: Vec<&str> = on.filter(|n| n.contains(&filter)).collect();
-                        println!("     {:?} {:?}", on, console.control_values);
+                        let network = organ.switch_network.as_ref().unwrap();
+                        let controls = network.controls.iter().zip(&console.control_values);
+                        let between = controls.filter(|(_, v)| v.fract() != 0.0);
+                        let between: Vec<String> =
+                            between.map(|(c, v)| format!("{} {:.1}", c.name, v)).collect();
+                        println!("     {:?} {:?}", on, between);
                     }
                 }
             }

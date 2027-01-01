@@ -18,7 +18,7 @@ use crate::organ::{
 };
 use crate::organ_cache;
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
-use crate::organ_hauptwerk_switches::{Outputs, build_switch_network};
+use crate::organ_hauptwerk_switches::{Outputs, PipeOutputs, build_switch_network};
 use crate::organ_pallets::{Link, Pallets, split_by_key};
 use crate::wav_converter;
 
@@ -123,6 +123,23 @@ struct XmlPipe {
     /// Opens the pipe
     #[serde(rename = "ControllingPalletSwitchID", default)]
     pallet_switch: Option<String>,
+    #[serde(rename = "Pitch_OriginalOrgan_PitchHz", default)]
+    pitch_hz: Option<String>,
+    /// 8 for a pipe that sounds the note of its key, 16 for the octave above
+    #[serde(rename = "Pitch_Tempered_RankBasePitch64ftHarmonicNum", default)]
+    harmonic: Option<String>,
+}
+
+impl XmlPipe {
+    /// The frequency that the pipe sounds at, roughly.
+    fn frequency(&self, base_hz: f32) -> f32 {
+        if let Some(hz) = opt_num::<f32>(&self.pitch_hz).filter(|hz| *hz > 0.0) {
+            return hz;
+        }
+        let harmonic = opt_num::<f32>(&self.harmonic).filter(|h| *h > 0.0);
+        let of_key = base_hz * 2f32.powf((self.midi_note as f32 - 69.0) / 12.0);
+        of_key * harmonic.unwrap_or(8.0) / 8.0
+    }
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -134,6 +151,14 @@ struct XmlLayer {
     /// The control that scales its volume
     #[serde(rename = "AmpLvl_ScalingContinuousControlID", default)]
     level_control: Option<String>,
+    /// The control that retunes it, by so many Hz per step
+    #[serde(rename = "PitchLvl_IncrementingContinuousControlID", default)]
+    pitch_control: Option<String>,
+    #[serde(rename = "PitchLvl_IncrementingCtsCtrlSensitivityHzPerCtrlUnit", default)]
+    pitch_sensitivity: Option<String>,
+    /// The control that adds to the level of its overtones
+    #[serde(rename = "HarmonicShaping_IncrementingContinuousControlID", default)]
+    tone_control: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -437,6 +462,11 @@ pub(crate) fn field_num<T: std::str::FromStr>(fields: &Fields, name: &str) -> Op
     field(fields, name)?.parse().ok()
 }
 
+/// The ID of a control, if one is given.
+fn control_id(id: &Option<String>) -> Option<&str> {
+    id.as_deref().map(str::trim).filter(|id| !id.is_empty() && *id != "0")
+}
+
 fn opt_num<T: std::str::FromStr>(value: &Option<String>) -> Option<T> {
     value.as_deref()?.trim().parse().ok()
 }
@@ -727,6 +757,7 @@ fn build_console(
     division_names: &HashMap<String, String>,
     pipe_rank: &HashMap<String, String>,
     rank_levels: &HashMap<&str, &str>,
+    pipes: PipeOutputs,
 ) {
     let list = |name: &str| extras.get(name).map(|v| v.as_slice()).unwrap_or(&[]);
 
@@ -1068,6 +1099,7 @@ fn build_console(
             })
             .collect(),
         levels: rank_levels.iter().map(|(rank, control)| (*control, *rank)).collect(),
+        pipes,
     };
     let network = build_switch_network(organ, extras, &outputs, &captured);
 
@@ -1419,11 +1451,16 @@ fn load_hauptwerk_with_cache(
                                             .parse()
                                             .unwrap_or(0),
                                         pallet_switch: None,
+                                        pitch_hz: None,
+                                        harmonic: None,
                                     }),
                                     "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                         id: obj.a.unwrap_or_default(),
                                         pipe_id: obj.b.unwrap_or_default(),
                                         level_control: None,
+                                        pitch_control: None,
+                                        pitch_sensitivity: None,
+                                        tone_control: None,
                                     }),
                                     "Pipe_SoundEngine01_AttackSample" => {
                                         xml_attack_samples.push(XmlAttackSample {
@@ -1538,11 +1575,16 @@ fn load_hauptwerk_with_cache(
                                     rank_id: obj.b.unwrap_or_default(),
                                     midi_note: obj.d.as_deref().unwrap_or("0").parse().unwrap_or(0),
                                     pallet_switch: None,
+                                        pitch_hz: None,
+                                        harmonic: None,
                                 }),
                                 "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                     id: obj.a.unwrap_or_default(),
                                     pipe_id: obj.b.unwrap_or_default(),
                                     level_control: None,
+                                        pitch_control: None,
+                                        pitch_sensitivity: None,
+                                        tone_control: None,
                                 }),
                                 "Pipe_SoundEngine01_AttackSample" => {
                                     xml_attack_samples.push(XmlAttackSample {
@@ -2027,6 +2069,7 @@ fn load_hauptwerk_with_cache(
                     .get(pipe_info.id.as_str())
                     .map(|boxes| boxes.as_slice().into())
                     .unwrap_or_default(),
+                voicing: Default::default(),
                 releases,
                 preloaded_bytes: None,
             },
@@ -2312,6 +2355,37 @@ fn load_hauptwerk_with_cache(
     let mut level_controls: Vec<((&str, &str), usize)> = level_counts.into_iter().collect();
     level_controls.sort_by_key(|((rank, control), count)| (*rank, *count, numeric(control)));
     let rank_levels: HashMap<&str, &str> = level_controls.iter().map(|(pair, _)| *pair).collect();
+
+    // What is set for each pipe on its own
+    let general = extras.get("_General").and_then(|g| g.first());
+    let base_hz = general.and_then(|g| field_num::<f32>(g, "AudioEngine_BasePitchHz"));
+    let base_hz = base_hz.filter(|hz| *hz > 0.0).unwrap_or(440.0);
+    let pipe_by_id: HashMap<&str, &XmlPipe> = xml_pipes.iter().map(|p| (p.id.as_str(), p)).collect();
+    let mut pipe_outputs = PipeOutputs::default();
+    for pipe in &xml_pipes {
+        if let Some(pallet) = pipe.pallet_switch.as_deref().filter(|s| !s.is_empty()) {
+            let of_pipe = (pipe.rank_id.as_str(), pipe.midi_note, pallet);
+            pipe_outputs.pallets.push(of_pipe);
+        }
+    }
+    for layer in &xml_layers {
+        let Some(pipe) = pipe_by_id.get(layer.pipe_id.as_str()) else {
+            continue;
+        };
+        let hz = pipe.frequency(base_hz);
+        let sensitivity = opt_num::<f32>(&layer.pitch_sensitivity).filter(|s| s.is_finite());
+        if let (Some(control), Some(sensitivity)) = (control_id(&layer.pitch_control), sensitivity) {
+            if sensitivity != 0.0 {
+                let of_pipe = (pipe.rank_id.as_str(), pipe.midi_note, control, sensitivity / hz);
+                pipe_outputs.pitches.push(of_pipe);
+            }
+        }
+        if let Some(control) = control_id(&layer.tone_control) {
+            // It acts on the third harmonic and those above it
+            let of_pipe = (pipe.rank_id.as_str(), pipe.midi_note, control, hz * 2.0);
+            pipe_outputs.tones.push(of_pipe);
+        }
+    }
     build_console(
         &mut organ,
         &extras,
@@ -2319,6 +2393,7 @@ fn load_hauptwerk_with_cache(
         &division_name_map,
         &pipe_rank,
         &rank_levels,
+        pipe_outputs,
     );
 
     log::debug!(

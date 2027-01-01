@@ -251,6 +251,7 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
                     gain_db: 0.0,
                     pitch_tuning_cents: 0.0,
                     swell_filters: Arc::default(),
+                    voicing: Default::default(),
                     releases: vec![ReleaseSample {
                         path: release_path,
                         max_key_press_time_ms: -1,

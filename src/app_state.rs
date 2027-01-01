@@ -165,6 +165,15 @@ pub struct AppState {
     pub console_window: bool,
     /// Console state used in organ mode.
     pub console: ConsoleState,
+    /// What the engine was last told about the pitches and tones that sliders
+    /// of the console set, and about the delays of the pipes.
+    sent_voicing: (Vec<f32>, Vec<f32>, bool),
+    /// When time last passed for the console, while something on it is on its way.
+    console_moved_at: Option<Instant>,
+    /// True while something on the console is on its way, like a switch that
+    /// follows another after a delay. `advance_console` then has to be called
+    /// every few milliseconds.
+    pub console_is_moving: Arc<AtomicBool>,
     /// Where the console settings of this organ are kept (None: not saved).
     console_settings_path: Option<PathBuf>,
     /// Manual the computer keyboard plays in organ mode.
@@ -288,6 +297,9 @@ impl AppState {
             is_recording_audio: false,
             midi_control_map,
             last_midi_event_received: None,
+            sent_voicing: Default::default(),
+            console_moved_at: None,
+            console_is_moving: Arc::new(AtomicBool::new(false)),
             midi_file_path: None,
             is_midi_file_playing: false,
             midi_playback_progress: 0.0,
@@ -638,6 +650,70 @@ impl AppState {
         for i in 0..self.organ.enclosures.len() {
             self.send_enclosure(i, audio_tx);
         }
+        for (i, steps) in self.console.pitch_offsets.iter().enumerate() {
+            let _ = audio_tx.send(AppMessage::SetPipePitch(i, *steps));
+        }
+        for (i, decibels) in self.console.tone_offsets.iter().enumerate() {
+            let _ = audio_tx.send(AppMessage::SetPipeTone(i, *decibels));
+        }
+        if self.organ.voicing.has_delays {
+            let delayed = self.console.delays_pipes(&self.organ);
+            let _ = audio_tx.send(AppMessage::SetPipeDelays(delayed));
+        }
+    }
+
+    /// Tells the engine what has changed of the pitches and tones that sliders
+    /// of the console set, and of the delays of the pipes.
+    fn send_voicing(&mut self, audio_tx: &Sender<AppMessage>) {
+        let (pitches, tones, delays) = &mut self.sent_voicing;
+        for (i, steps) in self.console.pitch_offsets.iter().enumerate() {
+            if pitches.get(i) != Some(steps) {
+                let _ = audio_tx.send(AppMessage::SetPipePitch(i, *steps));
+            }
+        }
+        pitches.clone_from(&self.console.pitch_offsets);
+        for (i, decibels) in self.console.tone_offsets.iter().enumerate() {
+            if tones.get(i) != Some(decibels) {
+                let _ = audio_tx.send(AppMessage::SetPipeTone(i, *decibels));
+            }
+        }
+        tones.clone_from(&self.console.tone_offsets);
+        let delayed = self.console.delays_pipes(&self.organ);
+        if *delays != delayed {
+            *delays = delayed;
+            let _ = audio_tx.send(AppMessage::SetPipeDelays(delayed));
+        }
+    }
+
+    /// Lets time pass for what is on its way on the console, like a switch
+    /// that follows another after a delay.
+    pub fn advance_console(&mut self, audio_tx: &Sender<AppMessage>) {
+        let Some(before) = self.console_moved_at else {
+            self.watch_console();
+            return;
+        };
+        let now = Instant::now();
+        let ms = now.duration_since(before).as_secs_f32() * 1000.0;
+        let organ = Arc::clone(&self.organ);
+        let switches = self.console.engaged_switches.clone();
+        self.console.advance(&organ, Some(ms.min(1000.0)));
+        self.console_moved_at = Some(now);
+        self.follow_switches(audio_tx);
+        if self.console.engaged_switches != switches {
+            self.sync_console(audio_tx);
+            self.ws_broadcast(WsMessage::ConsoleChanged);
+        }
+    }
+
+    /// Notes whether the console needs `advance_console`.
+    fn watch_console(&mut self) {
+        let is_moving = self.console.is_moving();
+        if !is_moving {
+            self.console_moved_at = None;
+        } else if self.console_moved_at.is_none() {
+            self.console_moved_at = Some(Instant::now());
+        }
+        self.console_is_moving.store(is_moving, Ordering::Relaxed);
     }
 
     /// Tells the engine how far an enclosure is open.
@@ -1018,6 +1094,8 @@ impl AppState {
         for index in self.console.follow_controls(&organ) {
             self.send_enclosure(index, audio_tx);
         }
+        self.send_voicing(audio_tx);
+        self.watch_console();
         if organ.tremulants.values().any(|t| t.follows.is_some()) {
             // Their knobs can change without the sound
             self.ws_broadcast(WsMessage::TremulantsChanged);
@@ -2634,6 +2712,60 @@ mod tests {
         organ.tremulants.get_mut("001").unwrap().follows = logic(SwitchFunction::And, &[0, 1]);
         organ.assign_knobs();
         organ
+    }
+
+    #[test]
+    fn a_stop_follows_its_knob_after_a_delay() {
+        use crate::switch_network::{Control, ControlLink, Motion, Stage, SwitchNetwork};
+        // The control 2 rises while the knob is drawn and falls while it
+        // isn't, and turns the switch of the stop on at the top
+        let mut organ = organ_with_switches();
+        organ.switches.push(Switch::default());
+        organ.stops[0].follows = Some(SwitchLogic {
+            function: SwitchFunction::And,
+            switches: vec![2],
+        });
+        let control = |default: f32| Control {
+            default,
+            ..Default::default()
+        };
+        let timed = |source: usize, on: bool| ControlLink {
+            condition: Some((1, on)),
+            motion: Motion::Speed { ms_per_step: 5.0 },
+            ..ControlLink::new(source, 2)
+        };
+        let stage = |value: f32, rising: bool| Stage {
+            control: 2,
+            value,
+            switch: 2,
+            engage_rising: rising,
+            disengage_falling: !rising,
+            ..Default::default()
+        };
+        organ.switch_network = Some(SwitchNetwork::new(
+            vec![],
+            vec![],
+            vec![control(127.0), control(0.0), control(0.0)],
+            vec![stage(127.0, true), stage(0.0, false)],
+            vec![timed(0, true), timed(1, false)],
+            &std::collections::HashSet::from([0, 1]),
+        ));
+        let (tx, rx) = mpsc::channel();
+        let mut state = AppState::for_tests(organ);
+        state.organ_mode = true;
+        let is_moving = |state: &AppState| state.console_is_moving.load(Ordering::Relaxed);
+        assert!(!is_moving(&state));
+
+        state.console_action(ConsoleAction::SetSwitch { index: 1, on: true }, &tx);
+        assert!(is_moving(&state) && !state.console.engaged_stops.contains(&0));
+        drain(&rx);
+        state.advance_console(&tx);
+        assert!(is_moving(&state) && !state.console.engaged_stops.contains(&0));
+        assert!(drain(&rx).is_empty());
+        // It takes 10 ms from one end to the other
+        std::thread::sleep(Duration::from_millis(15));
+        state.advance_console(&tx);
+        assert!(!is_moving(&state) && state.console.engaged_stops.contains(&0));
     }
 
     #[test]

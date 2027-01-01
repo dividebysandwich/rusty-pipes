@@ -25,6 +25,10 @@ const MAX_CHANGES: usize = 200_000;
 /// How long a chain of switches that turn each other can be.
 const MAX_DEPTH: usize = 256;
 
+/// How often controls that take time can set each other off before they are
+/// taken to be at rest.
+const MAX_SETTLING: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkAction {
     Engage,
@@ -124,6 +128,21 @@ pub enum ControlOperation {
     Multiply,
 }
 
+/// How a control follows the one that it is linked to.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Motion {
+    /// It takes the value at once.
+    #[default]
+    Instant,
+    /// The value says how fast it moves and which way, like the swell pedal of
+    /// Willis: nothing moves while the value is in the middle, and a step takes
+    /// this long while it is one step away from there.
+    Speed { ms_per_step: f32 },
+    /// It is drawn to the value like a weight on a spring: per second its speed
+    /// grows by `pull` times the distance and shrinks by `damping` times itself.
+    Inertia { pull: f32, damping: f32 },
+}
+
 /// Where a control takes its value from: `(value + increment) * coefficient`
 /// of each source, and the same again for the result.
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +158,7 @@ pub struct ControlLink {
     pub dest_coefficient: f32,
     /// The link only acts while this switch is in this state.
     pub condition: Option<(usize, bool)>,
+    pub motion: Motion,
 }
 
 impl ControlLink {
@@ -153,6 +173,55 @@ impl ControlLink {
             dest_increment: 0.0,
             dest_coefficient: 1.0,
             condition: None,
+            motion: Motion::Instant,
+        }
+    }
+
+    fn is_allowed(&self, engaged: &BTreeSet<usize>) -> bool {
+        self.condition
+            .is_none_or(|(switch, on)| engaged.contains(&switch) == on)
+    }
+
+    /// Where the control is after `ms` milliseconds, and whether it stays
+    /// there. `speed` is only kept for a control with inertia.
+    fn moved(&self, old: f32, target: f32, speed: &mut f32, ms: f32) -> (f32, bool) {
+        match self.motion {
+            Motion::Instant => (target, true),
+            Motion::Speed { ms_per_step } => {
+                let push = target - CONTROL_MAX / 2.0;
+                if push == 0.0 {
+                    return (old, true);
+                }
+                let end = if push > 0.0 { CONTROL_MAX } else { 0.0 };
+                let step = push * ms / ms_per_step;
+                let value = if step.is_finite() {
+                    (old + step).clamp(0.0, CONTROL_MAX)
+                } else {
+                    end
+                };
+                (value, value == end)
+            }
+            Motion::Inertia { pull, damping } => {
+                if !ms.is_finite() || pull <= 0.0 || damping < 0.0 {
+                    return (target, true);
+                }
+                // In steps that are short for how fast it can get
+                let seconds = ms / 1000.0;
+                let fastest = pull.sqrt().max(damping).max(1.0);
+                let steps = (seconds * fastest * 8.0).ceil().clamp(1.0, 4096.0);
+                let dt = seconds / steps;
+                let mut value = old;
+                for _ in 0..steps as usize {
+                    *speed += (pull * (target - value) - damping * *speed) * dt;
+                    value += *speed * dt;
+                    if !(0.0..=CONTROL_MAX).contains(&value) {
+                        value = value.clamp(0.0, CONTROL_MAX);
+                        *speed = 0.0;
+                    }
+                }
+                let is_there = (target - value).abs() < 0.01 && speed.abs() < 0.01;
+                if is_there { (target, true) } else { (value, false) }
+            }
         }
     }
 
@@ -190,10 +259,31 @@ enum Change {
     Control(usize, f32),
 }
 
+/// The controls that are on their way to where their links take them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Moving {
+    /// Indices of the links
+    links: BTreeSet<usize>,
+    /// Steps per second of the controls that have inertia, by link
+    speeds: HashMap<usize, f32>,
+}
+
+impl Moving {
+    pub fn is_empty(&self) -> bool {
+        self.links.is_empty()
+    }
+
+    fn stop(&mut self, link: usize) {
+        self.links.remove(&link);
+        self.speeds.remove(&link);
+    }
+}
+
 /// The switches that are on and the values of the controls.
 pub struct NetworkState<'a> {
     pub engaged: &'a mut BTreeSet<usize>,
     pub values: &'a mut Vec<f32>,
+    pub moving: &'a mut Moving,
 }
 
 #[derive(Debug, Default)]
@@ -305,6 +395,7 @@ impl SwitchNetwork {
         let mut state = NetworkState {
             engaged,
             values: &mut values,
+            moving: &mut Moving::default(),
         };
         // Controls that are calculated from others, and the switches of all of them
         let mut count = 0;
@@ -316,6 +407,8 @@ impl SwitchNetwork {
                 self.apply(&mut state, change, 0, &mut count);
             }
         }
+        // What takes time has long come to rest
+        self.settle(&mut state);
         values
     }
 
@@ -327,10 +420,12 @@ impl SwitchNetwork {
         let mut state = NetworkState {
             engaged: &mut engaged,
             values: &mut values,
+            moving: &mut Moving::default(),
         };
         for (control, value) in set {
             self.set_control(&mut state, *control, *value);
         }
+        self.settle(&mut state);
         values
     }
 
@@ -362,6 +457,45 @@ impl SwitchNetwork {
     pub fn set_control(&self, state: &mut NetworkState, control: usize, value: f32) {
         let value = value.clamp(0.0, CONTROL_MAX);
         self.run(state, Change::Control(control, value));
+    }
+
+    /// Lets time pass for the controls that take some to follow their links.
+    /// Returns whether any of them is still on its way.
+    pub fn advance(&self, state: &mut NetworkState, ms: f32) -> bool {
+        let mut count = 0;
+        let links: Vec<usize> = state.moving.links.iter().copied().collect();
+        for index in links {
+            let link = &self.control_links[index];
+            let target = link.value(state.values);
+            let target = target.filter(|_| link.is_allowed(state.engaged));
+            let old = state.values.get(link.dest).copied();
+            let (Some(target), Some(old)) = (target, old) else {
+                state.moving.stop(index);
+                continue;
+            };
+            let mut speed = state.moving.speeds.get(&index).copied().unwrap_or(0.0);
+            let (value, is_there) = link.moved(old, target, &mut speed, ms);
+            if is_there {
+                state.moving.stop(index);
+            } else if speed != 0.0 {
+                state.moving.speeds.insert(index, speed);
+            }
+            if !self.apply(state, Change::Control(link.dest, value), 0, &mut count) {
+                log::warn!("The switches of the console don't come to rest");
+                break;
+            }
+        }
+        !state.moving.is_empty()
+    }
+
+    /// Takes the controls that are on their way to where they come to rest.
+    pub fn settle(&self, state: &mut NetworkState) {
+        for _ in 0..MAX_SETTLING {
+            if !self.advance(state, f32::INFINITY) {
+                return;
+            }
+        }
+        *state.moving = Moving::default();
     }
 
     fn run(&self, state: &mut NetworkState, change: Change) {
@@ -536,9 +670,12 @@ impl SwitchNetwork {
         count: &mut usize,
     ) -> bool {
         let link = &self.control_links[index];
-        let is_allowed = link
-            .condition
-            .is_none_or(|(switch, on)| state.engaged.contains(&switch) == on);
+        let is_allowed = link.is_allowed(state.engaged);
+        if is_allowed && link.motion != Motion::Instant {
+            // It gets there in time, see `advance`
+            state.moving.links.insert(index);
+            return true;
+        }
         match link.value(state.values).filter(|_| is_allowed) {
             Some(value) => self.apply(state, Change::Control(link.dest, value), depth + 1, count),
             None => true,
@@ -621,6 +758,7 @@ mod tests {
         let mut state = NetworkState {
             engaged,
             values: &mut Vec::new(),
+            moving: &mut Moving::default(),
         };
         network.set_switch(&mut state, switch, on);
     }
@@ -811,6 +949,7 @@ mod tests {
             let mut state = NetworkState {
                 engaged,
                 values: &mut values,
+                moving: &mut Moving::default(),
             };
             network.set_control(&mut state, 0, value);
             let indicator = state.values[1];
@@ -857,12 +996,110 @@ mod tests {
         let mut state = NetworkState {
             engaged: &mut engaged,
             values: &mut values,
+            moving: &mut Moving::default(),
         };
         network.set_control(&mut state, 1, 127.0);
         network.set_switch(&mut state, 0, true);
         network.set_switch(&mut state, 0, false);
         network.set_control(&mut state, 0, 100.0);
         assert_eq!(values, [100.0, 127.0, 100.0, 127.0]);
+    }
+
+    #[test]
+    fn a_switch_follows_after_a_delay() {
+        // The control 1 rises while the switch 0 is on and falls while it is
+        // off; at the top it turns the switch 1 on, at the bottom off again
+        let control = |default: f32| Control {
+            default,
+            ..Default::default()
+        };
+        let timed = |source, on, ms_per_step| ControlLink {
+            condition: Some((0, on)),
+            motion: Motion::Speed { ms_per_step },
+            ..ControlLink::new(source, 2)
+        };
+        let delayed = |value, flags| Stage {
+            control: 2,
+            ..stage(value, 1, flags)
+        };
+        let network = SwitchNetwork::new(
+            vec![],
+            vec![],
+            vec![control(127.0), control(0.0), control(0.0)],
+            vec![delayed(127.0, "YNNN"), delayed(0.0, "NNNY")],
+            vec![timed(0, true, 50.0), timed(1, false, 5.0)],
+            &HashSet::from([0]),
+        );
+        let mut engaged = BTreeSet::new();
+        let mut values = network.start(&mut engaged);
+        let mut moving = Moving::default();
+        let mut state = NetworkState {
+            engaged: &mut engaged,
+            values: &mut values,
+            moving: &mut moving,
+        };
+        // From one end to the other takes twice the time of a step
+        network.set_switch(&mut state, 0, true);
+        assert!(network.advance(&mut state, 60.0));
+        assert_eq!(*state.engaged, BTreeSet::from([0]));
+        assert!(!network.advance(&mut state, 41.0));
+        assert_eq!(*state.engaged, BTreeSet::from([0, 1]));
+        network.set_switch(&mut state, 0, false);
+        assert!(network.advance(&mut state, 9.0));
+        assert_eq!(*state.engaged, BTreeSet::from([1]));
+        assert!(!network.advance(&mut state, 2.0));
+        assert!(state.engaged.is_empty());
+
+        // Let go of early, it never gets there
+        network.set_switch(&mut state, 0, true);
+        network.advance(&mut state, 60.0);
+        network.set_switch(&mut state, 0, false);
+        assert!(!network.advance(&mut state, 50.0));
+        assert!(state.engaged.is_empty());
+
+        // Without time, everything is where it ends up
+        network.set_switch(&mut state, 0, true);
+        network.settle(&mut state);
+        assert_eq!((state.values[2], state.engaged.len()), (127.0, 2));
+        assert!(state.moving.is_empty());
+    }
+
+    #[test]
+    fn a_control_with_inertia_arrives_later() {
+        let control = |default: f32| Control {
+            default,
+            ..Default::default()
+        };
+        let heavy = ControlLink {
+            motion: Motion::Inertia {
+                pull: 16.0,
+                damping: 64.0,
+            },
+            ..ControlLink::new(0, 1)
+        };
+        let controls = vec![control(0.0), control(0.0)];
+        let network = SwitchNetwork::new(vec![], vec![], controls, vec![], vec![heavy], &HashSet::new());
+        let mut engaged = BTreeSet::new();
+        let mut values = network.start(&mut engaged);
+        let mut moving = Moving::default();
+        let mut state = NetworkState {
+            engaged: &mut engaged,
+            values: &mut values,
+            moving: &mut moving,
+        };
+        network.set_control(&mut state, 0, 127.0);
+        assert_eq!(state.values[1], 0.0);
+        // It gets closer by 1/e in damping / pull seconds
+        for _ in 0..400 {
+            network.advance(&mut state, 10.0);
+        }
+        let left = 127.0 - state.values[1];
+        assert!((left / 127.0 - (-1.0f32).exp()).abs() < 0.03, "{}", left);
+        for _ in 0..6000 {
+            network.advance(&mut state, 10.0);
+        }
+        assert_eq!(state.values[1], 127.0);
+        assert!(state.moving.is_empty());
     }
 
     #[test]

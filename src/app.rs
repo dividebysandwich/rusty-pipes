@@ -82,6 +82,14 @@ pub enum AppMessage {
     SetEnclosureLevel(usize, f32),
     /// How far an enclosure is open (0.0 to 1.0), for the tone of its pipes.
     SetEnclosurePosition(usize, f32),
+    /// How far a slider has moved a control that retunes pipes (index into
+    /// `Voicing::pitches`), in steps of the control.
+    SetPipePitch(usize, f32),
+    /// The same for a control that changes the tone of pipes (index into
+    /// `Voicing::tones`): the decibels that their overtones get stronger by.
+    SetPipeTone(usize, f32),
+    /// Whether pipes wait before they speak, if their organ says how long.
+    SetPipeDelays(bool),
     StartAudioRecording,
     StopAudioRecording,
     StartMidiRecording,

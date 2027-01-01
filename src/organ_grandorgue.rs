@@ -1008,6 +1008,7 @@ where
                         gain_db: 0.0,
                         pitch_tuning_cents: 0.0,
                         swell_filters: Arc::default(),
+                        voicing: Default::default(),
                         releases,
                         preloaded_bytes: None,
                     },
