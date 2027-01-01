@@ -205,6 +205,7 @@ mod tests {
                 id: id.to_string(),
                 name: "Swell".to_string(),
                 min_level: 0.0,
+                ..Default::default()
             })
             .to_vec();
         let mut recorder = MidiRecorder::new(&organ);

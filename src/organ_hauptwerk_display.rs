@@ -4,9 +4,11 @@
 //! Hauptwerk places image set instances on pages; switches, keys and
 //! continuous controls pick which image of their instance is shown. A switch
 //! on screen is usually not the switch that controls a stop but one that is
-//! linked to it, so the links are followed to find what a click operates.
-//! Switches whose purpose cannot be told (they belong to logic that is not
-//! modelled here) are shown but cannot be operated.
+//! linked to it. If the switches of the console are modelled as a network
+//! (`organ_hauptwerk_switches`), a click turns the switch itself and a lamp
+//! shows the state of its switch. Otherwise the links are followed to find what
+//! a click operates, and switches whose purpose cannot be told are shown but
+//! cannot be operated.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,6 +18,7 @@ use crate::console_graphics::{
 };
 use crate::organ::{ConsoleElement, Organ};
 use crate::organ_hauptwerk::{Fields, field, field_num, numeric};
+use crate::organ_hauptwerk_switches::NetworkRefs;
 
 /// How many links are followed from a switch on screen.
 const MAX_LINK_DEPTH: usize = 6;
@@ -25,6 +28,8 @@ pub(crate) struct DisplayRefs<'a> {
     pub extras: &'a HashMap<String, Vec<Fields>>,
     /// Switch id -> the stop, coupler or tremulant it controls.
     pub switch_element: &'a HashMap<String, ConsoleElement>,
+    /// The switches and controls of the console, if they act by themselves.
+    pub network: Option<&'a NetworkRefs>,
     /// Keyboard id -> index into `Organ::manuals`.
     pub manual_index: &'a HashMap<String, usize>,
     /// Enclosure id -> index into `Organ::enclosures`.
@@ -111,6 +116,18 @@ impl<'a> Builder<'a> {
                 .unwrap_or_default(),
             ConsoleElement::Switch(i) => self.organ.switches[*i].name.clone(),
         }
+    }
+
+    /// What a switch of a console with a network operates or shows.
+    fn network_target(&self, network: &NetworkRefs, switch_id: &str) -> Option<PanelTarget> {
+        if Some(switch_id) == self.capture_switch {
+            return Some(PanelTarget::Set);
+        }
+        if let Some(&index) = self.switch_combination.get(switch_id) {
+            return Some(PanelTarget::Combination(index));
+        }
+        let index = *network.switches.get(switch_id)?;
+        Some(PanelTarget::Elements(vec![self.organ.switch_element(index)]))
     }
 
     /// What clicking the switch operates.
@@ -414,7 +431,10 @@ impl<'a> Builder<'a> {
                 }
 
                 let default_on = field(switch, "DefaultToEngaged") == Some("Y");
-                let target = if field(switch, "Clickable") == Some("N") {
+                let target = if let Some(network) = self.refs.network {
+                    // A lamp shows the state of its switch
+                    self.network_target(network, switch_id)
+                } else if field(switch, "Clickable") == Some("N") {
                     None
                 } else {
                     self.target(switch_id)
@@ -455,9 +475,14 @@ impl<'a> Builder<'a> {
                 };
                 let rect = PanelRect::new(x, y, size.0, size.1);
                 placed.insert(instance_id, rect);
-                let enclosure = field(control, "ControlID")
-                    .filter(|_| field(control, "Clickable") != Some("N"))
-                    .and_then(|id| self.enclosure_of(id));
+                let control_id = field(control, "ControlID");
+                let network = self.refs.network;
+                let own = control_id.and_then(|id| network?.enclosures.get(id).copied());
+                let enclosure = own.or_else(|| {
+                    control_id
+                        .filter(|_| field(control, "Clickable") != Some("N"))
+                        .and_then(|id| self.enclosure_of(id))
+                });
                 elements.push(PanelElement::Enclosure(PanelEnclosure {
                     name: field(control, "Name").unwrap_or("").to_string(),
                     rect,
@@ -814,6 +839,7 @@ mod tests {
                 id: "1".to_string(),
                 name: "Swell".to_string(),
                 min_level: 0.3,
+                ..Default::default()
             }],
             combinations: vec![Combination {
                 id: "7".to_string(),
@@ -969,6 +995,7 @@ mod tests {
         let refs = DisplayRefs {
             extras: &extras,
             switch_element: &switch_element,
+            network: None,
             manual_index: &manual_index,
             enclosure_index: HashMap::from([("1".to_string(), 0usize)]),
         };
@@ -1067,6 +1094,7 @@ mod tests {
         let refs = DisplayRefs {
             extras: &extras,
             switch_element: &HashMap::new(),
+            network: None,
             manual_index: &HashMap::new(),
             enclosure_index: HashMap::new(),
         };

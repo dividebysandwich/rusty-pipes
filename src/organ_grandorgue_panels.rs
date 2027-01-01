@@ -1419,6 +1419,7 @@ mod tests {
                 id: "001".to_string(),
                 name: "Swell".to_string(),
                 min_level: 0.2,
+                ..Default::default()
             }],
             switches: ["001", "002"]
                 .map(|id| Switch {

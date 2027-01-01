@@ -53,10 +53,12 @@ mod organ_grandorgue;
 mod organ_grandorgue_panels;
 mod organ_hauptwerk;
 mod organ_hauptwerk_display;
+mod organ_hauptwerk_switches;
 mod organ_library;
 mod organ_pallets;
 mod organ_state;
 mod organ_switches;
+mod switch_network;
 #[cfg(test)]
 mod test_support;
 mod tui;

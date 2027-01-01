@@ -14,6 +14,25 @@ pub struct Switch {
     pub default_engaged: bool,
     /// What cancelling the registration sets it to, `None` leaves it alone.
     pub cancel_state: Option<bool>,
+    /// A button that is only on while it is pressed.
+    pub momentary: bool,
+    /// Whether it only follows other switches of a network (`Organ::switch_network`),
+    /// so that the player can't turn it and its state isn't saved.
+    pub is_driven: bool,
+    /// Whether it only shows a state of the console, like a lamp.
+    pub is_indicator: bool,
+}
+
+impl Switch {
+    /// Whether the player turns it, not other switches.
+    pub fn is_operated(&self) -> bool {
+        self.keeps_state() && !self.is_indicator
+    }
+
+    /// Whether its state can't be told from the other switches.
+    pub fn keeps_state(&self) -> bool {
+        self.follows.is_none() && !self.is_driven
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

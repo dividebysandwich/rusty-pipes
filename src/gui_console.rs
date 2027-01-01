@@ -331,20 +331,21 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                 }
 
                 // --- Swell boxes and perspectives ---
-                if !view.enclosures.is_empty() || !view.perspectives.is_empty() {
+                let enclosures: Vec<_> = view.enclosures.iter().filter(|e| !e.unlisted).collect();
+                if !enclosures.is_empty() || !view.perspectives.is_empty() {
                     ui.allocate_ui_with_layout(
                         egui::vec2(MANUAL_WIDTH + 60.0, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_width(MANUAL_WIDTH + 60.0);
-                            if !view.enclosures.is_empty() {
+                            if !enclosures.is_empty() {
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.label(
                                         egui::RichText::new(t!("console.enclosures"))
                                             .heading()
                                             .strong(),
                                     );
-                                    for enclosure in &view.enclosures {
+                                    for enclosure in &enclosures {
                                         ui.label(&enclosure.name);
                                         let mut position = enclosure.position;
                                         if ui

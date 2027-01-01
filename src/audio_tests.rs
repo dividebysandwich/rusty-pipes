@@ -453,6 +453,7 @@ fn enclosure_scales_enclosed_ranks_only() {
             id: "001".into(),
             name: "Swell".into(),
             min_level: 0.25,
+            ..Default::default()
         }];
         o.ranks.get_mut("001").unwrap().enclosures = [0].into();
         o
@@ -554,6 +555,7 @@ fn enclosure_changes_ramp_without_steps() {
         id: "001".into(),
         name: "Swell".into(),
         min_level: 0.0,
+        ..Default::default()
     }];
     o.ranks.get_mut("001").unwrap().enclosures = [0].into();
     let mut h = Harness::new(o, FIXTURE_RATE, 0.5);

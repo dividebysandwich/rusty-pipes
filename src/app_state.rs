@@ -17,7 +17,7 @@ use crate::{
     },
     organ::ConsoleElement,
     organ_state::{OrganState, SavedStop, start_organ_state_writer},
-    organ_switches::{Switch, set_member},
+    organ_switches::set_member,
 };
 
 use tokio::sync::broadcast;
@@ -806,7 +806,7 @@ impl AppState {
                             }
                         }
                     }
-                    self.apply_registration(&registration, audio_tx);
+                    self.apply_registration(&registration, false, audio_tx);
                     self.last_stop_change_name = name;
                 }
             }
@@ -825,12 +825,17 @@ impl AppState {
                         registration.switches.insert(i);
                     }
                 }
-                self.apply_registration(&registration, audio_tx);
+                self.apply_registration(&registration, false, audio_tx);
             }
             ConsoleAction::SetEnclosure { index, position } => {
-                if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
+                // An indicator is only moved by the console itself
+                let is_fixed = |e: &crate::organ::Enclosure| e.is_fixed;
+                let slot = self.console.enclosure_positions.get_mut(index);
+                let slot = slot.filter(|_| !self.organ.enclosures.get(index).is_some_and(is_fixed));
+                if let Some(slot) = slot {
                     *slot = position.clamp(0.0, 1.0);
                     self.send_enclosure(index, audio_tx);
+                    self.move_console_control(index, audio_tx);
                 }
             }
             ConsoleAction::SetPerspectiveLevel { index, level } => {
@@ -969,16 +974,28 @@ impl AppState {
 
     /// Turns on a switch that the player operates and everything that follows it.
     fn set_console_switch(&mut self, index: usize, on: bool, audio_tx: &Sender<AppMessage>) {
-        let is_operated = |s: &Switch| s.follows.is_none();
-        if self.organ.switches.get(index).is_some_and(is_operated) {
-            set_member(&mut self.console.engaged_switches, index, on);
-            self.follow_switches(audio_tx);
+        let organ = Arc::clone(&self.organ);
+        let Some(switch) = organ.switches.get(index).filter(|s| s.is_operated()) else {
+            return;
+        };
+        if switch.momentary {
+            // A button is pressed and let go of
+            if on {
+                self.console.set_switch(&organ, index, true);
+                self.console.set_switch(&organ, index, false);
+            }
+        } else {
+            self.console.set_switch(&organ, index, on);
         }
+        self.follow_switches(audio_tx);
     }
 
     fn follow_switches(&mut self, audio_tx: &Sender<AppMessage>) {
         let organ = Arc::clone(&self.organ);
         self.console.follow_switches(&organ);
+        for index in self.console.follow_controls(&organ) {
+            self.send_enclosure(index, audio_tx);
+        }
         if organ.tremulants.values().any(|t| t.follows.is_some()) {
             // Their knobs can change without the sound
             self.ws_broadcast(WsMessage::TremulantsChanged);
@@ -1042,7 +1059,14 @@ impl AppState {
     }
 
     /// Sets stops, couplers and tremulants to exactly the given registration.
-    fn apply_registration(&mut self, registration: &Registration, audio_tx: &Sender<AppMessage>) {
+    /// `is_saved_state` tells that the switches were in this state before: those of
+    /// a network are then put back as they were, else they are turned one by one.
+    fn apply_registration(
+        &mut self,
+        registration: &Registration,
+        is_saved_state: bool,
+        audio_tx: &Sender<AppMessage>,
+    ) {
         self.console.engaged_stops = registration
             .stops
             .iter()
@@ -1055,12 +1079,18 @@ impl AppState {
             .copied()
             .filter(|&i| i < self.organ.couplers.len())
             .collect();
-        self.console.engaged_switches = registration
+        let switches: BTreeSet<usize> = registration
             .switches
             .iter()
             .copied()
             .filter(|&i| i < self.organ.switches.len())
             .collect();
+        let organ = Arc::clone(&self.organ);
+        if organ.switch_network.is_none() || is_saved_state {
+            self.console.restore_switches(&organ, switches);
+        } else {
+            self.console.turn_switches(&organ, &switches);
+        }
         self.follow_switches(audio_tx);
         let operated = self
             .organ
@@ -1227,8 +1257,24 @@ impl AppState {
         if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
             *slot = position;
             self.send_enclosure(index, audio_tx);
+            if self.move_console_control(index, audio_tx) {
+                self.sync_console(audio_tx);
+            }
             self.ws_broadcast(WsMessage::ConsoleChanged);
         }
+    }
+
+    /// Lets the switches of the console follow a pedal or slider, like the stops
+    /// of a crescendo. Returns whether there are any.
+    fn move_console_control(&mut self, enclosure: usize, audio_tx: &Sender<AppMessage>) -> bool {
+        let organ = Arc::clone(&self.organ);
+        let has_control = organ.switch_network.is_some()
+            && organ.enclosures.get(enclosure).is_some_and(|e| e.control.is_some());
+        if has_control {
+            self.console.move_control(&organ, enclosure);
+            self.follow_switches(audio_tx);
+        }
+        has_control
     }
 
     /// Saves the console settings of this organ in the background.
@@ -1912,7 +1958,7 @@ impl AppState {
                 return Ok(());
             };
             let registration = self.registration_from_saved(&saved);
-            self.apply_registration(&registration, audio_tx);
+            self.apply_registration(&registration, true, audio_tx);
             self.last_recalled_preset_name = format!("F{}: {}", slot + 1, preset.name);
             self.last_recalled_preset_slot = Some(slot + 1);
             self.add_midi_log(format!("Recalled preset F{}", slot + 1));
@@ -2037,7 +2083,7 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::organ::{Combination, CombinationKind, Coupler, Division, Manual};
-    use crate::organ_switches::{SwitchFunction, SwitchLogic};
+    use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
     use crate::test_support::*;
     use std::sync::mpsc;
 
@@ -2230,6 +2276,7 @@ mod tests {
             id: "e1".into(),
             name: "Swell box".into(),
             min_level: 0.5,
+            ..Default::default()
         });
         organ.ranks.get_mut("002").unwrap().enclosures = [0].into();
         organ.combinations.push(Combination {

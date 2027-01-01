@@ -19,6 +19,7 @@ use crate::organ::{
     Tremulant,
 };
 use crate::organ_switches::{set_member, turn_on, update_engaged};
+use crate::switch_network::{CONTROL_MAX, NetworkState};
 
 /// How deep coupler chains without a filter are followed (manual -> coupler
 /// -> manual -> ...).
@@ -224,6 +225,8 @@ pub struct ConsoleState {
     pub engaged_stops: BTreeSet<usize>,
     pub engaged_couplers: BTreeSet<usize>,
     pub engaged_switches: BTreeSet<usize>,
+    /// The values of the controls of `Organ::switch_network`.
+    pub control_values: Vec<f32>,
     /// 0.0 = closed, 1.0 = open, per enclosure.
     pub enclosure_positions: Vec<f32>,
     /// The real pedals assigned to the enclosures.
@@ -324,6 +327,9 @@ impl ConsoleState {
         let switches = organ.switches.iter().enumerate();
         let on_by_default = switches.filter(|(_, s)| s.default_engaged);
         state.engaged_switches = on_by_default.map(|(i, _)| i).collect();
+        if let Some(network) = &organ.switch_network {
+            state.control_values = network.start(&mut state.engaged_switches);
+        }
         if has_saved {
             let saved = SavedRegistration {
                 stops: settings.engaged_stops.clone(),
@@ -331,7 +337,8 @@ impl ConsoleState {
                 tremulants: Vec::new(),
                 switches: settings.switches.clone(),
             };
-            state.engaged_switches = saved.find_switches(organ, &state.engaged_switches);
+            let switches = saved.find_switches(organ, &state.engaged_switches);
+            state.restore_switches(organ, switches);
             if !state.has_saved_switches {
                 // What was on also needs the switches that older versions ignored
                 let stops = organ
@@ -351,8 +358,11 @@ impl ConsoleState {
             state.pedals[i] = settings.pedals.get(&enclosure.id).cloned();
             if let Some(position) = settings.enclosures.get(&enclosure.id) {
                 state.enclosure_positions[i] = position.clamp(0.0, 1.0);
+                state.move_control(organ, i);
             }
         }
+        state.follow_controls(organ);
+        state.follow_switches(organ);
         for (i, perspective) in organ.perspectives.iter().enumerate() {
             if let Some(level) = settings.perspective_levels.get(&perspective.name) {
                 state.perspective_levels[i] = level.clamp(0.0, 2.0);
@@ -430,6 +440,76 @@ impl ConsoleState {
             .map(|(id, elements)| (id.clone(), saved_registration(organ, elements)))
             .chain(self.unknown_captures.clone())
             .collect();
+    }
+
+    /// Turns a switch that the player operates. What follows the switches is
+    /// brought up to date by `follow_switches`.
+    pub fn set_switch(&mut self, organ: &Organ, index: usize, on: bool) {
+        match &organ.switch_network {
+            Some(network) => {
+                let mut state = NetworkState {
+                    engaged: &mut self.engaged_switches,
+                    values: &mut self.control_values,
+                };
+                network.set_switch(&mut state, index, on);
+            }
+            None => set_member(&mut self.engaged_switches, index, on),
+        }
+    }
+
+    /// Puts the switches into a state that they were in before, without
+    /// anything acting on anything.
+    pub fn restore_switches(&mut self, organ: &Organ, engaged: BTreeSet<usize>) {
+        self.engaged_switches = engaged;
+        if let Some(network) = &organ.switch_network {
+            network.derive(&mut self.engaged_switches);
+        }
+    }
+
+    /// Turns the switches that the player operates to the given states, one
+    /// after the other, so that what they act on follows.
+    pub fn turn_switches(&mut self, organ: &Organ, engaged: &BTreeSet<usize>) {
+        for (index, switch) in organ.switches.iter().enumerate() {
+            let on = engaged.contains(&index);
+            if switch.is_operated() && on != self.engaged_switches.contains(&index) {
+                self.set_switch(organ, index, on);
+            }
+        }
+    }
+
+    /// Tells the switches of the console that a pedal or slider has moved.
+    pub fn move_control(&mut self, organ: &Organ, enclosure: usize) {
+        let control = organ.enclosures.get(enclosure).and_then(|e| e.control);
+        let position = self.enclosure_positions.get(enclosure);
+        if let (Some(network), Some(control), Some(position)) =
+            (&organ.switch_network, control, position)
+        {
+            let value = (position * CONTROL_MAX).round();
+            let mut state = NetworkState {
+                engaged: &mut self.engaged_switches,
+                values: &mut self.control_values,
+            };
+            network.set_control(&mut state, control, value);
+        }
+    }
+
+    /// Moves the pedals and sliders that the console has moved by itself, e.g.
+    /// an indicator. Returns their indices.
+    pub fn follow_controls(&mut self, organ: &Organ) -> Vec<usize> {
+        let mut moved = Vec::new();
+        for (index, enclosure) in organ.enclosures.iter().enumerate() {
+            let value = enclosure.control.and_then(|c| self.control_values.get(c));
+            let (Some(value), Some(position)) = (value, self.enclosure_positions.get_mut(index))
+            else {
+                continue;
+            };
+            // The position itself is finer than the steps of the control
+            if (*position * CONTROL_MAX).round() != value.round() {
+                *position = value / CONTROL_MAX;
+                moved.push(index);
+            }
+        }
+        moved
     }
 
     /// Brings everything that follows switches up to date.
@@ -918,7 +998,9 @@ fn list_elements(organ: &Organ, kind: &CombinationKind) -> Vec<ConsoleElement> {
             Some(manual) => manual == m,
             None => is_knob_of(i, m),
         });
-        if switch.follows.is_none() && is_in_scope {
+        // Of the many switches of a network only the knobs belong to a registration
+        let is_stored = organ.switch_network.is_none() || switch.cancel_state.is_some();
+        if switch.is_operated() && is_in_scope && is_stored {
             elements.push(ConsoleElement::Switch(i));
         }
     }
@@ -937,7 +1019,7 @@ pub fn list_switch_states(
 ) -> Option<BTreeMap<String, bool>> {
     let switches = organ.switches.iter().enumerate();
     let states = switches
-        .filter(|(_, s)| s.follows.is_none())
+        .filter(|(_, s)| s.keeps_state())
         .map(|(i, s)| (s.id.clone(), engaged.contains(&i)));
     (!organ.switches.is_empty()).then(|| states.collect())
 }
@@ -1087,6 +1169,8 @@ pub struct EnclosureView {
     pub position: f32,
     /// The real pedal that is assigned to it.
     pub pedal: Option<String>,
+    /// Whether it is only found on a page of the graphical console.
+    pub unlisted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1213,6 +1297,7 @@ impl ConsoleState {
                     name: e.name.clone(),
                     position: self.enclosure_positions.get(index).copied().unwrap_or(1.0),
                     pedal: self.describe_pedal(index),
+                    unlisted: e.is_unlisted,
                 })
                 .collect(),
             engaged_switches: self.engaged_switches.iter().copied().collect(),
@@ -1318,6 +1403,7 @@ pub mod tests {
                 id: "1".into(),
                 name: "Swell box".into(),
                 min_level: 0.2,
+                ..Default::default()
             }],
             perspectives: vec![
                 Perspective {

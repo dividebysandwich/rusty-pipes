@@ -18,6 +18,7 @@ use crate::organ_flac::{self, FlacSample};
 use crate::organ_grandorgue;
 use crate::organ_hauptwerk;
 use crate::organ_switches::{Switch, SwitchLogic, find_knobs, find_shared_switches};
+use crate::switch_network::SwitchNetwork;
 
 /// Top-level structure for the entire organ definition.
 #[derive(Debug, Default)]
@@ -37,6 +38,9 @@ pub struct Organ {
     pub divisions: Vec<Division>,
     pub couplers: Vec<Coupler>,
     pub switches: Vec<Switch>,
+    /// How the switches act on each other, if they do so at the moment they
+    /// change and not as functions of each other (Hauptwerk).
+    pub switch_network: Option<SwitchNetwork>,
     /// Switches that the player operates apart from the knobs, e.g. the blower.
     pub shared_switches: Vec<usize>,
     /// What the definition keeps out of generals and divisionals.
@@ -211,13 +215,21 @@ impl Coupler {
     }
 }
 
-/// A swell box. Ranks inside it are attenuated as it closes.
+/// A swell box. Ranks inside it are attenuated as it closes. Other pedals and
+/// sliders of a console are kept as boxes without ranks, e.g. the crescendo.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Enclosure {
     pub id: String,
     pub name: String,
     /// Linear gain when fully closed (1.0 = no effect).
     pub min_level: f32,
+    /// The control of `Organ::switch_network` that moves with it.
+    pub control: Option<usize>,
+    /// Whether it is only found on a page of the graphical console, not in the
+    /// lists, like the sliders of a page with settings.
+    pub is_unlisted: bool,
+    /// Whether only the console moves it, like an indicator.
+    pub is_fixed: bool,
 }
 
 /// A recording position (e.g. close, front, rear) that a sample set offers

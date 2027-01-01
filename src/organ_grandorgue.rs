@@ -1490,6 +1490,7 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
             name: prop(sec, "Name").unwrap_or_else(|| format!("Enclosure {}", i)),
             id,
             min_level: (min_percent / 100.0).clamp(0.0, 1.0),
+            ..Default::default()
         });
     }
     if !organ.enclosures.is_empty() {
@@ -1539,6 +1540,7 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                 -1 => None,
                 state => Some(state == 1),
             },
+            ..Default::default()
         })
         .collect();
     let read_logic = |name: String| read_switch_logic(section(conf, &name)?, &switch_index);

@@ -944,13 +944,14 @@ function renderConsole() {
   // Swell boxes and perspectives
   const extras = document.createElement("div");
   extras.className = "console-extras";
-  if (view.enclosures.length > 0) {
+  const listedEnclosures = view.enclosures.filter((e) => !e.unlisted);
+  if (listedEnclosures.length > 0) {
     const box = document.createElement("div");
     box.className = "card";
     const h = document.createElement("h3");
     h.textContent = t("console_enclosures");
     box.appendChild(h);
-    view.enclosures.forEach((e) =>
+    listedEnclosures.forEach((e) =>
       box.appendChild(
         consoleSlider(e.name, e.position, 1, (v) =>
           consoleAction({ action: "set_enclosure", index: e.index, position: v })

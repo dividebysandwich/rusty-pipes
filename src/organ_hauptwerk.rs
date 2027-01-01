@@ -17,6 +17,7 @@ use crate::organ::{
     StopRankLink, SwellFilter, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
 };
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
+use crate::organ_hauptwerk_switches::{Outputs, build_switch_network};
 use crate::organ_pallets::{Link, Pallets, split_by_key};
 use crate::wav_converter;
 
@@ -368,6 +369,9 @@ const CONSOLE_OBJECT_TYPES: &[&str] = &[
     "ContinuousControl",
     "ContinuousControlImageSetStage",
     "ContinuousControlLinkage",
+    "ContinuousControlDoubleLinkage",
+    "ContinuousControlStageSwitch",
+    "WindCompartment",
     "TextInstance",
     "TextStyle",
 ];
@@ -893,6 +897,7 @@ fn build_console(
             id: id.to_string(),
             name: field(e, "Name").unwrap_or("Enclosure").to_string(),
             min_level: 1.0,
+            ..Default::default()
         });
     }
     let mut pipe_enclosures: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -1024,6 +1029,42 @@ fn build_console(
         });
     }
 
+    // --- Switches between the knobs and what they turn on ---
+    // Crescendo stages and internal helpers are not pistons.
+    let is_piston = |c: &Fields| {
+        let name = field(c, "Name").unwrap_or("");
+        field(c, "ActivatingSwitchID").is_some()
+            && field(c, "CombinationTypeCode") != Some("4")
+            && !name.starts_with("__")
+            && !name.to_lowercase().contains("crescendo")
+    };
+    // Those that the player stores registrations in. The others are recalled by
+    // the switches of the console themselves.
+    let captured: HashSet<&str> = list("Combination")
+        .iter()
+        .filter(|c| is_piston(c) && field(c, "AllowsCapture") == Some("Y"))
+        .filter_map(|c| field(c, "CombinationID"))
+        .collect();
+    let stop_switches = organ.stops.iter().enumerate();
+    let outputs = Outputs {
+        stops: stop_switches
+            .filter_map(|(i, s)| Some((i, stop_meta.get(&s.id_str)?.1.as_deref()?)))
+            .collect(),
+        couplers: switch_coupler.iter().map(|(s, i)| (*i, s.as_str())).collect(),
+        tremulants: switch_tremulant
+            .iter()
+            .map(|(s, id)| (id.as_str(), s.as_str()))
+            .collect(),
+        enclosures: list("Enclosure")
+            .iter()
+            .filter_map(|e| {
+                let index = enclosure_index.get(field(e, "EnclosureID")?)?;
+                Some((field(e, "ShutterPositionContinuousControlID")?, *index))
+            })
+            .collect(),
+    };
+    let network = build_switch_network(organ, extras, &outputs, &captured);
+
     // --- Combinations ---
     let mut switch_element: HashMap<String, ConsoleElement> = HashMap::new();
     for (i, stop) in organ.stops.iter().enumerate() {
@@ -1081,13 +1122,7 @@ fn build_console(
         let (Some(id), Some(name)) = (field(c, "CombinationID"), field(c, "Name")) else {
             continue;
         };
-        // Crescendo stages and internal helpers are not pistons.
-        let lower = name.to_lowercase();
-        if field(c, "ActivatingSwitchID").is_none()
-            || field(c, "CombinationTypeCode") == Some("4")
-            || name.starts_with("__")
-            || lower.contains("crescendo")
-        {
+        if !is_piston(c) || (network.is_some() && !captured.contains(id)) {
             continue;
         }
         let mut elements: Vec<(ConsoleElement, bool)> = Vec::new();
@@ -1095,6 +1130,14 @@ fn build_console(
             let Some(element) = field(e, "ControlledSwitchID").and_then(&resolve) else {
                 continue;
             };
+            // What follows switches is stored as the state of its knob
+            let knob = match &element {
+                ConsoleElement::Stop(i) => organ.stops[*i].knob,
+                ConsoleElement::Coupler(i) => organ.couplers[*i].knob,
+                ConsoleElement::Tremulant(id) => organ.tremulants.get(id).and_then(|t| t.knob),
+                ConsoleElement::Switch(_) => None,
+            };
+            let element = knob.map_or(element, ConsoleElement::Switch);
             let engaged = field(e, "InitialStoredStateIsEngaged") == Some("Y");
             if !elements.iter().any(|(el, _)| *el == element) {
                 elements.push((element, engaged));
@@ -1114,6 +1157,7 @@ fn build_console(
     let refs = DisplayRefs {
         extras,
         switch_element: &switch_element,
+        network: network.as_ref(),
         manual_index: &manual_index,
         enclosure_index: enclosure_index
             .iter()

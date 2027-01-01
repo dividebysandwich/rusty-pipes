@@ -90,7 +90,8 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
         name: s.name.clone(),
         on: s.active,
     }));
-    extras.extend(view.enclosures.iter().map(|e| Cell::Enclosure {
+    let enclosures = view.enclosures.iter().filter(|e| !e.unlisted);
+    extras.extend(enclosures.map(|e| Cell::Enclosure {
         index: e.index,
         name: e.name.clone(),
         position: e.position,
