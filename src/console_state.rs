@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
 
 use crate::midi_control::ConsoleTargetKind;
 use crate::midi_keyboards::{AssignedInputs, KeyboardInput, MidiSource, PedalInput};
@@ -205,6 +208,28 @@ impl ConsoleSettings {
         fs::write(&temp_path, serde_json::to_string_pretty(self)?)?;
         fs::rename(&temp_path, path)?;
         Ok(())
+    }
+
+    /// Saves without waiting for the disk. One thread writes them all: several at once would
+    /// use the same temporary file, and an older state could replace a newer one.
+    pub fn save_later(self, path: PathBuf) {
+        static QUEUE: LazyLock<Sender<(PathBuf, ConsoleSettings)>> = LazyLock::new(|| {
+            let (tx, rx) = mpsc::channel::<(PathBuf, ConsoleSettings)>();
+            thread::spawn(move || {
+                while let Ok((path, settings)) = rx.recv() {
+                    // Only the newest state of each organ matters
+                    let mut newest = HashMap::from([(path, settings)]);
+                    newest.extend(rx.try_iter());
+                    for (path, settings) in newest {
+                        if let Err(e) = settings.save(&path) {
+                            log::error!("Failed to save console settings to {:?}: {}", path, e);
+                        }
+                    }
+                }
+            });
+            tx
+        });
+        let _ = QUEUE.send((path, self));
     }
 
     /// The perspectives to load for this organ.
@@ -1249,6 +1274,32 @@ impl ConsoleState {
 pub mod tests {
     use super::*;
     use crate::organ::{ChainFilter, Combination, Division, Enclosure, Manual, Perspective, Stop};
+
+    #[test]
+    fn keeps_the_newest_settings_of_each_organ() {
+        let dir = crate::test_support::TempDir::new("console-settings");
+        let paths = ["a", "b"].map(|id| dir.path().join(format!("{id}.console.json")));
+        let with_level = |level: usize| ConsoleSettings {
+            perspectives_enabled: vec![level.to_string()],
+            ..Default::default()
+        };
+        for level in 0..=300 {
+            for path in &paths {
+                with_level(level).save_later(path.clone());
+            }
+        }
+        for path in &paths {
+            let is_saved = || {
+                ConsoleSettings::load(path).perspectives_enabled
+                    == with_level(300).perspectives_enabled
+            };
+            let saved = (0..500).any(|_| {
+                thread::sleep(std::time::Duration::from_millis(10));
+                is_saved()
+            });
+            assert!(saved, "{:?}", path);
+        }
+    }
 
     /// Pedal + two manuals, two stops each, with the usual couplers.
     pub fn test_organ() -> Organ {
