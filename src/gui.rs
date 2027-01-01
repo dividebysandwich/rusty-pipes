@@ -1298,7 +1298,7 @@ impl EguiApp {
                 key_rect,
                 egui::CornerRadius::ZERO,
                 base_color,
-                Stroke::new(1.0, egui::Color32::BLACK),
+                Stroke::new(1.0_f32, egui::Color32::BLACK),
                 egui::StrokeKind::Middle,
             )));
 
@@ -1322,7 +1322,7 @@ impl EguiApp {
                             slice_rect,
                             egui::CornerRadius::ZERO,
                             active_color,
-                            Stroke::new(0.5, egui::Color32::BLACK),
+                            Stroke::new(0.5_f32, egui::Color32::BLACK),
                             egui::StrokeKind::Middle,
                         )));
 

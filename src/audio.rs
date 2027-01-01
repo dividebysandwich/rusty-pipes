@@ -469,7 +469,7 @@ fn build_stream<T>(
     mut consumer: impl Consumer<Item = f32> + Send + 'static,
     device_channels: usize,
     tui_tx: mpsc::Sender<TuiMessage>,
-    err_fn: impl Fn(cpal::StreamError) + Send + 'static,
+    err_fn: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream>
 where
     T: SizedSample + FromSample<f32> + Send + 'static,
@@ -477,7 +477,7 @@ where
     let mut stereo_read_buffer: Vec<f32> = Vec::with_capacity(1024);
 
     let stream = device.build_output_stream(
-        config,
+        config.clone(),
         move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
             let out_channels = device_channels;
             let in_channels = 2;
