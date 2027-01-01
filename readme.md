@@ -67,9 +67,10 @@ Rusty Pipes can be played in two ways. Switch between them with the Direct/Organ
 * Swell boxes are controlled with a slider, or with an expression or volume pedal (MIDI CC 11 or CC 7) on the channel of the enclosed manual.
 * Combinations defined in the organ file (generals and divisionals) recall their registration. With "Set" armed, the next combination you choose stores the current registration instead.
 * "Cancel" switches everything off.
+* Stops, couplers and combinations can be bound to MIDI events (MIDI learn): right-click them in the desktop UI, long-press them in the web UI, or press Shift+Tab on them in the terminal UI. A stop or coupler with only an "on" event is toggled by it, which suits a single piston.
 * The F1-F12 presets also remember the organ-mode registration.
 
-Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do. The organ's graphical console is not shown yet, and MIDI-learn bindings apply to direct mode only.
+Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do. The organ's graphical console is not shown yet.
 
 ### Perspectives
 
