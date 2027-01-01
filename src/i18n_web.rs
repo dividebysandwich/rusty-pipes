@@ -123,6 +123,9 @@ pub fn web_translations() -> Value {
     s.insert("console_mode_direct".into(), t!("console.mode_direct").into());
     s.insert("console_mode_organ".into(), t!("console.mode_organ").into());
     s.insert("console_mode_label".into(), t!("console.mode_label").into());
+    s.insert("console_view_label".into(), t!("console.view_label").into());
+    s.insert("console_view_controls".into(), t!("console.view_controls").into());
+    s.insert("console_view_console".into(), t!("console.view_console").into());
     s.insert("console_mode_hint".into(), t!("console.mode_hint").into());
     s.insert("console_unavailable".into(), t!("console.unavailable").into());
     s.insert("console_channel".into(), t!("console.channel").into());

@@ -90,7 +90,9 @@ Both GrandOrgue and Hauptwerk sets are supported:
 * GrandOrgue: all panels, in the old and the new panel format. Elements without images of their own, which GrandOrgue draws with its built-in artwork, are placed by the same layout rules and drawn as plain knobs, pistons and keys.
 * Hauptwerk (uncompacted definitions of version 4 and later): all display pages. Controls that belong to logic Rusty Pipes does not model, such as programmable free combinations, a crescendo wheel or voicing pages, are shown but cannot be operated.
 
-The terminal and web UIs show organ mode as lists only.
+The web UI shows the graphical console too: on its Organ tab, choose "Console" next to "View". It works the same way, with a tap for a click and a long press for the MIDI-learn menu, and several keys can be held at once on a touch screen. The sound still comes from the computer running Rusty Pipes. The choice is remembered per browser.
+
+The terminal UI shows organ mode as lists only.
 
 ### Perspectives
 
@@ -98,7 +100,7 @@ Some sample sets contain the same pipes recorded from several positions (for exa
 
 ## Missing features / Limitations / Known Issues
 
-* The graphical console is shown by the desktop UI only, not by the terminal and web UIs
+* The graphical console is not shown by the terminal UI
 * On graphical consoles, setter functions other than Set and general cancel (sequencer, crescendo, transposer) are shown but do nothing
 * Swell boxes change volume only, they do not filter the sound
 * In Hauptwerk sets only the common console objects are used, not the full switch logic

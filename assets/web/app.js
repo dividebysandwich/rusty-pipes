@@ -126,6 +126,8 @@ const api = {
   consoleAction: (action) => api.json("POST", "/console/action", action),
   consoleMode: (organMode) => api.json("POST", "/console/mode", { organ_mode: organMode }),
   consoleReload: () => api.json("POST", "/console/reload"),
+  consolePanels: () => api.json("GET", "/console/panels"),
+  consoleKey: (manual, note, on) => api.json("POST", "/console/key", { manual, note, on }),
   tremulants: () => api.json("GET", "/tremulants"),
   setTremulant: (id, active) =>
     api.json("POST", `/tremulants/${encodeURIComponent(id)}`, { active }),
@@ -806,6 +808,21 @@ function renderConsole() {
   direct.classList.toggle("active", !view.organ_mode);
   organ.classList.toggle("active", view.organ_mode);
   organ.disabled = !view.available;
+
+  // The graphical console, if the organ draws one and it is chosen.
+  const hasPanels = !!(view.available && view.organ_mode && panelUi.data && panelUi.data.available);
+  const viewSwitch = document.getElementById("console-view");
+  if (viewSwitch) {
+    viewSwitch.hidden = !hasPanels;
+    document.getElementById("console-view-controls").classList.toggle("active", panelUi.view !== "console");
+    document.getElementById("console-view-console").classList.toggle("active", panelUi.view === "console");
+  }
+  if (hasPanels && panelUi.view === "console") {
+    renderPanels(body, view);
+    return;
+  }
+  panelUi.root = null;
+  body.classList.remove("console-graphic");
   body.innerHTML = "";
 
   if (!view.available) {
@@ -989,6 +1006,498 @@ function setupConsoleControls() {
   const organ = document.getElementById("console-mode-organ");
   if (direct) direct.addEventListener("click", () => setConsoleMode(false));
   if (organ) organ.addEventListener("click", () => setConsoleMode(true));
+  const choose = (which) => () => {
+    panelUi.view = which;
+    try {
+      localStorage.setItem("rp-console-view", which);
+    } catch (e) {
+      // Private browsing: the choice just is not remembered.
+    }
+    renderConsole();
+  };
+  const controls = document.getElementById("console-view-controls");
+  const graphic = document.getElementById("console-view-console");
+  if (controls) controls.addEventListener("click", choose("controls"));
+  if (graphic) graphic.addEventListener("click", choose("console"));
+  window.addEventListener("resize", fitPanel);
+  bindPanelKeyTracking();
+}
+
+// =============================================================================
+// Graphical console: the panels of the organ definition
+// =============================================================================
+const panelUi = {
+  // Answer of /console/panels for the loaded organ.
+  data: null,
+  // "controls" (lists) or "console" (panels).
+  view: (() => {
+    try {
+      return localStorage.getItem("rp-console-view") || "controls";
+    } catch (e) {
+      return "controls";
+    }
+  })(),
+  // Panel shown; null until the default is taken.
+  index: null,
+  // Root element of the built panel view, while it is on the page.
+  root: null,
+  // Functions that bring one element in line with the console state.
+  updaters: [],
+  // Keys held down here: pointer id -> { manual, note }.
+  pointers: new Map(),
+  // Keys held down here: "manual:note" -> number of pointers on it.
+  held: new Map(),
+};
+
+async function loadConsolePanels() {
+  try {
+    panelUi.data = await api.consolePanels();
+  } catch (e) {
+    panelUi.data = null;
+  }
+  panelUi.index = null;
+  panelUi.root = null;
+  if (state.console) renderConsole();
+}
+
+function panelImageUrl(number) {
+  return `/console/panels/image/${number}?o=${encodeURIComponent(panelUi.data.organ_id || "")}`;
+}
+
+function placeAt(el, rect) {
+  el.style.left = rect[0] + "px";
+  el.style.top = rect[1] + "px";
+  el.style.width = rect[2] + "px";
+  el.style.height = rect[3] + "px";
+}
+
+function panelBox(className, rect) {
+  const el = document.createElement("div");
+  el.className = className;
+  placeAt(el, rect);
+  return el;
+}
+
+function panelPicture(number, className) {
+  const img = document.createElement("img");
+  img.className = className;
+  img.src = panelImageUrl(number);
+  img.alt = "";
+  img.draggable = false;
+  return img;
+}
+
+function panelText(text, origin) {
+  const el = panelBox("pg-text", [
+    text.rect[0] - origin[0],
+    text.rect[1] - origin[1],
+    text.rect[2],
+    text.rect[3],
+  ]);
+  el.style.color = `rgb(${text.color.join(",")})`;
+  el.style.fontSize = text.size + "px";
+  const span = document.createElement("span");
+  span.style.maxWidth = text.wrap + "px";
+  span.textContent = text.text;
+  el.appendChild(span);
+  return el;
+}
+
+// What the panels need from the console state.
+function panelStateOf(view) {
+  const st = { stops: new Set(), couplers: new Set(), tremulants: new Set(), armed: view.capture_armed, held: [], enclosures: [] };
+  view.manuals.forEach((m) => {
+    m.stops.forEach((s) => s.active && st.stops.add(s.index));
+    m.couplers.forEach((c) => c.active && st.couplers.add(c.index));
+    m.tremulants.forEach((tr) => tr.active && st.tremulants.add(tr.id));
+    st.held[m.index] = new Set(m.held_keys || []);
+  });
+  (state.tremulants || []).forEach((tr) => tr.active && st.tremulants.add(tr.id));
+  view.enclosures.forEach((e) => (st.enclosures[e.index] = e.position));
+  return st;
+}
+
+function panelElementOn(element, st) {
+  if (element.stop !== undefined) return st.stops.has(element.stop);
+  if (element.coupler !== undefined) return st.couplers.has(element.coupler);
+  return st.tremulants.has(element.tremulant);
+}
+
+function panelTargetOn(target, st) {
+  switch (target.kind) {
+    case "elements":
+      return target.elements.length > 0 && target.elements.every((e) => panelElementOn(e, st));
+    case "set":
+      return st.armed;
+    case "fixed":
+      return target.on;
+    default:
+      return false;
+  }
+}
+
+// Sends console actions one after the other and shows the result without
+// rebuilding the panel.
+async function panelActions(actions) {
+  try {
+    for (const action of actions) {
+      state.console = await api.consoleAction(action);
+    }
+    applyPanelState();
+  } catch (e) {
+    toast(t("console_err_fmt", { err: e.message }), { error: true });
+  }
+}
+
+function panelButtonTap(button) {
+  const target = button.target;
+  const st = panelStateOf(state.console);
+  switch (target.kind) {
+    case "elements": {
+      const on = !panelTargetOn(target, st);
+      const actions = [];
+      target.elements.forEach((e) => {
+        if (e.stop !== undefined) actions.push({ action: "set_stop", index: e.stop, on });
+        else if (e.coupler !== undefined) actions.push({ action: "set_coupler", index: e.coupler, on });
+        else if (st.tremulants.has(e.tremulant) !== on) actions.push({ action: "toggle_tremulant", id: e.tremulant });
+      });
+      return panelActions(actions);
+    }
+    case "combination":
+      return panelActions([{ action: "combination", index: target.index }]);
+    case "set":
+      return panelActions([{ action: "set_capture", on: !st.armed }]);
+    case "cancel":
+      return panelActions([{ action: "cancel" }]);
+    default:
+      return undefined;
+  }
+}
+
+// Opens the MIDI-learn menu for a button that stands for one stop, coupler
+// or combination.
+function panelButtonLearn(button) {
+  const target = button.target;
+  const view = state.console;
+  let kind = null;
+  let item = null;
+  if (target.kind === "combination") {
+    kind = "combination";
+    const all = view.generals.concat(...view.manuals.map((m) => m.divisionals));
+    item = all.find((c) => c.index === target.index);
+  } else if (target.kind === "elements" && target.elements.length === 1) {
+    const e = target.elements[0];
+    if (e.stop !== undefined) {
+      kind = "stop";
+      item = [].concat(...view.manuals.map((m) => m.stops)).find((s) => s.index === e.stop);
+    } else if (e.coupler !== undefined) {
+      kind = "coupler";
+      item = [].concat(...view.manuals.map((m) => m.couplers)).find((c) => c.index === e.coupler);
+    }
+  }
+  if (kind && item) openConsoleLearnMenu(kind, item);
+}
+
+function panelKeyChange(manual, note, on) {
+  const id = manual + ":" + note;
+  const count = (panelUi.held.get(id) || 0) + (on ? 1 : -1);
+  if (count > 0) panelUi.held.set(id, count);
+  else panelUi.held.delete(id);
+  // Only the first finger on a key presses it and only the last releases it.
+  if ((on && count === 1) || (!on && count === 0)) {
+    api.consoleKey(manual, note, on).catch(() => {});
+  }
+  applyPanelState();
+}
+
+function panelKeyAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const hit = el && el.closest ? el.closest(".pg-key-hit") : null;
+  return hit ? { manual: Number(hit.dataset.manual), note: Number(hit.dataset.note) } : null;
+}
+
+function panelReleasePointer(pointerId) {
+  const key = panelUi.pointers.get(pointerId);
+  if (key) {
+    panelUi.pointers.delete(pointerId);
+    panelKeyChange(key.manual, key.note, false);
+  }
+}
+
+function panelReleaseAllKeys() {
+  Array.from(panelUi.pointers.keys()).forEach(panelReleasePointer);
+}
+
+// A press on a key sounds it; sliding moves on to the next one (see
+// bindPanelKeyTracking).
+function bindPanelKeys(layer) {
+  layer.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const key = panelKeyAt(e.clientX, e.clientY);
+    if (!key) return;
+    e.preventDefault();
+    panelUi.pointers.set(e.pointerId, key);
+    panelKeyChange(key.manual, key.note, true);
+  });
+}
+
+// Follows the pointers that hold keys, wherever they go. Set up once.
+function bindPanelKeyTracking() {
+  window.addEventListener("pointermove", (e) => {
+    const held = panelUi.pointers.get(e.pointerId);
+    if (!held) return;
+    const key = panelKeyAt(e.clientX, e.clientY);
+    if (key && (key.manual !== held.manual || key.note !== held.note)) {
+      panelUi.pointers.set(e.pointerId, key);
+      panelKeyChange(held.manual, held.note, false);
+      panelKeyChange(key.manual, key.note, true);
+    }
+  });
+  const release = (e) => panelReleasePointer(e.pointerId);
+  window.addEventListener("pointerup", release);
+  window.addEventListener("pointercancel", release);
+  window.addEventListener("blur", panelReleaseAllKeys);
+}
+
+// A swell pedal: dragging up opens, dragging down closes.
+function bindPanelEnclosure(hit, index) {
+  let dragging = false;
+  let wanted = null;
+  let busy = false;
+  const send = async () => {
+    if (busy || wanted === null) return;
+    busy = true;
+    const position = wanted;
+    wanted = null;
+    try {
+      state.console = await api.consoleAction({ action: "set_enclosure", index, position });
+      applyPanelState();
+    } catch (e) {
+      // The next movement tries again.
+    }
+    busy = false;
+    send();
+  };
+  const move = (e) => {
+    const box = hit.getBoundingClientRect();
+    wanted = Math.min(1, Math.max(0, 1 - (e.clientY - box.top) / Math.max(1, box.height)));
+    send();
+  };
+  hit.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    dragging = true;
+    hit.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    move(e);
+  });
+  hit.addEventListener("pointermove", (e) => dragging && move(e));
+  const stop = () => (dragging = false);
+  hit.addEventListener("pointerup", stop);
+  hit.addEventListener("pointercancel", stop);
+}
+
+function buildPanel(panel) {
+  panelUi.updaters = [];
+  const canvas = document.createElement("div");
+  canvas.className = "pg-canvas";
+  canvas.style.width = panel.width + "px";
+  canvas.style.height = panel.height + "px";
+  // What reacts to the pointer lies above everything that is drawn.
+  const hits = document.createElement("div");
+  hits.className = "pg-hits";
+  const sharpHits = [];
+
+  panel.elements.forEach((el) => {
+    switch (el.type) {
+      case "fill": {
+        const box = panelBox("pg-fill", el.rect);
+        box.style.background = `rgb(${el.color.join(",")})`;
+        canvas.appendChild(box);
+        break;
+      }
+      case "image": {
+        // As a background the picture repeats when the area is larger.
+        const box = panelBox("pg-image", el.rect);
+        box.style.backgroundImage = `url("${panelImageUrl(el.image)}")`;
+        box.style.backgroundPosition = `${-el.offset[0]}px ${-el.offset[1]}px`;
+        canvas.appendChild(box);
+        break;
+      }
+      case "button": {
+        const box = panelBox("pg-button", el.rect);
+        const offImage = el.off !== null ? el.off : el.on;
+        const onImage = el.on !== null ? el.on : el.off;
+        if (offImage !== null) {
+          box.appendChild(panelPicture(offImage, "pg-off"));
+          box.appendChild(panelPicture(onImage, "pg-on"));
+        } else {
+          box.classList.add(el.piston ? "pg-piston" : "pg-knob");
+        }
+        if (el.text) box.appendChild(panelText(el.text, el.rect));
+        canvas.appendChild(box);
+        panelUi.updaters.push((st) => box.classList.toggle("on", panelTargetOn(el.target, st)));
+        if (el.target.kind !== "fixed") {
+          const rect = el.radius > 0 ? [el.hit[0], el.hit[1], 2 * el.radius, 2 * el.radius] : el.hit;
+          const hit = panelBox("pg-hit", rect);
+          if (el.radius > 0) hit.style.borderRadius = "50%";
+          hit.title = el.name;
+          bindActivation(hit, {
+            onTap: () => panelButtonTap(el),
+            onLong: () => panelButtonLearn(el),
+          });
+          hits.appendChild(hit);
+        }
+        break;
+      }
+      case "enclosure": {
+        const box = panelBox("pg-enclosure", el.rect);
+        let level = null;
+        const frames = el.frames.map((number) => box.appendChild(panelPicture(number, "pg-frame")));
+        if (frames.length === 0) {
+          box.classList.add("pg-shoe");
+          level = box.appendChild(document.createElement("div"));
+          level.className = "pg-level";
+        }
+        if (el.text) box.appendChild(panelText(el.text, el.rect));
+        canvas.appendChild(box);
+        panelUi.updaters.push((st) => {
+          const position = el.enclosure === null ? 0 : st.enclosures[el.enclosure] || 0;
+          const shown = Math.round(position * (frames.length - 1));
+          frames.forEach((frame, i) => frame.classList.toggle("shown", i === shown));
+          if (level) level.style.height = position * 100 + "%";
+        });
+        if (el.enclosure !== null) {
+          const hit = panelBox("pg-hit pg-drag", el.hit);
+          hit.title = el.name;
+          bindPanelEnclosure(hit, el.enclosure);
+          hits.appendChild(hit);
+        }
+        break;
+      }
+      case "keyboard": {
+        // Keys with pictures are shaped to fit each other and are drawn in
+        // their order; plain ones need the sharps on top.
+        const plain = el.keys.every((k) => k.off === null && k.on === null);
+        const order = plain ? el.keys.filter((k) => !k.sharp).concat(el.keys.filter((k) => k.sharp)) : el.keys;
+        order.forEach((key) => {
+          const box = panelBox("pg-key", key.rect);
+          const offImage = key.off !== null ? key.off : key.on;
+          const onImage = key.on !== null ? key.on : key.off;
+          if (offImage !== null) {
+            box.appendChild(panelPicture(offImage, "pg-off"));
+            box.appendChild(panelPicture(onImage, "pg-on"));
+          } else {
+            box.classList.add(key.sharp ? "pg-sharp" : "pg-natural");
+          }
+          canvas.appendChild(box);
+          const id = el.manual + ":" + key.note;
+          panelUi.updaters.push((st) =>
+            box.classList.toggle("on", panelUi.held.has(id) || !!(st.held[el.manual] && st.held[el.manual].has(key.note)))
+          );
+          // Some sets leave gaps between the sensitive areas of their keys;
+          // the whole width of the key is used instead.
+          const hit = panelBox("pg-hit pg-key-hit", [key.rect[0], key.hit[1], key.rect[2], key.hit[3]]);
+          hit.dataset.manual = el.manual;
+          hit.dataset.note = key.note;
+          if (key.sharp) sharpHits.push(hit);
+          else hits.appendChild(hit);
+        });
+        break;
+      }
+      case "label": {
+        const box = panelBox("pg-label", el.rect);
+        if (el.image !== null) box.appendChild(panelPicture(el.image, "pg-off"));
+        else if (el.plate) box.classList.add("pg-plate");
+        if (el.text) box.appendChild(panelText(el.text, el.rect));
+        canvas.appendChild(box);
+        break;
+      }
+      default:
+        break;
+    }
+  });
+  // Sharps lie on top of the naturals.
+  sharpHits.forEach((hit) => hits.appendChild(hit));
+  canvas.appendChild(hits);
+  bindPanelKeys(hits);
+  return canvas;
+}
+
+// Scales the panel to the width of the page and the height of the window.
+function fitPanel() {
+  const root = panelUi.root;
+  if (!root || !panelUi.data) return;
+  const panel = panelUi.data.panels[panelUi.index];
+  const stage = root.querySelector(".pg-stage");
+  const canvas = root.querySelector(".pg-canvas");
+  if (!panel || !stage || !canvas) return;
+  const width = stage.clientWidth;
+  const room = Math.max(240, window.innerHeight - stage.getBoundingClientRect().top - 16);
+  const scale = Math.min(width / panel.width, room / panel.height);
+  stage.style.height = panel.height * scale + "px";
+  canvas.style.transform = `translate(${(width - panel.width * scale) / 2}px, 0) scale(${scale})`;
+}
+
+function applyPanelState() {
+  if (!panelUi.root || !state.console) return;
+  const st = panelStateOf(state.console);
+  panelUi.updaters.forEach((update) => update(st));
+  const banner = panelUi.root.querySelector(".pg-learning");
+  if (banner) {
+    const learning = state.console.learning;
+    banner.hidden = !learning;
+    if (learning) banner.firstChild.textContent = t("console_learn_waiting", { name: learning.name });
+  }
+}
+
+function renderPanels(body, view) {
+  const panels = panelUi.data.panels;
+  if (panelUi.index === null || panelUi.index >= panels.length) {
+    panelUi.index = Math.min(panelUi.data.default_panel, panels.length - 1);
+  }
+  if (!panelUi.root || !body.contains(panelUi.root)) {
+    panelReleaseAllKeys();
+    body.innerHTML = "";
+    body.classList.add("console-graphic");
+    body.classList.remove("console-inactive");
+    const root = document.createElement("div");
+    root.className = "pg-root";
+
+    if (panels.length > 1) {
+      const tabs = document.createElement("div");
+      tabs.className = "console-mode pg-tabs";
+      panels.forEach((panel, index) => {
+        const tab = document.createElement("button");
+        tab.className = "segmented" + (index === panelUi.index ? " active" : "");
+        tab.textContent = panel.name;
+        tab.addEventListener("click", () => {
+          panelUi.index = index;
+          panelUi.root = null;
+          renderConsole();
+        });
+        tabs.appendChild(tab);
+      });
+      root.appendChild(tabs);
+    }
+
+    const banner = document.createElement("div");
+    banner.className = "console-learning pg-learning";
+    banner.hidden = true;
+    banner.appendChild(document.createElement("span"));
+    banner.appendChild(
+      consoleButton(t("console_learn_cancel"), false, () => consoleAction({ action: "cancel_learn" }))
+    );
+    root.appendChild(banner);
+
+    const stage = document.createElement("div");
+    stage.className = "pg-stage";
+    stage.appendChild(buildPanel(panels[panelUi.index]));
+    root.appendChild(stage);
+    body.appendChild(root);
+    panelUi.root = root;
+    fitPanel();
+  }
+  applyPanelState();
 }
 
 async function loadTremulants() {
@@ -2216,6 +2725,7 @@ function refetchAllPlay() {
     loadPresets(),
     loadTremulants(),
     loadConsole(),
+    loadConsolePanels(),
     loadAudio(),
   ]);
 }

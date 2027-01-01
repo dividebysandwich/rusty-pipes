@@ -1070,3 +1070,125 @@ input[type="number"] {
 .console-menu h3 {
   margin: 0 0 0.25rem;
 }
+
+/* --- Graphical console: the panels of the organ definition --- */
+.pg-tabs {
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+.pg-learning[hidden] {
+  display: none;
+}
+.pg-stage {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  border-radius: var(--radius);
+  background: #181412;
+}
+/* Laid out in the pixels of the panel and scaled as a whole. */
+.pg-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pg-canvas > div,
+.pg-hits > div {
+  position: absolute;
+}
+.pg-canvas img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.pg-hits {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+.pg-hit {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Playing and dragging must not scroll the page. */
+.pg-key-hit,
+.pg-drag {
+  touch-action: none;
+}
+.pg-on,
+.on > .pg-off,
+.pg-frame {
+  visibility: hidden;
+}
+.on > .pg-on,
+.pg-frame.shown {
+  visibility: visible;
+}
+.pg-label > .pg-off {
+  visibility: visible;
+}
+.pg-text {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.1;
+  pointer-events: none;
+}
+/* Stand-ins for definitions that rely on built-in artwork. */
+.pg-knob,
+.pg-piston {
+  /* Drawn with shadows: a border would shift the text inside. */
+  border-radius: 50%;
+  background: #eee8d6;
+  box-shadow: inset 0 0 0 3px #3c2818, 0 2px 3px rgba(0, 0, 0, 0.45);
+}
+.pg-piston {
+  background: #d6d0c4;
+}
+.pg-knob.on,
+.pg-piston.on {
+  background: #ffecaa;
+  box-shadow: inset 0 0 0 3px #e69628, 0 2px 3px rgba(0, 0, 0, 0.45);
+}
+.pg-natural,
+.pg-sharp {
+  border-radius: 1px;
+  background: #f0ece0;
+  box-shadow: inset 0 0 0 1px #32281e;
+}
+.pg-sharp {
+  background: #1c1816;
+}
+.pg-natural.on,
+.pg-sharp.on {
+  background: #e69628;
+}
+.pg-plate {
+  border-radius: 2px;
+  background: #e8dec4;
+  box-shadow: inset 0 0 0 1px #5a4628;
+}
+.pg-shoe {
+  border-radius: 3px;
+  background: #282422;
+  box-shadow: inset 0 0 0 1px #786e64;
+}
+.pg-level {
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 12%;
+  max-height: 76%;
+  border-radius: 2px;
+  background: #c89646;
+}

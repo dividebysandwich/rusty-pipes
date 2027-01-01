@@ -198,6 +198,122 @@ pub struct ConsoleGraphics {
     pub default_panel: usize,
 }
 
+impl ConsoleGraphics {
+    /// Every image of all panels, once each. Positions in this list are the
+    /// image numbers of [`ConsoleGraphics::to_json`].
+    pub fn image_table(&self) -> Vec<&ImageRef> {
+        let mut seen: HashMap<&ImageRef, ()> = HashMap::new();
+        let mut table = Vec::new();
+        for image in self.panels.iter().flat_map(|p| p.images()) {
+            if seen.insert(image, ()).is_none() {
+                table.push(image);
+            }
+        }
+        table
+    }
+
+    /// The panels for clients that draw them elsewhere (the web UI). Images
+    /// are given as numbers into [`ConsoleGraphics::image_table`], so that no
+    /// file path leaves the machine.
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::{Value, json};
+        let numbers: HashMap<&ImageRef, usize> = self
+            .image_table()
+            .into_iter()
+            .enumerate()
+            .map(|(number, image)| (image, number))
+            .collect();
+        let rect = |r: &PanelRect| json!([r.x, r.y, r.w, r.h]);
+        let image = |i: &ImageRef| json!(numbers[i]);
+        let optional = |i: &Option<ImageRef>| i.as_ref().map(&image).unwrap_or(Value::Null);
+        let text = |t: &Option<PanelText>| match t {
+            Some(t) => json!({
+                "text": t.text,
+                "rect": rect(&t.rect),
+                "color": t.color,
+                "size": t.size,
+                "wrap": t.wrap,
+            }),
+            None => Value::Null,
+        };
+        let target = |t: &PanelTarget| match t {
+            PanelTarget::Elements(elements) => json!({
+                "kind": "elements",
+                "elements": elements
+                    .iter()
+                    .map(|e| match e {
+                        ConsoleElement::Stop(i) => json!({"stop": i}),
+                        ConsoleElement::Coupler(i) => json!({"coupler": i}),
+                        ConsoleElement::Tremulant(id) => json!({"tremulant": id}),
+                    })
+                    .collect::<Vec<_>>(),
+            }),
+            PanelTarget::Combination(index) => json!({"kind": "combination", "index": index}),
+            PanelTarget::Set => json!({"kind": "set"}),
+            PanelTarget::Cancel => json!({"kind": "cancel"}),
+            PanelTarget::Fixed(on) => json!({"kind": "fixed", "on": on}),
+        };
+        let element = |e: &PanelElement| match e {
+            PanelElement::Fill(f) => json!({"type": "fill", "rect": rect(&f.rect), "color": f.color}),
+            PanelElement::Image(i) => json!({
+                "type": "image",
+                "rect": rect(&i.rect),
+                "image": image(&i.image),
+                "offset": [i.tile_offset.0, i.tile_offset.1],
+            }),
+            PanelElement::Button(b) => json!({
+                "type": "button",
+                "name": b.name,
+                "rect": rect(&b.rect),
+                "on": optional(&b.image_on),
+                "off": optional(&b.image_off),
+                "piston": b.piston,
+                "hit": rect(&b.hit),
+                "radius": b.hit_radius,
+                "target": target(&b.target),
+                "text": text(&b.text),
+            }),
+            PanelElement::Enclosure(e) => json!({
+                "type": "enclosure",
+                "name": e.name,
+                "rect": rect(&e.rect),
+                "frames": e.frames.iter().map(&image).collect::<Vec<_>>(),
+                "hit": rect(&e.hit),
+                "enclosure": e.enclosure,
+                "text": text(&e.text),
+            }),
+            PanelElement::Keyboard(k) => json!({
+                "type": "keyboard",
+                "manual": k.manual,
+                "keys": k.keys.iter().map(|key| json!({
+                    "note": key.note,
+                    "rect": rect(&key.rect),
+                    "hit": rect(&key.hit),
+                    "sharp": key.sharp,
+                    "on": optional(&key.image_on),
+                    "off": optional(&key.image_off),
+                })).collect::<Vec<_>>(),
+            }),
+            PanelElement::Label(l) => json!({
+                "type": "label",
+                "rect": rect(&l.rect),
+                "image": optional(&l.image),
+                "plate": l.plate,
+                "text": text(&l.text),
+            }),
+        };
+        json!({
+            "default_panel": self.default_panel,
+            "panels": self.panels.iter().map(|p| json!({
+                "name": p.name,
+                "width": p.width,
+                "height": p.height,
+                "elements": p.elements.iter().map(&element).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
 /// What the panels need to know about the console to draw themselves.
 #[derive(Debug, Clone, Default)]
 pub struct PanelState {
@@ -398,6 +514,59 @@ mod tests {
         assert_eq!(rgba.get_pixel(0, 0).0[3], 0);
         assert_eq!(rgba.get_pixel(1, 0).0, [40, 50, 60, 255]);
         assert_eq!(load_rgba(&image, 1).unwrap().dimensions(), (1, 1));
+    }
+
+    #[test]
+    fn panels_as_json_number_their_images() {
+        let image = |name: &str| ImageRef {
+            path: PathBuf::from(name),
+            mask: None,
+        };
+        let rect = PanelRect::new(1, 2, 3, 4);
+        let graphics = ConsoleGraphics {
+            default_panel: 0,
+            panels: vec![Panel {
+                name: "Main".to_string(),
+                width: 100,
+                height: 50,
+                elements: vec![
+                    PanelElement::Image(PanelImage {
+                        rect,
+                        image: image("back.png"),
+                        tile_offset: (5, 6),
+                    }),
+                    PanelElement::Button(PanelButton {
+                        name: "Flute".to_string(),
+                        rect,
+                        image_on: Some(image("on.png")),
+                        image_off: Some(image("back.png")),
+                        piston: false,
+                        hit: rect,
+                        hit_radius: 7,
+                        target: PanelTarget::Elements(vec![
+                            ConsoleElement::Stop(3),
+                            ConsoleElement::Tremulant("001".to_string()),
+                        ]),
+                        text: None,
+                    }),
+                ],
+            }],
+        };
+        let table = graphics.image_table();
+        assert_eq!(table, [&image("back.png"), &image("on.png")]);
+        let json = graphics.to_json();
+        let elements = &json["panels"][0]["elements"];
+        assert_eq!(elements[0]["image"], 0);
+        assert_eq!(elements[0]["rect"], serde_json::json!([1, 2, 3, 4]));
+        assert_eq!(elements[0]["offset"], serde_json::json!([5, 6]));
+        assert_eq!(elements[1]["on"], 1);
+        assert_eq!(elements[1]["off"], 0);
+        assert_eq!(
+            elements[1]["target"],
+            serde_json::json!({"kind": "elements", "elements": [{"stop": 3}, {"tremulant": "001"}]})
+        );
+        // No file path is given away.
+        assert!(!json.to_string().contains("png"));
     }
 
     #[test]

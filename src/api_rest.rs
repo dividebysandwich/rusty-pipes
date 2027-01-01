@@ -305,6 +305,9 @@ macro_rules! require_config {
         get_console,
         console_action,
         set_console_mode,
+        console_key,
+        get_console_panels,
+        get_console_panel_image,
         reload_console
     ),
     components(
@@ -832,6 +835,109 @@ async fn console_action(
     let mut state = play.app_state.lock().unwrap();
     state.console_action(body.into_inner(), &play.audio_tx);
     HttpResponse::Ok().json(state.console_view())
+}
+
+#[derive(Deserialize, ToSchema)]
+struct ConsoleKeyRequest {
+    /// Index of the manual, as in the console state.
+    manual: usize,
+    /// MIDI note number of the key.
+    note: u8,
+    /// True to press the key, false to release it.
+    on: bool,
+}
+
+/// Press or release a key of a manual, as the keys of the graphical console do.
+#[utoipa::path(
+    post, path = "/console/key", tag = "Console",
+    request_body = ConsoleKeyRequest,
+    responses((status = 200), (status = 400))
+)]
+async fn console_key(
+    body: web::Json<ConsoleKeyRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    if body.note > 127 {
+        return HttpResponse::BadRequest().body("Note out of range");
+    }
+    let mut state = play.app_state.lock().unwrap();
+    state.play_manual_key(body.manual, body.note, if body.on { 100 } else { 0 }, &play.audio_tx);
+    HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
+}
+
+/// Get the graphical console: the panels of the organ definition with all
+/// their elements placed in panel pixels. Images are numbers to be fetched
+/// from `/console/panels/image/{number}`. `available` is false when the
+/// organ does not draw a console.
+#[utoipa::path(
+    get, path = "/console/panels", tag = "Console",
+    responses((status = 200, description = "Panels of the graphical console"))
+)]
+async fn get_console_panels(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let (organ, organ_id) = {
+        let state = play.app_state.lock().unwrap();
+        (state.organ.clone(), state.organ_id.clone())
+    };
+    let mut view = match &organ.console_graphics {
+        Some(graphics) => graphics.to_json(),
+        None => serde_json::json!({"panels": [], "default_panel": 0}),
+    };
+    view["available"] = serde_json::json!(organ.console_graphics.is_some());
+    // Lets clients tell the images of one organ from those of another.
+    view["organ_id"] = serde_json::json!(organ_id);
+    HttpResponse::Ok().json(view)
+}
+
+/// Get one image of the graphical console, with its transparency applied.
+#[utoipa::path(
+    get, path = "/console/panels/image/{number}", tag = "Console",
+    params(("number" = usize, Path, description = "Image number from `/console/panels`")),
+    responses((status = 200, description = "The image"), (status = 404))
+)]
+async fn get_console_panel_image(path: web::Path<usize>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let organ = play.app_state.lock().unwrap().organ.clone();
+    let image = organ
+        .console_graphics
+        .as_ref()
+        .and_then(|g| g.image_table().get(*path).map(|i| (*i).clone()));
+    let Some(image) = image else {
+        return HttpResponse::NotFound().body("No such image");
+    };
+    let loaded = web::block(move || -> Option<(&'static str, Vec<u8>)> {
+        let extension = image
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let content_type = match extension.as_str() {
+            "png" => Some("image/png"),
+            "jpg" | "jpeg" => Some("image/jpeg"),
+            "bmp" => Some("image/bmp"),
+            "gif" => Some("image/gif"),
+            _ => None,
+        };
+        // A file browsers can show is sent as it is; one with a mask, or in
+        // another format, is turned into a PNG.
+        if let (Some(content_type), None) = (content_type, &image.mask) {
+            return std::fs::read(&image.path).ok().map(|bytes| (content_type, bytes));
+        }
+        let rgba = crate::console_graphics::load_rgba(&image, 16384).ok()?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        rgba.write_to(&mut png, image::ImageFormat::Png).ok()?;
+        Some(("image/png", png.into_inner()))
+    })
+    .await;
+    match loaded {
+        Ok(Some((content_type, bytes))) => HttpResponse::Ok()
+            .content_type(content_type)
+            .insert_header(("Cache-Control", "private, max-age=86400"))
+            .body(bytes),
+        _ => HttpResponse::NotFound().body("Image could not be read"),
+    }
 }
 
 /// Switch between organ mode and direct mode.
@@ -2221,6 +2327,12 @@ pub fn start_api_server(
                 .route("/console", web::get().to(get_console))
                 .route("/console/action", web::post().to(console_action))
                 .route("/console/mode", web::post().to(set_console_mode))
+                .route("/console/key", web::post().to(console_key))
+                .route("/console/panels", web::get().to(get_console_panels))
+                .route(
+                    "/console/panels/image/{number}",
+                    web::get().to(get_console_panel_image),
+                )
                 .route("/console/reload", web::post().to(reload_console))
                 .route("/tremulants", web::get().to(get_tremulants))
                 .route("/tremulants/{trem_id}", web::post().to(set_tremulant))
