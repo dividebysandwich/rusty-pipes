@@ -72,6 +72,8 @@ pub enum AppMessage {
     SetPerspectiveLevel(usize, f32),
     /// Gain of an enclosure (index into `Organ::enclosures`), 1.0 = fully open.
     SetEnclosureLevel(usize, f32),
+    /// How far an enclosure is open (0.0 to 1.0), for the tone of its pipes.
+    SetEnclosurePosition(usize, f32),
     StartAudioRecording,
     StopAudioRecording,
     StartMidiRecording,

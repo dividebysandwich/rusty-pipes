@@ -41,6 +41,8 @@ pub struct AudioEngine {
     perspective_gain_prev: Vec<f32>,
     enclosure_gain: Vec<f32>,
     enclosure_gain_prev: Vec<f32>,
+    enclosure_position: Vec<f32>,
+    enclosure_position_prev: Vec<f32>,
     active_notes: HashMap<u8, Vec<ActiveNote>>,
     held_pipes: HeldPipes,
     voices: HashMap<u64, Voice>,
@@ -118,6 +120,8 @@ impl AudioEngine {
             perspective_gain_prev: vec![1.0; perspective_count],
             enclosure_gain: vec![1.0; enclosure_count],
             enclosure_gain_prev: vec![1.0; enclosure_count],
+            enclosure_position: vec![1.0; enclosure_count],
+            enclosure_position_prev: vec![1.0; enclosure_count],
             active_notes: HashMap::new(),
             held_pipes: HeldPipes::default(),
             voices: HashMap::with_capacity(128),
@@ -172,6 +176,11 @@ impl AudioEngine {
             AppMessage::SetEnclosureLevel(index, level) => {
                 if let Some(g) = self.enclosure_gain.get_mut(index) {
                     *g = level.clamp(0.0, 1.0);
+                }
+            }
+            AppMessage::SetEnclosurePosition(index, position) => {
+                if let Some(p) = self.enclosure_position.get_mut(index) {
+                    *p = position.clamp(0.0, 1.0);
                 }
             }
             _ => process_message(
@@ -293,6 +302,8 @@ impl AudioEngine {
             perspective_gain_prev,
             enclosure_gain,
             enclosure_gain_prev,
+            enclosure_position,
+            enclosure_position_prev,
             ..
         } = self;
 
@@ -481,10 +492,19 @@ impl AudioEngine {
                     .unwrap_or(1.0),
                 perspective_gain.get(voice.perspective).copied().unwrap_or(1.0),
             );
-            if let Some(e) = voice.enclosure {
+            for &e in voice.enclosures.iter() {
                 dyn_start *= enclosure_gain_prev.get(e).copied().unwrap_or(1.0);
                 dyn_end *= enclosure_gain.get(e).copied().unwrap_or(1.0);
             }
+
+            // A closing swell box also dulls the tone
+            let tone = voice.swell_tone.as_ref();
+            let treble_at = |positions: &[f32]| tone.map_or(1.0, |t| t.treble_at(positions));
+            let mut treble = treble_at(enclosure_position_prev);
+            let treble_end = treble_at(enclosure_position);
+            let treble_delta = (treble_end - treble) / buffer_size_frames as f32;
+            let is_box_open = treble >= 1.0 && treble_end >= 1.0;
+            let mut swell_tone = voice.swell_tone.as_mut().filter(|_| !is_box_open);
 
             let gain_delta = (trem_end_am * env_end * dyn_end
                 - trem_start_am * env_start * dyn_start)
@@ -503,16 +523,26 @@ impl AudioEngine {
                 // Ensure we don't read past the end (should be covered by needed_samples check, but strict safety requires this)
                 if let Some(valid_chunk) = input_slice.get(start_offset..end_offset) {
                     // ZIP allows the compiler to remove bounds checks and use SIMD
-                    for (mix, input_frame) in
-                        mix_chunks.zip(valid_chunk.chunks_exact(CHANNEL_COUNT))
-                    {
-                        // input_frame is guaranteed to have 2 elements [L, R]
-                        let l = input_frame[0];
-                        let r = input_frame[1];
-                        mix[0] += l * current_gain_scalar;
-                        mix[1] += r * current_gain_scalar;
+                    let frames = mix_chunks.zip(valid_chunk.chunks_exact(CHANNEL_COUNT));
+                    if let Some(tone) = &mut swell_tone {
+                        for (mix, input_frame) in frames {
+                            let (l, r) = tone.process(input_frame[0], input_frame[1], treble);
+                            mix[0] += l * current_gain_scalar;
+                            mix[1] += r * current_gain_scalar;
 
-                        current_gain_scalar += gain_delta;
+                            current_gain_scalar += gain_delta;
+                            treble += treble_delta;
+                        }
+                    } else {
+                        for (mix, input_frame) in frames {
+                            // input_frame is guaranteed to have 2 elements [L, R]
+                            let l = input_frame[0];
+                            let r = input_frame[1];
+                            mix[0] += l * current_gain_scalar;
+                            mix[1] += r * current_gain_scalar;
+
+                            current_gain_scalar += gain_delta;
+                        }
                     }
                 }
 
@@ -541,8 +571,12 @@ impl AudioEngine {
                     let s1_l = input_slice[idx_stereo + 2];
                     let s1_r = input_slice[idx_stereo + 3];
 
-                    let out_l = s0_l + (s1_l - s0_l) * frac;
-                    let out_r = s0_r + (s1_r - s0_r) * frac;
+                    let mut out_l = s0_l + (s1_l - s0_l) * frac;
+                    let mut out_r = s0_r + (s1_r - s0_r) * frac;
+                    if let Some(tone) = &mut swell_tone {
+                        (out_l, out_r) = tone.process(out_l, out_r, treble);
+                        treble += treble_delta;
+                    }
 
                     mix[0] += out_l * current_gain_scalar;
                     mix[1] += out_r * current_gain_scalar;
@@ -551,6 +585,10 @@ impl AudioEngine {
                     current_gain_scalar += gain_delta;
                     current_pitch_rate += pitch_delta;
                 }
+            }
+
+            if let Some(tone) = swell_tone {
+                tone.settle();
             }
 
             // Lazy Cleanup
@@ -571,6 +609,7 @@ impl AudioEngine {
         *prev_windchest_mods = current_windchest_mods;
         perspective_gain_prev.copy_from_slice(perspective_gain);
         enclosure_gain_prev.copy_from_slice(enclosure_gain);
+        enclosure_position_prev.copy_from_slice(enclosure_position);
 
         // Remove voices
         if !voices_to_remove.is_empty() {

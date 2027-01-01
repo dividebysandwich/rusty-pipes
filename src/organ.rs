@@ -305,8 +305,9 @@ pub struct Rank {
     pub is_percussive: bool,
     /// Index into `Organ::perspectives` (0 when the organ has only one).
     pub perspective: usize,
-    /// Index into `Organ::enclosures` of the swell box this rank sits in.
-    pub enclosure: Option<usize>,
+    /// Indices into `Organ::enclosures` of the swell boxes this rank sits in.
+    /// Each of them makes it softer.
+    pub enclosures: Arc<[usize]>,
 }
 
 /// Represents a Windchest Group (defines shared tremulants/enclosures).
@@ -335,6 +336,34 @@ pub struct Tremulant {
     pub knob: Option<usize>,
 }
 
+/// What a closed swell box takes off a pipe in addition to its level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwellFilter {
+    /// Only higher frequencies get weaker.
+    pub corner_hz: f32,
+    /// What is left of them when the box is fully closed.
+    pub closed_gain: f32,
+}
+
+impl SwellFilter {
+    /// For a box that takes nothing extra off at `max_hz` and `closed_db` at
+    /// `min_hz`, so that the slope lies in the middle between them.
+    pub fn new(max_hz: f32, min_hz: f32, closed_db: f32) -> Self {
+        Self {
+            corner_hz: (max_hz * min_hz).sqrt() * 10f32.powf(-closed_db / 40.0),
+            closed_gain: 10f32.powf(-closed_db / 20.0),
+        }
+    }
+
+    /// Takes the same off all frequencies.
+    pub fn plain(closed_db: f32) -> Self {
+        Self {
+            corner_hz: 0.0,
+            closed_gain: 10f32.powf(-closed_db / 20.0),
+        }
+    }
+}
+
 /// Represents a single pipe with its attack and release samples.
 #[allow(dead_code)]
 #[derive(Debug)]
@@ -342,6 +371,9 @@ pub struct Pipe {
     pub attack_sample_path: PathBuf,
     pub gain_db: f32,
     pub pitch_tuning_cents: f32,
+    /// The swell boxes that change the tone of the pipe (indices into
+    /// `Organ::enclosures`).
+    pub swell_filters: Arc<[(usize, SwellFilter)]>,
     pub releases: Vec<ReleaseSample>,
     pub preloaded_bytes: Option<Arc<PreloadedSample>>,
 }
@@ -1322,8 +1354,22 @@ mod real_parse_tests {
                 println!("CONSOLE coupler {:?}", c);
             }
             println!("CONSOLE enclosures {:?}", organ.enclosures);
-            let enclosed: Vec<&str> = organ.ranks.values().filter(|r| r.enclosure.is_some()).map(|r| r.name.as_str()).take(3).collect();
-            println!("CONSOLE enclosed ranks {} e.g. {:?}", organ.ranks.values().filter(|r| r.enclosure.is_some()).count(), enclosed);
+            let enclosed: Vec<&str> = organ
+                .ranks
+                .values()
+                .filter(|r| !r.enclosures.is_empty())
+                .map(|r| r.name.as_str())
+                .take(3)
+                .collect();
+            println!(
+                "CONSOLE enclosed ranks {} e.g. {:?}",
+                organ
+                    .ranks
+                    .values()
+                    .filter(|r| !r.enclosures.is_empty())
+                    .count(),
+                enclosed
+            );
             println!("CONSOLE perspectives {:?}", organ.perspectives);
             for c in &organ.combinations {
                 let on = c.elements.iter().filter(|e| e.1).count();
