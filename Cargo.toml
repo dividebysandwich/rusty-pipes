@@ -41,7 +41,10 @@ symphonia = { version = "0.6", features = ["wav"] }
 sys-locale = "0.3.2"
 open = "5.3.3"
 chrono = "0.4.44"
-actix-web = "4"
+# Everything that is on by default except cookies, which aren't used
+actix-web = { version = "4", default-features = false, features = [
+    "macros", "compress-brotli", "compress-gzip", "compress-zstd", "http2", "unicode", "compat", "ws",
+] }
 actix-ws = "0.5"
 tokio = { version = "1", features = ["sync", "macros", "rt"] }
 futures-util = { version = "0.3", default-features = false }
