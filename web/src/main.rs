@@ -11,6 +11,7 @@ mod panel;
 mod panel_logic;
 mod play;
 mod store;
+mod theme;
 mod ui;
 
 use api::Mode;
@@ -21,6 +22,7 @@ use wasm_bindgen::prelude::*;
 #[component]
 fn App() -> impl IntoView {
     let s = store::Store::create();
+    theme::watch_theme();
     connection::refetch_all();
     connection::connect();
     // Both stay for as long as the page does.

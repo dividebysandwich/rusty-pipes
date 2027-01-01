@@ -79,7 +79,7 @@ pub fn run_loading_ui(
     let app_name = t!("loading.app_name").to_string();
 
     eframe::run_native(&app_name, native_options, Box::new(|cc| {
-        crate::gui_theme::apply(&cc.egui_ctx, cc.egui_ctx.theme() == egui::Theme::Dark);
+        crate::gui_theme::apply(&cc.egui_ctx);
         Ok(Box::new(app))
     }))
 }

@@ -10,6 +10,7 @@
 
 use rust_i18n::t;
 use serde_json::{Value, json};
+use std::sync::Mutex;
 
 /// (locale code, native display name, flag emoji)
 ///
@@ -48,6 +49,44 @@ pub const SUPPORTED_LANGUAGES: &[(&str, &str, &str)] = &[
     ("zh-TW", "繁體中文", "🇹🇼"),
 ];
 
+/// Finds the language for a locale of the system, such as "de" for "de-DE".
+pub fn find_language(locale: &str) -> Option<&'static str> {
+    let mut codes = SUPPORTED_LANGUAGES.iter().map(|(code, _, _)| *code);
+    let prefix = locale.split(['-', '_']).next()?;
+    let exact = codes.clone().find(|code| code.eq_ignore_ascii_case(locale));
+    exact.or_else(|| codes.find(|code| code.eq_ignore_ascii_case(prefix)))
+}
+
+/// Reads the saved language. Older versions also saved the locale of the system, which isn't a
+/// choice.
+pub fn find_saved_choice(saved: &str, system: Option<&str>) -> Option<String> {
+    if system == Some(saved)
+        && !SUPPORTED_LANGUAGES
+            .iter()
+            .any(|(code, _, _)| *code == saved)
+    {
+        return None;
+    }
+    find_language(saved).map(String::from)
+}
+
+/// What the player chose, or nothing for the language of the system
+static CHOSEN_LANGUAGE: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn chosen_language() -> Option<String> {
+    CHOSEN_LANGUAGE.lock().unwrap().clone()
+}
+
+/// Switches the texts of the whole program. Without a language, it follows the system.
+pub fn use_language(chosen: Option<String>) {
+    let locale = chosen.clone().unwrap_or_else(|| {
+        let system = sys_locale::get_locale().unwrap_or_else(|| String::from("en-US"));
+        find_language(&system).map_or(system, String::from)
+    });
+    rust_i18n::set_locale(&locale);
+    *CHOSEN_LANGUAGE.lock().unwrap() = chosen;
+}
+
 /// Returns the list of supported languages as JSON for inclusion in the
 /// `/i18n` response.
 fn languages_json() -> Value {
@@ -75,6 +114,12 @@ pub fn web_translations() -> Value {
     // Topbar
     s.insert("topbar_config".into(), t!("web.topbar_config").into());
     s.insert("topbar_panic".into(), t!("web.topbar_panic").into());
+    s.insert("theme_title".into(), t!("gui.theme_title").into());
+    s.insert("theme_system".into(), t!("gui.theme_system").into());
+    s.insert("theme_light".into(), t!("gui.theme_light").into());
+    s.insert("theme_dark".into(), t!("gui.theme_dark").into());
+    s.insert("language_title".into(), t!("web.language_title").into());
+    s.insert("language_system".into(), t!("web.language_system").into());
     s.insert("status_connecting".into(), t!("web.status_connecting").into());
     s.insert("status_connected".into(), t!("web.status_connected").into());
 
@@ -554,7 +599,32 @@ pub fn web_translations() -> Value {
 
     json!({
         "locale": rust_i18n::locale().to_string(),
+        // Nothing if it follows the system
+        "language": chosen_language(),
         "strings": Value::Object(s),
         "languages": languages_json(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_locale_of_the_system_finds_its_language() {
+        assert_eq!(find_language("de-DE"), Some("de"));
+        assert_eq!(find_language("zh-tw"), Some("zh-TW"));
+        assert_eq!(find_language("nl-BE"), Some("nl-BE"));
+        assert_eq!(find_language("pt_BR"), Some("pt"));
+        assert_eq!(find_language("xx"), None);
+    }
+
+    #[test]
+    fn a_saved_locale_of_the_system_is_no_choice() {
+        let find = |saved, system| find_saved_choice(saved, Some(system));
+        assert_eq!(find("en-US", "en-US"), None);
+        assert_eq!(find("de-DE", "en-US").as_deref(), Some("de"));
+        assert_eq!(find("de", "de").as_deref(), Some("de"));
+        assert_eq!(find("", "en-US"), None);
+    }
 }

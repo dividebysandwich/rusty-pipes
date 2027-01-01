@@ -5,6 +5,7 @@ use crate::api::{
     AudioSettings, Config, Console, Mode, OrganEntry, Panels, Preset, Reverb, Stop, Translations,
     Tremulant,
 };
+use crate::theme::{Theme, is_system_dark};
 use leptos::prelude::*;
 use std::cell::Cell;
 use std::fmt::Display;
@@ -106,6 +107,8 @@ pub enum Dialog {
 #[derive(Clone, Copy)]
 pub struct Store {
     pub i18n: RwSignal<Option<Arc<Translations>>>,
+    pub theme: RwSignal<Theme>,
+    pub is_system_dark: RwSignal<bool>,
     pub status: RwSignal<Status>,
     pub mode: RwSignal<Mode>,
     pub play_tab: RwSignal<String>,
@@ -135,7 +138,7 @@ pub struct Store {
 
 const VIEW_KEY: &str = "rp-console-view";
 
-fn local_storage() -> Option<web_sys::Storage> {
+pub fn local_storage() -> Option<web_sys::Storage> {
     // Some browsers refuse it in private windows.
     window().local_storage().ok().flatten()
 }
@@ -162,6 +165,8 @@ impl Store {
             .is_some_and(|view| view == "console");
         let store = Self {
             i18n: RwSignal::new(None),
+            theme: RwSignal::new(Theme::read()),
+            is_system_dark: RwSignal::new(is_system_dark()),
             status: RwSignal::new(Status::Connecting),
             mode: RwSignal::new(Mode::Unknown),
             play_tab: RwSignal::new(wanted.to_string()),

@@ -1,7 +1,7 @@
 //! How things are worded. Translated texts are passed in, so that nothing
 //! here needs a browser.
 
-use crate::api::{Language, MidiDevice, Stop};
+use crate::api::{MidiDevice, Stop};
 
 // Keep in sync with organ_grandorgue.rs::infer_division_from_name and
 // organ_hauptwerk.rs::get_division_prefix.
@@ -90,19 +90,6 @@ pub fn mapping_changes(device: &MidiDevice) -> String {
     changes.join(", ")
 }
 
-/// The language of a locale: system locales like "de-DE" find "de".
-pub fn find_language<'a>(locale: &str, languages: &'a [Language]) -> Option<&'a str> {
-    let code = locale.to_lowercase();
-    let prefix = code.split('-').next().unwrap_or_default();
-    let find = |wanted: &str| {
-        languages
-            .iter()
-            .find(|l| l.code.to_lowercase() == wanted)
-            .map(|l| l.code.as_str())
-    };
-    find(&code).or_else(|| find(prefix))
-}
-
 /// The last part of a path, whichever way its separators lean.
 pub fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
@@ -166,21 +153,6 @@ mod tests {
         assert_eq!(file_size(512), "512 B");
         assert_eq!(file_size(1536), "1.5 KB");
         assert_eq!(file_size(3 * 1024 * 1024 * 1024), "3.00 GB");
-    }
-
-    #[test]
-    fn a_system_locale_finds_its_language() {
-        let languages: Vec<Language> = ["en", "de", "pt-BR"]
-            .iter()
-            .map(|code| Language {
-                code: code.to_string(),
-                native_name: code.to_string(),
-                flag: String::new(),
-            })
-            .collect();
-        assert_eq!(find_language("de-DE", &languages), Some("de"));
-        assert_eq!(find_language("pt-br", &languages), Some("pt-BR"));
-        assert_eq!(find_language("xx", &languages), None);
     }
 
     #[test]

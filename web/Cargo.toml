@@ -16,8 +16,9 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
-    "AbortController", "AbortSignal", "CloseEvent", "Document", "DomRect", "Element",
-    "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "MessageEvent",
+    "AbortController", "AbortSignal", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect",
+    "Element", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location",
+    "MediaQueryList", "MessageEvent",
     "PointerEvent", "ResizeObserver", "Storage", "TouchEvent", "VisibilityState", "WebSocket",
     "Window",
 ] }

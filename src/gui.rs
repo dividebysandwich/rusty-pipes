@@ -230,7 +230,7 @@ pub fn run_gui_loop(
         Box::new(move |cc| {
             // Extract the Context and send it back to main logic thread
             let _ = gui_ctx_tx.send(cc.egui_ctx.clone());
-            crate::gui_theme::apply(&cc.egui_ctx, cc.egui_ctx.theme() == egui::Theme::Dark);
+            crate::gui_theme::apply(&cc.egui_ctx);
 
             Ok::<Box<dyn App>, Box<dyn std::error::Error + Send + Sync>>(Box::new(egui_app))
         }),
@@ -745,16 +745,9 @@ impl EguiApp {
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn draw_footer(&mut self, root_ui: &mut egui::Ui) {
-        let ctx = &root_ui.ctx().clone();
         egui::Panel::bottom("footer").show(root_ui, |ui| {
             ui.horizontal(|ui| {
-                // Theme Toggle Button
-                let is_dark = ui.visuals().dark_mode;
-                let theme_icon = if is_dark { "☀" } else { "🌙" };
-
-                if ui.button(theme_icon).clicked() {
-                    crate::gui_theme::apply(ctx, !is_dark);
-                }
+                crate::gui_theme::draw_theme_button(ui);
 
                 ui.separator();
                 ui.separator();

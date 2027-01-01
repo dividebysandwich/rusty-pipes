@@ -32,6 +32,8 @@ pub struct Language {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Translations {
     pub locale: String,
+    /// The language that was chosen; without one it is that of the system.
+    pub language: Option<String>,
     pub strings: HashMap<String, String>,
     pub languages: Vec<Language>,
 }

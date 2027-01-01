@@ -11,10 +11,29 @@
   --on-accent: #1c1c1c;
   --green: #5dbb63;
   --red: #d04a4a;
+  --red-text: #ff8a8a;
   --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
   --radius: 8px;
   --radius-small: 6px;
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f3f4f6;
+  --bg-elev: #ffffff;
+  --bg-elev-2: #e7e9ed;
+  --border: #d5d9e0;
+  --input: #b4bbc7;
+  --text: #1d2025;
+  --text-dim: #5a6170;
+  --accent: #a35f00;
+  --accent-strong: #8a5000;
+  --on-accent: #ffffff;
+  --green: #2e7d32;
+  --red: #c53030;
+  --red-text: #b42323;
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  color-scheme: light;
 }
 
 * {
@@ -71,7 +90,7 @@ button:not(:disabled) {
 }
 
 .error {
-  color: #ff8a8a;
+  color: var(--red-text);
   font-size: 0.87rem;
   word-break: break-all;
 }
@@ -111,6 +130,45 @@ button:not(:disabled) {
 .topbar-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.icon-select {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-small);
+}
+
+.icon-select:hover {
+  border-color: var(--accent);
+}
+
+.icon-select:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.icon-select svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The list itself lies invisibly above the icon and opens with a tap */
+.icon-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .tabs {
@@ -326,7 +384,7 @@ button:not(:disabled) {
 
 .button.warn {
   border-color: var(--red);
-  color: #ff8a8a;
+  color: var(--red-text);
 }
 
 .button.warn:hover:not(:disabled) {

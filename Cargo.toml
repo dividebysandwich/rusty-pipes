@@ -60,6 +60,10 @@ flate2 = "1.1.9"
 local-ip-address = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "ico"] }
 
+# Only for the theme of the system, egui already brings it for screen readers
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19"
+
 [workspace]
 # The web UI is built for WebAssembly with Trunk, see web/README.md. Its
 # output in assets/web is committed, so building the program needs neither.

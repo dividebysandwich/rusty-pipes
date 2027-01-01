@@ -1478,7 +1478,9 @@ struct ConfigMidiDeviceUpdateRequest {
 
 #[derive(Deserialize)]
 struct ConfigLocaleRequest {
-    locale: String,
+    /// Null to follow the system. It can't be left out.
+    #[serde(deserialize_with = "Option::deserialize")]
+    locale: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1902,29 +1904,25 @@ async fn config_set_locale(
     body: web::Json<ConfigLocaleRequest>,
     data: web::Data<ApiData>,
 ) -> impl Responder {
-    // Locale is a global setting, allowed in either mode for symmetry with
-    // the play UI (which currently has no language picker but might later).
-    let valid = crate::i18n_web::SUPPORTED_LANGUAGES
-        .iter()
-        .any(|(code, _, _)| *code == body.locale);
-    if !valid {
+    // Locale is a global setting, allowed in either mode
+    let locale = body.into_inner().locale;
+    let mut languages = crate::i18n_web::SUPPORTED_LANGUAGES.iter();
+    if let Some(locale) = &locale
+        && !languages.any(|(code, _, _)| code == locale)
+    {
         return HttpResponse::BadRequest().body("Unsupported locale");
     }
-    rust_i18n::set_locale(&body.locale);
-    log::info!("Locale switched to {}", body.locale);
+    crate::i18n_web::use_language(locale.clone());
+    log::info!("Locale switched to {}", rust_i18n::locale().to_string());
 
-    // Persist immediately. The configuration UI's regular save path also
-    // includes `locale` when it exits, but we still write here so the
-    // setting sticks if the user changes language in play mode (where
-    // the config UI's save path never fires) or quits without going
-    // through Start. Read-modify-write so we don't clobber other fields.
-    let locale = Some(body.locale.clone());
-    if let Err(e) = config::update_settings(|settings| settings.locale = locale) {
+    // Persist immediately, as the configuration UI only saves it with Start
+    let saved = locale.clone();
+    if let Err(e) = config::update_settings(|settings| settings.locale = saved) {
         log::warn!("Failed to persist locale: {}", e);
     }
 
     broadcast(&data, WsMessage::Refetch);
-    HttpResponse::Ok().json(serde_json::json!({"status": "ok", "locale": body.locale}))
+    HttpResponse::Ok().json(serde_json::json!({"status": "ok", "locale": locale}))
 }
 
 async fn config_browse(query: web::Query<BrowseQuery>) -> impl Responder {

@@ -898,7 +898,7 @@ pub fn run_config_ui(
         &win_title,
         native_options,
         Box::new(|cc| {
-            crate::gui_theme::apply(&cc.egui_ctx, cc.egui_ctx.theme() == egui::Theme::Dark);
+            crate::gui_theme::apply(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
     )

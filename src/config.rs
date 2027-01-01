@@ -13,6 +13,7 @@ use crate::audio::{
     get_audio_device_names, get_default_audio_device_name, get_supported_sample_rates,
     is_same_device,
 };
+use crate::gui_theme::WindowTheme;
 use crate::input::KeyboardLayout;
 use crate::midi_devices::{MIDI_SCAN_INTERVAL, list_midi_ports};
 use crate::voice::MAX_NEW_VOICES_PER_BLOCK;
@@ -171,6 +172,9 @@ pub struct AppSettings {
     /// language) the system locale is used at startup.
     #[serde(default)]
     pub locale: Option<String>,
+    /// Of the desktop windows.
+    #[serde(default)]
+    pub theme: WindowTheme,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -284,6 +288,7 @@ impl Default for AppSettings {
             midi_devices: Vec::new(),
             lcd_displays: Vec::new(),
             locale: None,
+            theme: WindowTheme::default(),
         }
     }
 }
@@ -318,6 +323,12 @@ pub struct RuntimeConfig {
 
 /// Loads settings from disk.
 pub fn load_settings() -> Result<AppSettings> {
+    // The file is incomplete while it is written
+    let _lock = SETTINGS_LOCK.lock().unwrap();
+    read_settings()
+}
+
+fn read_settings() -> Result<AppSettings> {
     let settings: AppSettings = confy::load("rusty-pipes", "settings")?;
     Ok(settings)
 }
@@ -336,7 +347,7 @@ pub fn save_settings(settings: &AppSettings) -> Result<()> {
 /// made at the same time don't undo each other.
 pub fn update_settings(change: impl FnOnce(&mut AppSettings)) -> Result<()> {
     let _lock = SETTINGS_LOCK.lock().unwrap();
-    let mut settings = load_settings()?;
+    let mut settings = read_settings()?;
     change(&mut settings);
     confy::store("rusty-pipes", "settings", &settings)?;
     Ok(())

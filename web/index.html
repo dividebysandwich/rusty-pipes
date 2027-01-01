@@ -6,6 +6,14 @@
     <meta name="theme-color" content="#1d2025" />
     <title>Rusty Pipes</title>
     <link rel="icon" href="data:," />
+    <script>
+      // Before the first paint, otherwise it flashes. The rest is in src/theme.rs
+      try {
+        const theme = localStorage.getItem("theme");
+        const isDark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = isDark ? "dark" : "light";
+      } catch {}
+    </script>
     <link data-trunk rel="css" href="style.css" />
     <link data-trunk rel="rust" data-bin="rusty-pipes-web" data-wasm-opt="z" />
   </head>

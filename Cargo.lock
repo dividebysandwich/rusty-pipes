@@ -6092,6 +6092,7 @@ dependencies = [
  "utoipa",
  "utoipa-swagger-ui",
  "wavicle",
+ "zbus",
  "zip",
 ]
 

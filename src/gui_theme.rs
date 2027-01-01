@@ -11,6 +11,10 @@
 
 use eframe::egui;
 use egui::{Color32, CornerRadius, Stroke};
+use rust_i18n::t;
+use serde::{Deserialize, Serialize};
+
+use crate::config;
 
 /// The theme's colours for one brightness.
 #[derive(Clone, Copy)]
@@ -182,19 +186,65 @@ fn visuals(dark: bool) -> egui::Visuals {
     v
 }
 
-/// Installs the theme for both brightnesses and switches to `dark` or light.
-pub fn apply(ctx: &egui::Context, dark: bool) {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowTheme {
+    /// Changes with the system
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl From<WindowTheme> for egui::ThemePreference {
+    fn from(theme: WindowTheme) -> Self {
+        match theme {
+            WindowTheme::System => Self::System,
+            WindowTheme::Light => Self::Light,
+            WindowTheme::Dark => Self::Dark,
+        }
+    }
+}
+
+/// Gives a new window the colours for both brightnesses and the saved theme.
+pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals_of(egui::Theme::Dark, visuals(true));
     ctx.set_visuals_of(egui::Theme::Light, visuals(false));
-    ctx.set_theme(if dark {
-        egui::Theme::Dark
-    } else {
-        egui::Theme::Light
-    });
     ctx.all_styles_mut(|style| {
         style.spacing.button_padding = egui::vec2(8.0, 3.0);
         style.spacing.item_spacing = egui::vec2(8.0, 4.0);
     });
+    let theme = config::load_settings().map_or_else(|_| WindowTheme::default(), |s| s.theme);
+    ctx.set_theme(theme);
+    #[cfg(target_os = "linux")]
+    portal::follow_system(ctx);
+}
+
+/// Draws the button with the choice of themes.
+pub fn draw_theme_button(ui: &mut egui::Ui) {
+    let mut preference = ui.ctx().options(|options| options.theme_preference);
+    let icon = if ui.visuals().dark_mode {
+        "🌙"
+    } else {
+        "☀"
+    };
+    let button = ui.menu_button(icon, |ui| {
+        for (theme, name) in [
+            (WindowTheme::System, t!("gui.theme_system")),
+            (WindowTheme::Light, t!("gui.theme_light")),
+            (WindowTheme::Dark, t!("gui.theme_dark")),
+        ] {
+            if ui
+                .radio_value(&mut preference, theme.into(), name)
+                .clicked()
+            {
+                ui.ctx().set_theme(theme);
+                config::update_settings_later(move |settings| settings.theme = theme);
+                ui.close();
+            }
+        }
+    });
+    button.response.on_hover_text(t!("gui.theme_title"));
 }
 
 /// Which signal colour a toggle uses.
@@ -485,4 +535,117 @@ pub fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Respon
             .min_size(egui::vec2(24.0, 24.0)),
     )
     .on_hover_text(tooltip)
+}
+
+/// egui doesn't know the theme of the system on Linux, the desktop portal does.
+#[cfg(target_os = "linux")]
+mod portal {
+    use eframe::egui;
+    use std::sync::{Mutex, Once};
+    use zbus::{
+        blocking::{Connection, Proxy},
+        zvariant::{OwnedValue, Value},
+    };
+
+    const NAMESPACE: &str = "org.freedesktop.appearance";
+    const KEY: &str = "color-scheme";
+
+    struct Followed {
+        window: Option<egui::Context>,
+        theme: Option<egui::Theme>,
+    }
+
+    static FOLLOWED: Mutex<Followed> = Mutex::new(Followed {
+        window: None,
+        theme: None,
+    });
+
+    impl Followed {
+        fn apply(&self) {
+            if let (Some(ctx), Some(theme)) = (&self.window, self.theme) {
+                ctx.options_mut(|options| options.fallback_theme = theme);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    pub fn follow_system(ctx: &egui::Context) {
+        let mut followed = FOLLOWED.lock().unwrap();
+        followed.window = Some(ctx.clone());
+        followed.apply();
+        drop(followed);
+
+        static WATCHER: Once = Once::new();
+        WATCHER.call_once(|| {
+            // The portal may have to start first, which the window doesn't wait for
+            std::thread::spawn(|| {
+                if let Err(e) = watch() {
+                    log::info!("The theme of the system is unknown: {}", e);
+                }
+            });
+        });
+    }
+
+    fn watch() -> zbus::Result<()> {
+        let connection = Connection::session()?;
+        let settings = Proxy::new(
+            &connection,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+        )?;
+        let changes = settings.receive_signal("SettingChanged")?;
+        // Older portals only have "Read", which packs the value twice
+        let current: zbus::Result<OwnedValue> = settings
+            .call("ReadOne", &(NAMESPACE, KEY))
+            .or_else(|_| settings.call("Read", &(NAMESPACE, KEY)));
+        match current {
+            Ok(value) => use_scheme(&value),
+            // It can still tell about a change later
+            Err(e) => log::info!("The theme of the system is unknown: {}", e),
+        }
+        for change in changes {
+            let body = change.body();
+            if let Ok((NAMESPACE, KEY, value)) = body.deserialize::<(&str, &str, Value)>() {
+                use_scheme(&value);
+            }
+        }
+        Ok(())
+    }
+
+    fn use_scheme(value: &Value) {
+        if let Some(theme) = to_theme(value) {
+            let mut followed = FOLLOWED.lock().unwrap();
+            followed.theme = Some(theme);
+            followed.apply();
+        }
+    }
+
+    pub(super) fn to_theme(value: &Value) -> Option<egui::Theme> {
+        match value {
+            Value::Value(inner) => to_theme(inner),
+            Value::U32(1) => Some(egui::Theme::Dark),
+            // 2 is light, 0 no preference, which browsers show as light too
+            Value::U32(_) => Some(egui::Theme::Light),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_scheme_of_the_portal_becomes_a_theme() {
+        use super::portal::to_theme;
+        use eframe::egui::Theme;
+        use zbus::zvariant::Value;
+
+        assert_eq!(to_theme(&Value::U32(1)), Some(Theme::Dark));
+        assert_eq!(to_theme(&Value::U32(2)), Some(Theme::Light));
+        assert_eq!(to_theme(&Value::U32(0)), Some(Theme::Light));
+        let packed = Value::Value(Box::new(Value::U32(1)));
+        assert_eq!(to_theme(&packed), Some(Theme::Dark));
+        assert_eq!(to_theme(&Value::from("dark")), None);
+    }
 }

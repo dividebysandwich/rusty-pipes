@@ -31,6 +31,7 @@ cargo test                  # the tests of the logic, on your own machine
 | --- | --- |
 | `src/api.rs` | The answers of the REST API, and the requests |
 | `src/store.rs` | Everything the page shows, as signals; texts, toasts and dialogs |
+| `src/theme.rs` | The light and the dark theme |
 | `src/connection.rs` | The WebSocket, and fetching what it reports as changed |
 | `src/ui.rs` | Building blocks: tiles with tap and long press, sliders, dialogs, the frame of a page |
 | `src/play.rs` | The tabs of a loaded organ |

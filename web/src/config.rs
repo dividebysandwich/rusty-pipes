@@ -1,8 +1,8 @@
 //! The page shown before an organ is loaded: which organ, and the settings.
 
 use crate::api::{self, Config, Settings};
-use crate::connection::{Resource, change_language, refresh};
-use crate::format::{file_name, find_language, mapping_changes};
+use crate::connection::{Resource, refresh};
+use crate::format::{file_name, mapping_changes};
 use crate::play::{AddOrganButton, Entry, entry_list};
 use crate::store::{Dialog, attempt, attempt_spawn, open_dialog, store, t, tf};
 use crate::ui::{Card, Checkbox, SectionHead, SelectBox, Shell, Slider};
@@ -57,36 +57,10 @@ pub fn ConfigPage() -> impl IntoView {
         ("midi", t("config_tab_midi")),
         ("advanced", t("config_tab_advanced")),
     ];
-    let (language, languages) = s
-        .i18n
-        .with_untracked(|i18n| {
-            i18n.as_ref().map(|i18n| {
-                let chosen = find_language(&i18n.locale, &i18n.languages)
-                    .unwrap_or_default()
-                    .to_string();
-                let choices: Vec<_> = i18n
-                    .languages
-                    .iter()
-                    .map(|l| (l.code.clone(), format!("{} {}", l.flag, l.native_name)))
-                    .collect();
-                (chosen, choices)
-            })
-        })
-        .unwrap_or_default();
-    let actions = view! {
-        <SelectBox
-            label="Language"
-            class="language"
-            value=language
-            choices=languages
-            on_select=Callback::new(change_language)
-        />
-    }
-    .into_any();
     let is_known = Memo::new(move |_| s.config.with(Option::is_some));
 
     view! {
-        <Shell title=t("topbar_config") tabs=tabs tab=s.config_tab actions=actions>
+        <Shell title=t("topbar_config") tabs=tabs tab=s.config_tab>
             {move || match (s.config_tab.get().as_str(), is_known.get()) {
                 ("audio", true) => view! { <AudioConfigSection /> }.into_any(),
                 ("midi", true) => view! { <MidiSection /> }.into_any(),

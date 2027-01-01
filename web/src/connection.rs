@@ -282,7 +282,8 @@ pub fn refetch_all() {
     });
 }
 
-pub fn change_language(locale: String) {
+/// Without a language that of the system is used.
+pub fn change_language(locale: Option<String>) {
     spawn_local(async move {
         let body = serde_json::json!({ "locale": locale });
         attempt(api::post("/config/locale", body), "err_update_fmt", None).await;
