@@ -724,6 +724,8 @@ fn load_hauptwerk_with_cache(
                 tracker_delay_ms: 0,
                 windchest_group_id: None,
                 is_percussive: false,
+                perspective: 0,
+                enclosure: None,
             },
         );
     }
@@ -1223,6 +1225,7 @@ fn load_hauptwerk_with_cache(
                 id_str: xs.id,
                 rank_ids,
                 division_id: prefix,
+                ..Default::default()
             },
         );
     }

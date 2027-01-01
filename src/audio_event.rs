@@ -9,7 +9,7 @@ use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::StereoConvolver;
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
-use crate::organ::Organ;
+use crate::organ::{Organ, StopRankLink};
 use crate::voice::{SpawnJob, VOICE_STEALING_FADE_TIME, Voice};
 
 /// If voice limit is exceeded, this finds the oldest *release* samples
@@ -87,7 +87,7 @@ pub fn trigger_note_release(
     spawner_tx: &mpsc::Sender<SpawnJob>,
 ) {
     let press_duration = clock.press_duration_ms(&stopped_note, sample_rate);
-    let note = stopped_note.note;
+    let note = stopped_note.pipe_note;
 
     if let Some(rank) = organ.ranks.get(&stopped_note.rank_id) {
         if let Some(pipe) = rank.pipes.get(&note) {
@@ -117,6 +117,8 @@ pub fn trigger_note_release(
                 ) {
                     Ok(mut voice) => {
                         voice.fade_level = 0.0;
+                        voice.perspective = rank.perspective;
+                        voice.enclosure = rank.enclosure;
                         let release_voice_id = *voice_counter;
                         *voice_counter += 1;
                         voices.insert(release_voice_id, voice);
@@ -171,6 +173,9 @@ pub fn handle_note_off(
     }
 }
 
+/// Starts the voices for one key of one stop. `stop_links` holds, per stop
+/// index, the rank links to sound (see `Stop::effective_links`).
+#[allow(clippy::too_many_arguments)]
 pub fn process_note_on(
     msg: AppMessage,
     clock: EngineClock,
@@ -179,18 +184,39 @@ pub fn process_note_on(
     voices: &mut HashMap<u64, Voice>,
     voice_counter: &mut u64,
     stop_map: &HashMap<String, usize>,
+    stop_links: &[Vec<StopRankLink>],
+    active_tremulants: &HashMap<String, bool>,
     sample_rate: u32,
     spawner_tx: &mpsc::Sender<SpawnJob>,
 ) {
     if let AppMessage::NoteOn(note, _vel, stop_name) = msg {
         let note_on_time = Instant::now();
         if let Some(stop_index) = stop_map.get(&stop_name) {
-            let stop = &organ.stops[*stop_index];
             let mut new_notes = Vec::new();
 
-            for rank_id in &stop.rank_ids {
+            for link in &stop_links[*stop_index] {
+                let Some(pipe_note) = link.pipe_for_key(note) else {
+                    continue;
+                };
+                // Sample sets with separately recorded tremulant ranks: use
+                // that rank (without the synthetic tremulant) while engaged.
+                let (rank_id, is_alt) = match &link.alt {
+                    Some(alt)
+                        if active_tremulants
+                            .get(&alt.tremulant_id)
+                            .copied()
+                            .unwrap_or(false)
+                            && organ
+                                .ranks
+                                .get(&alt.rank_id)
+                                .is_some_and(|r| r.pipes.contains_key(&pipe_note)) =>
+                    {
+                        (&alt.rank_id, true)
+                    }
+                    _ => (&link.rank_id, false),
+                };
                 if let Some(rank) = organ.ranks.get(rank_id) {
-                    if let Some(pipe) = rank.pipes.get(&note) {
+                    if let Some(pipe) = rank.pipes.get(&pipe_note) {
                         let total_gain = rank.gain_db + pipe.gain_db;
                         match Voice::new(
                             &pipe.attack_sample_path,
@@ -202,14 +228,21 @@ pub fn process_note_on(
                             note_on_time,
                             pipe.preloaded_bytes.clone(),
                             spawner_tx,
-                            rank.windchest_group_id.clone(),
+                            if is_alt {
+                                None
+                            } else {
+                                rank.windchest_group_id.clone()
+                            },
                         ) {
-                            Ok(voice) => {
+                            Ok(mut voice) => {
+                                voice.perspective = rank.perspective;
+                                voice.enclosure = rank.enclosure;
                                 let voice_id = *voice_counter;
                                 *voice_counter += 1;
                                 voices.insert(voice_id, voice);
                                 new_notes.push(ActiveNote {
                                     note,
+                                    pipe_note,
                                     start_time: note_on_time,
                                     start_frame: clock.frame(),
                                     stop_index: *stop_index,

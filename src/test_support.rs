@@ -271,6 +271,8 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
                 },
                 pipes,
                 is_percussive: false,
+                perspective: 0,
+                enclosure: None,
             },
         );
     }
@@ -307,12 +309,14 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
                 id_str: "001".to_string(),
                 rank_ids: vec!["001".to_string()],
                 division_id: String::new(),
+                ..Default::default()
             },
             Stop {
                 name: "Stop B".to_string(),
                 id_str: "002".to_string(),
                 rank_ids: vec!["002".to_string()],
                 division_id: String::new(),
+                ..Default::default()
             },
         ],
         ranks,
@@ -322,6 +326,7 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
         cache_path: dir.to_path_buf(),
         sample_cache: precached.then_some(sample_cache),
         metadata_cache: precached.then_some(metadata_cache),
+        ..Default::default()
     }
 }
 

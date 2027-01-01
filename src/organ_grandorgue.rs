@@ -923,6 +923,8 @@ where
                 windchest_group_id,
                 pipes,
                 is_percussive,
+                perspective: 0,
+                enclosure: None,
             },
         );
     }
@@ -1058,6 +1060,7 @@ where
                         id_str,
                         rank_ids,
                         division_id,
+                        ..Default::default()
                     },
                 );
             }

@@ -315,3 +315,174 @@ fn real_organ_render() {
         println!("wrote {:?} ({} frames)", golden, h.out.len() / 2);
     }
 }
+
+// --- Console features: rank links, perspectives, enclosures ---
+
+use crate::organ::{AltRank, Enclosure, Perspective, StopRankLink};
+
+/// Renders `note` held on `stop` for a while and then released.
+fn render_note(organ: Organ, setup: &[AppMessage], stop: &str, note: u8) -> Vec<f32> {
+    let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+    for msg in setup {
+        h.send(match msg {
+            AppMessage::SetPerspectiveLevel(i, l) => AppMessage::SetPerspectiveLevel(*i, *l),
+            AppMessage::SetEnclosureLevel(i, l) => AppMessage::SetEnclosureLevel(*i, *l),
+            AppMessage::SetTremulantActive(id, on) => {
+                AppMessage::SetTremulantActive(id.clone(), *on)
+            }
+            _ => unreachable!(),
+        });
+    }
+    h.render(2); // lets level changes finish their one-block ramp
+    h.send(on(note, stop));
+    h.render(30);
+    h.send(off(note, stop));
+    h.render(40);
+    h.out
+}
+
+fn plain(stop: &str, note: u8) -> Vec<f32> {
+    let dir = TempDir::new("plain");
+    render_note(
+        build_fixture_organ(dir.path(), FixtureMode::Precached),
+        &[],
+        stop,
+        note,
+    )
+}
+
+fn assert_same(a: &[f32], b: &[f32]) {
+    assert_eq!(a.len(), b.len());
+    let d = diff_stats(a, b);
+    assert!(d.max_abs < 1e-6, "renders differ: {:?}", d);
+    assert!(rms(a) > 0.01, "render is silent");
+}
+
+#[test]
+fn stop_links_apply_key_range_and_transposition() {
+    let dir = TempDir::new("links");
+    let mut organ = build_fixture_organ(dir.path(), FixtureMode::Precached);
+    organ.stops[0].links = vec![
+        StopRankLink {
+            first_note: 60,
+            key_count: 3,
+            ..StopRankLink::simple("001")
+        },
+        StopRankLink {
+            first_note: 63,
+            note_offset: -3,
+            ..StopRankLink::simple("002")
+        },
+    ];
+    let make = || {
+        let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
+        o.stops[0].links = organ.stops[0].links.clone();
+        o
+    };
+    // Key 60 is inside the first link only: rank 001 at pitch.
+    assert_same(&render_note(make(), &[], "Stop A", 60), &plain("Stop A", 60));
+    // Key 67 is handled by the second link: rank 002, three semitones down.
+    assert_same(&render_note(make(), &[], "Stop A", 67), &plain("Stop B", 64));
+    // Key 63 maps to pipe 60 of rank 002.
+    assert_same(&render_note(make(), &[], "Stop A", 63), &plain("Stop B", 60));
+}
+
+#[test]
+fn perspectives_mix_by_level() {
+    let dir = TempDir::new("persp");
+    let make = || {
+        let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
+        o.perspectives = vec![
+            Perspective {
+                name: "front".into(),
+                loaded: true,
+            },
+            Perspective {
+                name: "rear".into(),
+                loaded: true,
+            },
+        ];
+        o.ranks.get_mut("002").unwrap().perspective = 1;
+        o.stops[0].links = vec![StopRankLink::simple("001"), StopRankLink::simple("002")];
+        o
+    };
+    let front = plain("Stop A", 62);
+    let rear = plain("Stop B", 62);
+
+    // Rear muted: only the front rank is heard.
+    let out = render_note(make(), &[AppMessage::SetPerspectiveLevel(1, 0.0)], "Stop A", 62);
+    assert_same(&out, &front);
+
+    // Rear at half level: a plain linear mix.
+    let out = render_note(make(), &[AppMessage::SetPerspectiveLevel(1, 0.5)], "Stop A", 62);
+    let expected: Vec<f32> = front.iter().zip(&rear).map(|(f, r)| f + 0.5 * r).collect();
+    assert_same(&out, &expected);
+}
+
+#[test]
+fn enclosure_scales_enclosed_ranks_only() {
+    let dir = TempDir::new("encl");
+    let make = || {
+        let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
+        o.enclosures = vec![Enclosure {
+            id: "001".into(),
+            name: "Swell".into(),
+            min_level: 0.25,
+        }];
+        o.ranks.get_mut("001").unwrap().enclosure = Some(0);
+        o
+    };
+    let closed = [AppMessage::SetEnclosureLevel(0, 0.25)];
+    let out = render_note(make(), &closed, "Stop A", 64);
+    let expected: Vec<f32> = plain("Stop A", 64).iter().map(|s| s * 0.25).collect();
+    assert_same(&out, &expected);
+    // The other rank is not in the box.
+    assert_same(&render_note(make(), &closed, "Stop B", 64), &plain("Stop B", 64));
+}
+
+#[test]
+fn enclosure_changes_ramp_without_steps() {
+    let dir = TempDir::new("encl");
+    let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
+    o.enclosures = vec![Enclosure {
+        id: "001".into(),
+        name: "Swell".into(),
+        min_level: 0.0,
+    }];
+    o.ranks.get_mut("001").unwrap().enclosure = Some(0);
+    let mut h = Harness::new(o, FIXTURE_RATE, 0.5);
+    h.send(on(60, "Stop A"));
+    h.render(10);
+    h.send(AppMessage::SetEnclosureLevel(0, 0.0));
+    h.render(10);
+    // The largest sample-to-sample jump must stay in the range a sine of
+    // this level makes on its own (an instant gain change would exceed it).
+    let left: Vec<f32> = h.out.iter().step_by(2).copied().collect();
+    let max_step = left.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    assert!(max_step < 0.03, "gain change produced a step of {}", max_step);
+    assert!(left[left.len() - 64..].iter().all(|s| s.abs() < 1e-6));
+}
+
+#[test]
+fn alternate_rank_is_used_while_its_tremulant_is_on() {
+    let dir = TempDir::new("alt");
+    let make = || {
+        let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
+        o.stops[0].links = vec![StopRankLink {
+            alt: Some(AltRank {
+                rank_id: "002".into(),
+                tremulant_id: "001".into(),
+            }),
+            ..StopRankLink::simple("001")
+        }];
+        o
+    };
+    // Tremulant off: the normal rank.
+    assert_same(&render_note(make(), &[], "Stop A", 60), &plain("Stop A", 60));
+    // Tremulant on: the recorded-tremulant rank, without synthetic modulation.
+    let trem_on = [AppMessage::SetTremulantActive("001".to_string(), true)];
+    assert_same(
+        &render_note(make(), &trem_on, "Stop A", 60),
+        &plain("Stop B", 60),
+    );
+}

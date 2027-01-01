@@ -11,7 +11,7 @@ use crate::audio_event::{EngineClock, enforce_voice_limit, process_message, proc
 use crate::audio_loader::run_loader_job;
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
-use crate::organ::Organ;
+use crate::organ::{Organ, StopRankLink};
 use crate::voice::{CHANNEL_COUNT, SpawnJob, TREMULANT_AM_BOOST, TremulantLfo, Voice};
 
 /// The sample-mixing engine. Owns all voices and renders one block of
@@ -32,6 +32,14 @@ pub struct AudioEngine {
     spawner_tx: mpsc::Sender<SpawnJob>,
 
     stop_name_to_index_map: HashMap<String, usize>,
+    /// Rank links per stop index, resolved once so note-ons don't allocate.
+    stop_links: Vec<Vec<StopRankLink>>,
+    /// Per-perspective and per-enclosure gains. `*_prev` is the value the
+    /// previous block ended on, so changes ramp over one block.
+    perspective_gain: Vec<f32>,
+    perspective_gain_prev: Vec<f32>,
+    enclosure_gain: Vec<f32>,
+    enclosure_gain_prev: Vec<f32>,
     active_notes: HashMap<u8, Vec<ActiveNote>>,
     voices: HashMap<u64, Voice>,
     voice_counter: u64,
@@ -93,6 +101,11 @@ impl AudioEngine {
             .map(|(i, stop)| (stop.name.clone(), i))
             .collect();
 
+        let stop_links: Vec<Vec<StopRankLink>> =
+            organ.stops.iter().map(|s| s.effective_links()).collect();
+        let perspective_count = organ.perspectives.len().max(1);
+        let enclosure_count = organ.enclosures.len();
+
         // Worst-case: needed_frames = ceil(buffer_size_frames * pitch_max) + 2, and
         // to_read = min(available, needed_frames * 2). Sized for pitch_max = 2.0 (well
         // beyond any realistic tremulant modulation) so resize never fires on the audio thread.
@@ -111,6 +124,11 @@ impl AudioEngine {
             ir_loader_rx,
             spawner_tx,
             stop_name_to_index_map,
+            stop_links,
+            perspective_gain: vec![1.0; perspective_count],
+            perspective_gain_prev: vec![1.0; perspective_count],
+            enclosure_gain: vec![1.0; enclosure_count],
+            enclosure_gain_prev: vec![1.0; enclosure_count],
             active_notes: HashMap::new(),
             voices: HashMap::with_capacity(128),
             voice_counter: 0,
@@ -157,6 +175,16 @@ impl AudioEngine {
         let clock = self.clock();
         match msg {
             AppMessage::NoteOn(..) => self.pending_note_queue.push_back(msg),
+            AppMessage::SetPerspectiveLevel(index, level) => {
+                if let Some(g) = self.perspective_gain.get_mut(index) {
+                    *g = level.clamp(0.0, 4.0);
+                }
+            }
+            AppMessage::SetEnclosureLevel(index, level) => {
+                if let Some(g) = self.enclosure_gain.get_mut(index) {
+                    *g = level.clamp(0.0, 1.0);
+                }
+            }
             _ => process_message(
                 msg,
                 clock,
@@ -192,6 +220,8 @@ impl AudioEngine {
             active_notes,
             voice_counter,
             stop_name_to_index_map,
+            stop_links,
+            active_tremulants_ids,
             spawner_tx,
             pending_note_queue,
             ..
@@ -209,6 +239,8 @@ impl AudioEngine {
                     voices,
                     voice_counter,
                     stop_name_to_index_map,
+                    stop_links,
+                    active_tremulants_ids,
                     sample_rate,
                     spawner_tx,
                 );
@@ -267,6 +299,10 @@ impl AudioEngine {
             prev_windchest_mods,
             scratch_read_buffer,
             audio_recorder,
+            perspective_gain,
+            perspective_gain_prev,
+            enclosure_gain,
+            enclosure_gain_prev,
             ..
         } = self;
 
@@ -468,9 +504,24 @@ impl AudioEngine {
             }
             voice.fade_level = env_end;
 
-            let gain_delta =
-                (trem_end_am * env_end - trem_start_am * env_start) / buffer_size_frames as f32;
-            let mut current_gain_scalar = trem_start_am * env_start * voice.gain;
+            // Perspective mix level and swell-box position, ramped like the
+            // tremulant so that changes never click.
+            let (mut dyn_start, mut dyn_end) = (
+                perspective_gain_prev
+                    .get(voice.perspective)
+                    .copied()
+                    .unwrap_or(1.0),
+                perspective_gain.get(voice.perspective).copied().unwrap_or(1.0),
+            );
+            if let Some(e) = voice.enclosure {
+                dyn_start *= enclosure_gain_prev.get(e).copied().unwrap_or(1.0);
+                dyn_end *= enclosure_gain.get(e).copied().unwrap_or(1.0);
+            }
+
+            let gain_delta = (trem_end_am * env_end * dyn_end
+                - trem_start_am * env_start * dyn_start)
+                / buffer_size_frames as f32;
+            let mut current_gain_scalar = trem_start_am * env_start * dyn_start * voice.gain;
 
             let mix_chunks = mix_buffer.chunks_exact_mut(CHANNEL_COUNT);
             let is_fast_path = (avg_pitch - 1.0).abs() < 0.00001;
@@ -550,6 +601,8 @@ impl AudioEngine {
         }
 
         *prev_windchest_mods = current_windchest_mods;
+        perspective_gain_prev.copy_from_slice(perspective_gain);
+        enclosure_gain_prev.copy_from_slice(enclosure_gain);
 
         // Remove voices
         if !voices_to_remove.is_empty() {

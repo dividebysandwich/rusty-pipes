@@ -27,10 +27,18 @@ pub struct Organ {
     pub cache_path: PathBuf,          // The directory for cached converted samples
     pub sample_cache: Option<HashMap<PathBuf, Arc<Vec<f32>>>>, // Cache for loaded samples
     pub metadata_cache: Option<HashMap<PathBuf, Arc<SampleMetadata>>>, // Cache for loop points etc.
+
+    // --- Console model (used by organ mode; may be empty) ---
+    pub manuals: Vec<Manual>,
+    pub divisions: Vec<Division>,
+    pub couplers: Vec<Coupler>,
+    pub enclosures: Vec<Enclosure>,
+    pub perspectives: Vec<Perspective>,
+    pub combinations: Vec<Combination>,
 }
 
 /// Represents a single stop (a button on the TUI).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Stop {
     pub name: String,
     pub id_str: String,        // e.g., "013"
@@ -38,6 +46,191 @@ pub struct Stop {
     /// Division/register prefix for grouping (e.g. "HW", "SW", "P").
     /// Empty when the organ format doesn't carry division metadata.
     pub division_id: String,
+    /// How this stop's keys map onto rank pipes. When empty, every rank in
+    /// `rank_ids` is played at the key's own MIDI note over the whole compass.
+    pub links: Vec<StopRankLink>,
+    /// Whether the definition wants this stop drawn when the organ loads.
+    pub default_engaged: bool,
+}
+
+/// One rank sounded by a stop, over part or all of the keyboard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StopRankLink {
+    pub rank_id: String,
+    /// Added to the key's MIDI note to find the rank's pipe.
+    pub note_offset: i16,
+    /// First key (MIDI note) this link responds to.
+    pub first_note: u8,
+    /// Number of keys from `first_note`; 0 means "no upper limit".
+    pub key_count: u8,
+    /// Rank played instead while the given tremulant is engaged
+    /// (sample sets that ship separately recorded tremulant ranks).
+    pub alt: Option<AltRank>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AltRank {
+    pub rank_id: String,
+    pub tremulant_id: String,
+}
+
+impl StopRankLink {
+    /// A link that plays `rank_id` at pitch over the whole compass.
+    pub fn simple(rank_id: &str) -> Self {
+        Self {
+            rank_id: rank_id.to_string(),
+            note_offset: 0,
+            first_note: 0,
+            key_count: 0,
+            alt: None,
+        }
+    }
+
+    /// The pipe (MIDI note within the rank) sounded by `key`, if in range.
+    pub fn pipe_for_key(&self, key: u8) -> Option<u8> {
+        if key < self.first_note {
+            return None;
+        }
+        if self.key_count > 0 && (key - self.first_note) >= self.key_count {
+            return None;
+        }
+        let pipe = key as i16 + self.note_offset;
+        (0..=127).contains(&pipe).then_some(pipe as u8)
+    }
+}
+
+impl Stop {
+    /// The rank links of this stop; falls back to `rank_ids` played at pitch.
+    pub fn effective_links(&self) -> Vec<StopRankLink> {
+        if self.links.is_empty() {
+            self.rank_ids
+                .iter()
+                .map(|id| StopRankLink::simple(id))
+                .collect()
+        } else {
+            self.links.clone()
+        }
+    }
+}
+
+/// A keyboard (manual or pedalboard) of the console.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Manual {
+    pub id: String,
+    pub name: String,
+    pub short_name: String,
+    pub is_pedal: bool,
+    pub first_midi_note: u8,
+    pub key_count: u8,
+    /// Divisions played directly (without couplers) by this keyboard.
+    pub division_indices: Vec<usize>,
+    /// MIDI channel (0-15) suggested by the definition, if any.
+    pub midi_channel_hint: Option<u8>,
+}
+
+/// A group of stops that is played as a unit (usually one per manual).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Division {
+    pub id: String,
+    pub name: String,
+    /// Indices into `Organ::stops`.
+    pub stop_indices: Vec<usize>,
+    /// Tremulant ids belonging to this division (for display grouping).
+    pub tremulant_ids: Vec<String>,
+}
+
+/// Plays the keys of one manual on another division, optionally transposed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Coupler {
+    pub id: String,
+    pub name: String,
+    pub source_manual: usize,
+    pub dest_division: usize,
+    pub key_shift: i16,
+    /// Range of source keys the coupler acts on (`key_count` 0 = all).
+    pub first_note: u8,
+    pub key_count: u8,
+    /// When set, coupled notes also pass through the couplers of this manual.
+    pub chain_manual: Option<usize>,
+    /// "Unison off": silences the source manual's own divisions while engaged.
+    pub unison_off: bool,
+    pub default_engaged: bool,
+}
+
+/// A swell box. Ranks inside it are attenuated as it closes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Enclosure {
+    pub id: String,
+    pub name: String,
+    /// Linear gain when fully closed (1.0 = no effect).
+    pub min_level: f32,
+}
+
+/// A recording position (e.g. close, front, rear) that a sample set offers
+/// as separate ranks.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Perspective {
+    pub name: String,
+    /// False when the user has not enabled this perspective: its samples
+    /// are not loaded and it cannot sound until the organ is reloaded.
+    pub loaded: bool,
+}
+
+/// Something a combination can switch.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ConsoleElement {
+    Stop(usize),
+    Coupler(usize),
+    Tremulant(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CombinationKind {
+    General,
+    /// Acts on one manual (index into `Organ::manuals`).
+    Divisional(usize),
+}
+
+/// A fixed registration defined by the organ file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Combination {
+    pub id: String,
+    pub name: String,
+    pub kind: CombinationKind,
+    /// Elements the combination controls and the state it sets them to.
+    /// Elements not listed are left alone.
+    pub elements: Vec<(ConsoleElement, bool)>,
+}
+
+/// Which perspectives to load.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum PerspectiveSelection {
+    /// Only the primary perspective (the pre-2.0 behaviour).
+    #[default]
+    Primary,
+    /// The named perspectives; unknown names are ignored, and if none
+    /// match the primary perspective is used.
+    Named(Vec<String>),
+}
+
+impl PerspectiveSelection {
+    /// Resolves the selection against the perspectives an organ offers,
+    /// returning one flag per perspective. `primary` is always a valid index
+    /// unless `names` is empty.
+    pub fn resolve(&self, names: &[String], primary: usize) -> Vec<bool> {
+        let mut enabled = vec![false; names.len()];
+        if let PerspectiveSelection::Named(wanted) = self {
+            for (i, name) in names.iter().enumerate() {
+                enabled[i] = wanted.iter().any(|w| w.eq_ignore_ascii_case(name));
+            }
+        }
+        if !enabled.iter().any(|e| *e) {
+            if let Some(slot) = enabled.get_mut(primary) {
+                *slot = true;
+            }
+        }
+        enabled
+    }
 }
 
 /// Represents a rank (a set of pipes).
@@ -55,6 +248,10 @@ pub struct Rank {
     /// Keyed by MIDI note number (e.g., 36)
     pub pipes: HashMap<u8, Pipe>,
     pub is_percussive: bool,
+    /// Index into `Organ::perspectives` (0 when the organ has only one).
+    pub perspective: usize,
+    /// Index into `Organ::enclosures` of the swell box this rank sits in.
+    pub enclosure: Option<usize>,
 }
 
 /// Represents a Windchest Group (defines shared tremulants/enclosures).
@@ -109,6 +306,12 @@ pub struct ConversionTask {
 }
 
 impl Organ {
+    /// True when the definition carried enough information to play the
+    /// organ through its own manuals (organ mode).
+    pub fn has_console(&self) -> bool {
+        !self.manuals.is_empty() && self.divisions.iter().any(|d| !d.stop_indices.is_empty())
+    }
+
     /// Loads and parses an organ file (either .organ or .Organ_Hauptwerk_xml).
     /// This function dispatches to the correct parser based on the file extension.
     ///

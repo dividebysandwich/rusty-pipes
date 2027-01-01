@@ -66,6 +66,10 @@ pub enum AppMessage {
     SetPolyphony(usize),
     /// Activate or Deactivate a specific Tremulant (ID, Active)
     SetTremulantActive(String, bool),
+    /// Mix level (linear gain) of a perspective (index into `Organ::perspectives`).
+    SetPerspectiveLevel(usize, f32),
+    /// Gain of an enclosure (index into `Organ::enclosures`), 1.0 = fully open.
+    SetEnclosureLevel(usize, f32),
     StartAudioRecording,
     StopAudioRecording,
     StartMidiRecording,
@@ -115,8 +119,10 @@ pub enum TuiMessage {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ActiveNote {
-    /// The MIDI note number.
+    /// The MIDI note number of the key.
     pub note: u8,
+    /// The pipe (note within the rank) that is sounding for this key.
+    pub pipe_note: u8,
     /// When the note-on was received.
     pub start_time: Instant,
     /// Engine frame counter at note-on (used as the clock for offline renders).
