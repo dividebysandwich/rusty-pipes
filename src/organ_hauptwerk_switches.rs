@@ -64,6 +64,9 @@ pub(crate) struct NetworkRefs {
     pub switches: HashMap<String, usize>,
     /// ID of the control -> index into `Organ::enclosures`
     pub enclosures: HashMap<String, usize>,
+    /// The switches that are on while a key is held: ID of the division, note
+    /// and index into `Organ::switches`
+    pub keys: Vec<(String, u8, usize)>,
 }
 
 fn is_yes(fields: &Fields, name: &str) -> bool {
@@ -103,11 +106,15 @@ struct Needed<'a> {
 }
 
 fn find_needed<'a>(source: &Source<'a>, outputs: &Outputs<'a>) -> Needed<'a> {
-    // Keys are played through the manuals, not through their switches
-    let mut keys: HashSet<&str> = HashSet::new();
-    for list in ["DivisionInput", "KeyboardKey"] {
-        keys.extend(source.list(list).iter().filter_map(|k| field(k, "SwitchID")));
-    }
+    // Keys are played through the manuals, not through their switches. Those
+    // of the divisions are still there for what else follows the keys, and
+    // are turned as the keys are played.
+    let list_keys = |list: &str| -> HashSet<&str> {
+        let keys = source.list(list).iter();
+        keys.filter_map(|k| field(k, "SwitchID")).collect()
+    };
+    let keys = list_keys("KeyboardKey");
+    let division_keys = list_keys("DivisionInput");
     let links_to = source.group("SwitchLinkage", "DestSwitchID");
     let elements_of = source.group("CombinationElement", "ControlledSwitchID");
     let combinations: HashMap<&str, &Fields> = source
@@ -146,6 +153,9 @@ fn find_needed<'a>(source: &Source<'a>, outputs: &Outputs<'a>) -> Needed<'a> {
             }
             if needed.switches.len() > MAX_SWITCHES {
                 break;
+            }
+            if division_keys.contains(id) {
+                continue;
             }
             for link in links_to.get(id).into_iter().flatten() {
                 switches.extend(field(link, "SourceSwitchID"));
@@ -734,6 +744,14 @@ pub(crate) fn build_switch_network(
         .filter(|(_, (_, row))| is_clickable(row) && is_shown(row))
         .map(|(index, _)| index)
         .collect();
+    for key in source.list("DivisionInput") {
+        let switch = field(key, "SwitchID").and_then(|id| refs.switches.get(id));
+        let note = field_num::<u8>(key, "NormalMIDINoteNumber");
+        if let (Some(&switch), Some(division), Some(note)) = (switch, field(key, "DivisionID"), note) {
+            refs.keys.push((division.to_string(), note, switch));
+        }
+    }
+    let key_switches: HashSet<usize> = refs.keys.iter().map(|(_, _, switch)| *switch).collect();
     let network = SwitchNetwork::new(
         links.clone(),
         combinations,
@@ -750,7 +768,7 @@ pub(crate) fn build_switch_network(
             name: field(row, "Name").unwrap_or("").trim().to_string(),
             default_engaged: is_yes(row, "DefaultToEngaged"),
             momentary: field(row, "Latching") == Some("N"),
-            is_driven: network.is_driven(index),
+            is_driven: network.is_driven(index) || key_switches.contains(&index),
             is_indicator: !operated.contains(&index),
             ..Default::default()
         })
@@ -1685,7 +1703,17 @@ mod real_organ_tests {
 
             if let Ok(script) = std::env::var("RUSTY_PIPES_TEST_PRESSES") {
                 for step in script.split(';') {
-                    if let Some(ms) = step.strip_prefix("wait=") {
+                    if let Some(key) = step.strip_prefix("key=") {
+                        // Manual, note and whether it is pressed
+                        let key: Vec<u8> = key.split(',').map(|k| k.parse().unwrap()).collect();
+                        if key[2] > 0 {
+                            console.key_down(key[0] as usize, key[1], 100);
+                        } else {
+                            console.key_up(key[0] as usize, key[1]);
+                        }
+                        let sounding = console.sync(&organ);
+                        println!("     notes {}, key switches {}", sounding.len(), organ.key_switches.len());
+                    } else if let Some(ms) = step.strip_prefix("wait=") {
                         // Time passes in steps like those of the app
                         let ms: usize = ms.parse().unwrap();
                         for _ in 0..ms / 5 {

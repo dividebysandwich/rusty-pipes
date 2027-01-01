@@ -1102,6 +1102,11 @@ fn build_console(
         pipes,
     };
     let network = build_switch_network(organ, extras, &outputs, &captured);
+    for (division, note, switch) in network.iter().flat_map(|n| &n.keys) {
+        if let Some(division) = division_index.get(division) {
+            organ.key_switches.insert((*division, *note), *switch);
+        }
+    }
 
     // --- Combinations ---
     let mut switch_element: HashMap<String, ConsoleElement> = HashMap::new();

@@ -639,6 +639,11 @@ impl AppState {
             };
             let _ = audio_tx.send(msg);
         }
+        if !self.organ.key_switches.is_empty() {
+            // The keys can move things on the console
+            self.send_voicing(audio_tx);
+            self.watch_console();
+        }
     }
 
     /// Sends the perspective levels and enclosure positions to the engine.

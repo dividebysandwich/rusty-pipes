@@ -44,6 +44,9 @@ pub struct Organ {
     /// How the switches act on each other, if they do so at the moment they
     /// change and not as functions of each other (Hauptwerk).
     pub switch_network: Option<SwitchNetwork>,
+    /// The switches of that network that are on while keys are held, by the
+    /// index of the division and the note. Other things can follow them.
+    pub key_switches: HashMap<(usize, u8), usize>,
     /// Switches that the player operates apart from the knobs, e.g. the blower.
     pub shared_switches: Vec<usize>,
     /// What the definition keeps out of generals and divisionals.

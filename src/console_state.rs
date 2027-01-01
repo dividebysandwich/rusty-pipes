@@ -276,6 +276,9 @@ pub struct ConsoleState {
     held: Vec<BTreeMap<u8, u8>>,
     /// What the router has told the audio engine to sound.
     sounding: BTreeSet<(usize, u8)>,
+    /// The keys that the divisions are played with, couplers included, as the
+    /// switches of the console were last told (division, note).
+    division_keys: BTreeSet<(usize, u8)>,
     /// Registrations the user stored into combinations.
     pub captured: HashMap<String, Vec<(ConsoleElement, bool)>>,
     /// Those of combinations that the definition doesn't have (any more). They
@@ -589,7 +592,17 @@ impl ConsoleState {
             }
         }
         moved.extend(self.voice(organ));
+        self.follow_pitches(organ);
         moved
+    }
+
+    /// Takes over what the controls of the console do to the pitch and the
+    /// tone of pipes. Apart from sliders, these can follow the keys.
+    fn follow_pitches(&mut self, organ: &Organ) {
+        let values = &self.control_values;
+        let offset = |(control, rest): &(usize, f32)| values.get(*control).map_or(0.0, |v| v - rest);
+        self.pitch_offsets = organ.voicing.pitches.iter().map(offset).collect();
+        self.tone_offsets = organ.voicing.tones.iter().map(offset).collect();
     }
 
     /// Sets the levels of the ranks that sliders of the console set, if a slider
@@ -618,10 +631,6 @@ impl ConsoleState {
         let defaults: BTreeSet<usize> = defaults.collect();
         let levels = network.evaluate_levels(&defaults, &voicing.tremulant_knobs, &controls);
         self.voiced_positions = positions;
-        let values = network.evaluate_controls(&defaults, &controls);
-        let offset = |(control, rest): &(usize, f32)| values.get(*control).map_or(0.0, |v| v - rest);
-        self.pitch_offsets = voicing.pitches.iter().map(offset).collect();
-        self.tone_offsets = voicing.tones.iter().map(offset).collect();
         let mut changed = Vec::new();
         for level in &voicing.levels {
             let value = levels.get(level.control).copied().unwrap_or(level.full);
@@ -835,8 +844,9 @@ impl ConsoleState {
         self.held.get(manual).into_iter().flat_map(|k| k.keys().copied())
     }
 
-    /// Every (stop, note) that should sound for the keys currently held.
-    fn wanted(&self, organ: &Organ) -> BTreeMap<(usize, u8), u8> {
+    /// Every (stop, note) that should sound for the keys currently held, and
+    /// the keys that reach each division.
+    fn wanted(&self, organ: &Organ) -> (BTreeMap<(usize, u8), u8>, BTreeSet<(usize, u8)>) {
         let mut router = Router::new(self, organ);
         for (manual, keys) in self.held.iter().enumerate() {
             for (&note, &velocity) in keys {
@@ -850,7 +860,24 @@ impl ConsoleState {
     /// A pipe reached both directly and through a coupler is started once
     /// and only released when nothing holds it any more.
     pub fn sync(&mut self, organ: &Organ) -> Vec<NoteChange> {
-        let wanted = self.wanted(organ);
+        let (mut wanted, keys) = self.wanted(organ);
+        if !organ.key_switches.is_empty() && keys != self.division_keys {
+            // Some consoles let other things follow the keys
+            let changed: Vec<(usize, u8)> =
+                keys.symmetric_difference(&self.division_keys).copied().collect();
+            for key in changed {
+                if let Some(&switch) = organ.key_switches.get(&key) {
+                    self.set_switch(organ, switch, keys.contains(&key));
+                }
+            }
+            self.division_keys = keys;
+            let stops = self.engaged_stops.clone();
+            self.follow_switches(organ);
+            self.follow_pitches(organ);
+            if self.engaged_stops != stops {
+                wanted = self.wanted(organ).0;
+            }
+        }
         let mut changes = Vec::new();
         for &(stop_index, note) in &self.sounding {
             if !wanted.contains_key(&(stop_index, note)) {
@@ -946,6 +973,8 @@ struct Router<'a> {
     /// When it is released the next one takes over (an option in GrandOrgue).
     outermost: BTreeMap<usize, (i16, u8)>,
     wanted: BTreeMap<(usize, u8), u8>,
+    /// The keys that reach each division (division, note).
+    keys: BTreeSet<(usize, u8)>,
 }
 
 impl<'a> Router<'a> {
@@ -958,6 +987,7 @@ impl<'a> Router<'a> {
             chained: HashSet::new(),
             outermost: BTreeMap::new(),
             wanted: BTreeMap::new(),
+            keys: BTreeSet::new(),
         }
     }
 
@@ -1051,6 +1081,7 @@ impl<'a> Router<'a> {
         if !is_midi_note(note) {
             return;
         }
+        self.keys.insert((division, note as u8));
         let Some(division) = self.organ.divisions.get(division) else {
             return;
         };
@@ -1061,12 +1092,13 @@ impl<'a> Router<'a> {
         }
     }
 
-    fn finish(mut self) -> BTreeMap<(usize, u8), u8> {
+    /// What sounds, and the keys that the divisions are played with.
+    fn finish(mut self) -> (BTreeMap<(usize, u8), u8>, BTreeSet<(usize, u8)>) {
         for (index, (note, velocity)) in std::mem::take(&mut self.outermost) {
             let coupler = self.couplers[index];
             self.sound_division(coupler.dest_division, note + coupler.key_shift, velocity);
         }
-        self.wanted
+        (self.wanted, self.keys)
     }
 }
 
@@ -1638,6 +1670,48 @@ pub mod tests {
         assert_eq!(s.sync(&organ), [off(2, 60)]);
         s.engaged_stops.remove(&4);
         assert_eq!(s.sync(&organ), [off(4, 64)]);
+    }
+
+    #[test]
+    fn keys_turn_the_switches_that_follow_them() {
+        use crate::switch_network::{Control, ControlLink, Link, SwitchNetwork};
+        // The switch 0 is on while the middle C of the Great is held. The
+        // switch 1 follows it, and a control that retunes pipes does as well.
+        let mut organ = test_organ();
+        organ.switches = vec![Default::default(); 2];
+        let division = organ.manuals[1].division_indices[0];
+        organ.key_switches.insert((division, 60), 0);
+        let controls = ["Key", "Rest", "Pitch"].map(|name| Control {
+            name: name.to_string(),
+            default: if name == "Key" { 10.0 } else { 0.0 },
+            ..Default::default()
+        });
+        let held = |source: usize, on: bool| ControlLink {
+            condition: Some((0, on)),
+            ..ControlLink::new(source, 2)
+        };
+        organ.switch_network = Some(SwitchNetwork::new(
+            vec![Link::follow(0, 1)],
+            vec![],
+            controls.to_vec(),
+            vec![],
+            vec![held(0, true), held(1, false)],
+            &HashSet::new(),
+        ));
+        organ.voicing.pitches = vec![(2, 0.0)];
+        let mut s = state(&organ);
+        assert_eq!(s.pitch_offsets, [0.0]);
+        s.key_down(1, 60, 100);
+        s.sync(&organ);
+        assert_eq!(s.engaged_switches, BTreeSet::from([0, 1]));
+        assert_eq!(s.pitch_offsets, [10.0]);
+        // Other keys and other manuals don't
+        s.key_down(1, 62, 100);
+        s.key_down(2, 60, 100);
+        s.key_up(1, 60);
+        s.sync(&organ);
+        assert!(s.engaged_switches.is_empty());
+        assert_eq!(s.pitch_offsets, [0.0]);
     }
 
     #[test]
