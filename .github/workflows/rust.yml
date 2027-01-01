@@ -102,6 +102,21 @@ jobs:
           echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $GITHUB_ENV
           echo "C:\Program Files\LLVM\bin" >> $GITHUB_PATH
 
+      - name: Fetch ASIO SDK (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # asio-sys downloads the SDK itself, but only passes its "host",
+          # "common" and "host/pc" folders to the compiler. Since ASIO SDK
+          # 2.3.5 the headers include each other relative to the SDK root,
+          # so the SDK is fetched here and its root added to the search path.
+          curl -sSL --fail -o "$RUNNER_TEMP/asio_sdk.zip" https://www.steinberg.net/asiosdk
+          unzip -q "$RUNNER_TEMP/asio_sdk.zip" -d "$RUNNER_TEMP/asio_sdk"
+          SDK="$(cygpath -m "$(find "$RUNNER_TEMP/asio_sdk" -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
+          test -f "$SDK/common/asio.h"
+          echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
+          echo "CXXFLAGS=-I$SDK" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK" >> $GITHUB_ENV
+
       - name: Enable ASIO feature in Cargo.toml (Windows)
         if: runner.os == 'Windows'
         shell: powershell
@@ -229,6 +244,21 @@ jobs:
         run: |
           echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $GITHUB_ENV
           echo "C:\Program Files\LLVM\bin" >> $GITHUB_PATH
+
+      - name: Fetch ASIO SDK
+        shell: bash
+        run: |
+          # asio-sys downloads the SDK itself, but only passes its "host",
+          # "common" and "host/pc" folders to the compiler. Since ASIO SDK
+          # 2.3.5 the headers include each other relative to the SDK root,
+          # so the SDK is fetched here and its root added to the search path.
+          curl -sSL --fail -o "$RUNNER_TEMP/asio_sdk.zip" https://www.steinberg.net/asiosdk
+          unzip -q "$RUNNER_TEMP/asio_sdk.zip" -d "$RUNNER_TEMP/asio_sdk"
+          SDK="$(cygpath -m "$(find "$RUNNER_TEMP/asio_sdk" -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
+          test -f "$SDK/common/asio.h"
+          echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
+          echo "CXXFLAGS=-I$SDK" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK" >> $GITHUB_ENV
 
       - name: Enable ASIO feature in Cargo.toml
         shell: powershell
