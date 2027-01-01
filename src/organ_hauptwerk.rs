@@ -16,6 +16,7 @@ use crate::organ::{
     Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop,
     StopRankLink, SwellFilter, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
 };
+use crate::organ_cache;
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
 use crate::organ_pallets::{Link, Pallets, split_by_key};
 use crate::wav_converter;
@@ -1133,11 +1134,9 @@ pub fn load_hauptwerk(
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
     perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
-    let organ_name = organ_name_from_path(path);
-    let cache_path = Organ::get_organ_cache_dir(&organ_name)?;
     load_hauptwerk_with_cache(
         path,
-        cache_path,
+        || organ_cache::prepare_sample_folder(path),
         convert_to_16_bit,
         pre_cache,
         _original_tuning,
@@ -1154,10 +1153,11 @@ fn organ_name_from_path(path: &Path) -> String {
         .replace(".Organ_Hauptwerk_xml", "")
 }
 
-/// Parses a Hauptwerk definition, writing converted samples below `cache_path`.
+/// Parses a Hauptwerk definition. `prepare_cache` returns the folder for converted samples. It is
+/// only called when the definition has been read, as it can replace the samples of another organ.
 fn load_hauptwerk_with_cache(
     path: &Path,
-    cache_path: PathBuf,
+    prepare_cache: impl FnOnce() -> Result<PathBuf>,
     convert_to_16_bit: bool,
     pre_cache: bool,
     _original_tuning: bool,
@@ -1181,7 +1181,6 @@ fn load_hauptwerk_with_cache(
 
     let mut organ = Organ {
         base_path: organ_root_path.to_path_buf(),
-        cache_path: cache_path.clone(),
         name: organ_name.clone(),
         sample_cache: if pre_cache {
             Some(HashMap::new())
@@ -1540,6 +1539,11 @@ fn load_hauptwerk_with_cache(
         xml_stop_ranks.len(),
         xml_pipes.len()
     );
+
+    if xml_stops.is_empty() && xml_ranks.is_empty() {
+        return Err(anyhow::anyhow!("No organ found in {:?}", path));
+    }
+    organ.cache_path = prepare_cache()?;
 
     if !organ_defined_name.is_empty() {
         organ.name = organ_defined_name;
@@ -2367,7 +2371,7 @@ mod tests {
         std::fs::write(&xml_path, xml.replace("\\\\", "\\")).unwrap();
         let organ = load_hauptwerk_with_cache(
             &xml_path,
-            dir.path().join("cache"),
+            || Ok(dir.path().join("cache")),
             false,
             false,
             false,
