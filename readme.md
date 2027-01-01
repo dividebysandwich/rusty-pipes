@@ -68,7 +68,8 @@ Rusty Pipes can be played in two ways. Organ mode is the default whenever the or
 * Swell boxes are controlled with a slider, or with an expression or volume pedal (MIDI CC 11 or CC 7) on the channel of the enclosed manual.
 * Combinations defined in the organ file (generals and divisionals) recall their registration. With "Set" armed, the next combination you choose stores the current registration instead.
 * "Cancel" switches everything off.
-* Stops, couplers and combinations can be bound to MIDI events (MIDI learn): right-click them in the desktop UI, long-press them in the web UI, or press Shift+Tab on them in the terminal UI. A stop or coupler with only an "on" event is toggled by it, which suits a single piston.
+* Stops, couplers, combinations and the other buttons of a console can be bound to MIDI events (MIDI learn): right-click them in the desktop UI, long-press them in the web UI, or press Shift+Tab on them in the terminal UI. A stop or coupler with only an "on" event is toggled by it, which suits a single piston.
+* The consoles of Hauptwerk sets work the way their definitions wire them: fixed and free combinations, a crescendo pedal, "reeds off" and the like act on the stops as on the real console, and their lamps show what is on. The buttons of the main page are listed next to "Cancel", and the crescendo pedal is listed with the swell boxes. A stop that such a device has turned on sounds without its knob being drawn, as on the organ itself.
 * The F1-F12 presets also remember the organ-mode registration.
 
 Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do.
@@ -88,7 +89,7 @@ On the console, click a stop, coupler, tremulant or piston to operate it. Click 
 Both GrandOrgue and Hauptwerk sets are supported:
 
 * GrandOrgue: all panels, in the old and the new panel format. Elements without images of their own, which GrandOrgue draws with its built-in artwork, are placed by the same layout rules and drawn as plain knobs, pistons and keys.
-* Hauptwerk (uncompacted definitions of version 4 and later): all display pages. Controls that belong to logic Rusty Pipes does not model, such as programmable free combinations, a crescendo wheel or voicing pages, are shown but cannot be operated.
+* Hauptwerk (uncompacted definitions of version 4 and later): all display pages, with all of their switches and sliders. That includes pages on which free combinations or the stages of a crescendo are programmed, and pages with settings: sliders for the levels of perspectives, divisions or noises change the volume of their ranks. Sliders for other things, such as detuning, can be moved but change nothing yet.
 
 The web UI shows the graphical console too: on its Organ tab, choose "Console" next to "View". It works the same way, with a tap for a click and a long press for the MIDI-learn menu, and several keys can be held at once on a touch screen. The sound still comes from the computer running Rusty Pipes. The choice is remembered per browser.
 
@@ -101,9 +102,9 @@ Some sample sets contain the same pipes recorded from several positions (for exa
 ## Missing features / Limitations / Known Issues
 
 * The graphical console is not shown by the terminal UI
-* On graphical consoles, setter functions other than Set and general cancel (sequencer, crescendo, transposer) are shown but do nothing
-* Swell boxes change volume only, they do not filter the sound
-* In Hauptwerk sets only the common console objects are used, not the full switch logic
+* On the graphical consoles of GrandOrgue sets, setter functions other than Set and general cancel (sequencer, crescendo, transposer) are shown but do nothing
+* The swell boxes of GrandOrgue sets change volume only, they do not filter the sound
+* In Hauptwerk sets the switches of the console act at once: delays that a definition asks for are left out, and so are the wind model, the registration sequencer ("stepper") that Hauptwerk itself provides, and sliders that change the pitch or the tone of pipes
 * Does not work as a plugin in DAWs
 
 *Contributions to add the above or other features are welcome!*
