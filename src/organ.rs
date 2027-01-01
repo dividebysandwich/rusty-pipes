@@ -8,15 +8,18 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::SystemTime;
 
 use crate::wav::read_sample_info;
 use crate::wav_converter;
 use crate::wav_converter::SampleMetadata;
 
 use crate::console_graphics::ConsoleGraphics;
+use crate::organ_cache;
 use crate::organ_flac::{self, FlacSample};
 use crate::organ_grandorgue;
 use crate::organ_hauptwerk;
+use crate::organ_library;
 use crate::organ_switches::{Switch, SwitchLogic, find_knobs, find_shared_switches};
 use crate::switch_network::SwitchNetwork;
 
@@ -679,12 +682,13 @@ impl Organ {
             return Err(anyhow!("Unsupported organ file format: {:?}", path));
         };
 
+        let organ_id = &organ_library::register_organ(path);
         if compress_precache && !pre_cache {
             log::info!("[Organ] Compression is ignored, as pre-caching is off.");
         }
         if pre_cache && compress_precache {
             log::info!("[Organ] Pre-caching compressed samples. This may take a moment...");
-            organ.precache_compressed(target_sample_rate, &progress_tx);
+            organ.precache_compressed(organ_id, target_sample_rate, &progress_tx);
         } else if pre_cache {
             log::info!("[Organ] Pre-caching mode enabled. This may take a moment...");
 
@@ -697,6 +701,7 @@ impl Organ {
         } else {
             // Dynamically calculate frame count based on RAM budget
             organ.preload_attack_samples(
+                organ_id,
                 target_sample_rate,
                 progress_tx,
                 max_preload_ram_mb,
@@ -728,22 +733,6 @@ impl Organ {
                 bytes.into_iter().map(|b| b as char).collect()
             }
         }
-    }
-
-    /// Helper to get the cache directory for a specific organ
-    pub fn get_organ_cache_dir(organ_name: &str) -> Result<PathBuf> {
-        let settings_path = confy::get_configuration_file_path("rusty-pipes", "settings")?;
-
-        // Get the parent directory (e.g., .../Application Support/rusty-pipes/)
-        let config_dir = settings_path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("Could not get cache directory"))?;
-        // Append "cache/<OrganName>"
-        let organ_cache = config_dir.join("cache").join(organ_name);
-        if !organ_cache.exists() {
-            std::fs::create_dir_all(&organ_cache)?;
-        }
-        Ok(organ_cache)
     }
 
     pub fn try_infer_midi_note_from_filename(path_str: &str) -> Option<f32> {
@@ -804,34 +793,6 @@ impl Organ {
         });
 
         Ok(())
-    }
-
-    /// Helper to get the transient cache directory (~/.config/transientcache/)
-    fn get_transient_cache_path(&self) -> Result<PathBuf> {
-        let settings_path = confy::get_configuration_file_path("rusty-pipes", "settings")?;
-        let config_dir = settings_path
-            .parent()
-            .ok_or_else(|| anyhow!("Could not determine config directory"))?;
-
-        let cache_dir = config_dir.join("transientcache");
-        if !cache_dir.exists() {
-            fs::create_dir_all(&cache_dir)?;
-        }
-
-        // Sanitize organ name for filename
-        let safe_name: String = self
-            .name
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-
-        Ok(cache_dir.join(format!("{}.bin", safe_name)))
     }
 
     /// Tries to load the consolidated cache from disk.
@@ -1002,6 +963,7 @@ impl Organ {
         original_tuning: bool,
         sample_rate: u32,
         to_16bit: bool,
+        read_since: SystemTime,
         progress_tx: &Option<mpsc::Sender<(f32, String)>>,
     ) -> Result<()> {
         let file = fs::File::create(path)?;
@@ -1054,6 +1016,7 @@ impl Organ {
         }
 
         writer.flush()?;
+        organ_cache::set_made_time(writer.get_ref(), read_since);
         log::info!(
             "[Cache] Wrote {} samples to transient cache at {:?}",
             total_count,
@@ -1064,12 +1027,14 @@ impl Organ {
 
     fn preload_attack_samples(
         &mut self,
+        organ_id: &str,
         target_sample_rate: u32,
         progress_tx: Option<mpsc::Sender<(f32, String)>>,
         max_preload_ram_mb: usize,
         original_tuning: bool,
         convert_to_16bit: bool,
     ) -> Result<()> {
+        let read_since = SystemTime::now();
         log::info!(
             "[Cache] Calculating pre-load budget based on {} MB limit...",
             max_preload_ram_mb
@@ -1131,8 +1096,8 @@ impl Organ {
         }
 
         // Check transient cache first
-        let mut loaded_chunks: Option<HashMap<PathBuf, Arc<PreloadedSample>>> = None;
-        let cache_path_result = self.get_transient_cache_path();
+        let mut chunks_map: HashMap<PathBuf, Arc<PreloadedSample>> = HashMap::new();
+        let cache_path_result = organ_cache::prepare_preload_file(organ_id, &self.name);
 
         if let Ok(cache_path) = &cache_path_result {
             if cache_path.exists() {
@@ -1147,20 +1112,31 @@ impl Organ {
                     if let Some(tx) = &progress_tx {
                         let _ = tx.send((1.0, t!("gui.progress_cache_done").to_string()));
                     }
-                    loaded_chunks = Some(cached_data);
+                    chunks_map = cached_data;
                 }
             }
         }
 
-        // Cache miss, load wav files
-        let chunks_map = if let Some(map) = loaded_chunks {
-            map
-        } else {
+        // The cache may come from another organ, or have the paths from before the samples were
+        // moved. Those entries have to go first, the RAM is only enough for one set. The same goes
+        // for samples that were replaced.
+        let needed: HashSet<&PathBuf> = unique_paths.iter().collect();
+        chunks_map.retain(|path, _| {
+            let is_current = |cache: &PathBuf| organ_cache::is_up_to_date(cache, path);
+            needed.contains(path) && cache_path_result.as_ref().is_ok_and(is_current)
+        });
+
+        // Load the wav files that aren't in the cache
+        let missing: Vec<&PathBuf> = unique_paths
+            .iter()
+            .filter(|path| !chunks_map.contains_key(*path))
+            .collect();
+        if !missing.is_empty() {
             // Load them in parallel
             let loaded_count = AtomicUsize::new(0);
-            let map: HashMap<PathBuf, Arc<PreloadedSample>> = unique_paths
+            let new_chunks: HashMap<PathBuf, Arc<PreloadedSample>> = missing
                 .par_iter()
-                .filter_map(|path| {
+                .filter_map(|&path| {
                     // Load just the start using a helper from wav_converter
                     let sample = wav_converter::load_sample_head(
                         path,
@@ -1182,7 +1158,7 @@ impl Organ {
                             if let Some(tx) = &progress_tx {
                                 if current % 50 == 0 {
                                     let _ = tx.send((
-                                        current as f32 / total_files as f32,
+                                        current as f32 / missing.len() as f32,
                                         t!("gui.progress_load_transients").to_string(),
                                     ));
                                 }
@@ -1198,22 +1174,24 @@ impl Organ {
                 .collect();
 
             // Save to cache for next time
-            if let Ok(cache_path) = &cache_path_result {
-                if let Err(e) = self.save_transient_cache(
-                    cache_path,
-                    &map,
-                    frames_to_preload,
-                    original_tuning,
-                    target_sample_rate,
-                    convert_to_16bit,
-                    &progress_tx,
-                ) {
+            if !new_chunks.is_empty() {
+                chunks_map.extend(new_chunks);
+                if let Ok(cache_path) = &cache_path_result
+                    && let Err(e) = self.save_transient_cache(
+                        cache_path,
+                        &chunks_map,
+                        frames_to_preload,
+                        original_tuning,
+                        target_sample_rate,
+                        convert_to_16bit,
+                        read_since,
+                        &progress_tx,
+                    )
+                {
                     log::error!("Failed to save transient cache: {}", e);
                 }
             }
-
-            map
-        };
+        }
 
         // Assign the loaded chunks back to the pipes
         self.assign_preloaded_samples(&chunks_map);
@@ -1253,12 +1231,12 @@ impl Organ {
     /// Runs the pre-caching in parallel after the organ struct is built.
     fn precache_compressed(
         &mut self,
+        organ_id: &str,
         target_sample_rate: u32,
         progress_tx: &Option<mpsc::Sender<(f32, String)>>,
     ) {
         let paths: Vec<PathBuf> = self.get_all_unique_sample_paths().into_iter().collect();
-        let cache_path = self
-            .get_transient_cache_path()
+        let cache_path = organ_cache::prepare_preload_file(organ_id, &self.name)
             .map(|path| path.with_extension("flac.bin"))
             .inspect_err(|e| log::warn!("[Cache] No place for compressed samples: {}", e))
             .ok();

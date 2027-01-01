@@ -7,6 +7,7 @@ use std::fs::{self, canonicalize};
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::SystemTime;
 
 use crate::organ::{
     ChainFilter, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, CouplerKind,
@@ -14,6 +15,7 @@ use crate::organ::{
     Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop, StopRankLink, Tremulant,
     WindchestGroup, plan_perspectives,
 };
+use crate::organ_cache::{self, NewFile};
 use crate::organ_grandorgue_panels::{ConsoleRefs, ManualRefs, build_panels};
 use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
 use crate::wav_converter;
@@ -254,7 +256,7 @@ pub fn load_grandorgue_dir(
     let file_content = resolve_definition_content(file_bytes)?;
 
     let organ_name = get_organ_name(&logical_path);
-    let cache_path = Organ::get_organ_cache_dir(&organ_name)?;
+    let cache_path = organ_cache::prepare_sample_folder(path)?;
 
     // For standard files, the provisioner is a no-op (files exist)
     let file_provisioner = |_tasks: &HashSet<ConversionTask>| -> Result<()> { Ok(()) };
@@ -282,8 +284,13 @@ fn stays_inside(relative_path: &Path) -> bool {
 }
 
 /// Unpacks the image files of an archive next to its samples, keeping
-/// their folders. Files that are already there are left alone.
-fn extract_images(archive: &mut zip::ZipArchive<fs::File>, destination: &Path) {
+/// their folders. Files that are newer than the archive are left alone.
+fn extract_images(
+    archive: &mut zip::ZipArchive<fs::File>,
+    archive_path: &Path,
+    opened: SystemTime,
+    destination: &Path,
+) {
     const EXTENSIONS: [&str; 6] = ["png", "bmp", "jpg", "jpeg", "ico", "gif"];
     for index in 0..archive.len() {
         let Ok(mut file) = archive.by_index(index) else {
@@ -300,17 +307,19 @@ fn extract_images(archive: &mut zip::ZipArchive<fs::File>, destination: &Path) {
             continue;
         }
         let target = destination.join(&relative);
-        if target.exists() {
+        if organ_cache::is_up_to_date(&target, archive_path) {
             continue;
         }
         let written = target
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|_| fs::File::create(&target))
-            .and_then(|mut out| std::io::copy(&mut file, &mut out));
+            .and_then(|_| NewFile::create(&target, opened))
+            .and_then(|mut out| {
+                std::io::copy(&mut file, &mut out)?;
+                out.finish()
+            });
         if let Err(e) = written {
             log::warn!("Could not extract image {:?}: {}", relative, e);
-            let _ = fs::remove_file(&target);
         }
     }
 }
@@ -324,15 +333,11 @@ pub fn load_grandorgue_zip(
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
     perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
+    let opened = SystemTime::now();
     let zip_file = fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(zip_file)?;
 
     let organ_name = get_organ_name(zip_path);
-    let cache_path = Organ::get_organ_cache_dir(&organ_name)?;
-
-    // Create extraction root
-    let extracted_source_path = cache_path.join("extracted_source");
-    fs::create_dir_all(&extracted_source_path)?;
 
     // Find definition file
     let definition_filename = {
@@ -364,12 +369,18 @@ pub fn load_grandorgue_zip(
         resolve_definition_content(buffer)?
     };
 
+    // Create extraction root
+    let cache_path = organ_cache::prepare_sample_folder(zip_path)?;
+    let extracted_source_path = cache_path.join("extracted_source");
+    fs::create_dir_all(&extracted_source_path)?;
+
     // The pictures of the console are read straight from disk later on.
-    extract_images(&mut archive, &extracted_source_path);
+    extract_images(&mut archive, zip_path, opened, &extracted_source_path);
 
     // Prepare Closure
     // We clone the path so the closure owns its own copy, allowing the original to be moved later.
     let source_path_for_closure = extracted_source_path.clone();
+    let archive_path = zip_path.to_path_buf();
     let archive_mutex = Mutex::new(archive);
 
     let zip_provisioner = move |tasks: &HashSet<ConversionTask>| -> Result<()> {
@@ -391,7 +402,7 @@ pub fn load_grandorgue_zip(
             let dest_path = source_path_for_closure.join(&task.relative_path);
 
             // Skip if already extracted
-            if dest_path.exists() {
+            if organ_cache::is_up_to_date(&dest_path, &archive_path) {
                 continue;
             }
 
@@ -403,8 +414,9 @@ pub fn load_grandorgue_zip(
             let mut extracted = false;
             // Create a scope so 'file' is dropped immediately after use
             if let Ok(mut file) = archive.by_name(&entry_name) {
-                let mut out = fs::File::create(&dest_path)?;
+                let mut out = NewFile::create(&dest_path, opened)?;
                 std::io::copy(&mut file, &mut out)?;
+                out.finish()?;
                 extracted = true;
             }
 
@@ -419,9 +431,10 @@ pub fn load_grandorgue_zip(
                         .name()
                         .is_ok_and(|name| name.eq_ignore_ascii_case(&entry_name))
                     {
-                        let mut out = fs::File::create(&dest_path)?;
+                        let mut out = NewFile::create(&dest_path, opened)?;
                         // We use the same file handle we just checked
                         std::io::copy(&mut file, &mut out)?;
+                        out.finish()?;
                         extracted = true;
                         break;
                     }
@@ -2122,15 +2135,25 @@ mod path_tests {
 
         let out = dir.path().join("out");
         fs::create_dir_all(out.join("Images")).unwrap();
-        // A file that is already there is kept as it is.
+        // A file that was unpacked after the archive changed is kept as it is.
         fs::write(out.join("Images/stop.bmp"), "kept").unwrap();
         let mut archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
-        extract_images(&mut archive, &out);
+        extract_images(&mut archive, &zip_path, SystemTime::now(), &out);
 
         assert_eq!(fs::read_to_string(out.join("Images/Console/Back.PNG")).unwrap(), "picture");
         assert_eq!(fs::read_to_string(out.join("Images/stop.bmp")).unwrap(), "kept");
         assert!(!out.join("Pedal").exists());
         assert!(!out.join("organ.organ").exists());
+
+        // The archive was replaced
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        fs::copy(&zip_path, dir.path().join("new.orgue")).unwrap();
+        fs::rename(dir.path().join("new.orgue"), &zip_path).unwrap();
+        extract_images(&mut archive, &zip_path, SystemTime::now(), &out);
+        assert_eq!(
+            fs::read_to_string(out.join("Images/stop.bmp")).unwrap(),
+            "bitmap"
+        );
     }
 
     #[test]

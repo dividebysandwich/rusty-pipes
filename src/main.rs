@@ -48,6 +48,7 @@ mod midi_devices;
 mod midi_keyboards;
 mod midi_recorder;
 mod organ;
+mod organ_cache;
 mod organ_flac;
 mod organ_grandorgue;
 mod organ_grandorgue_panels;

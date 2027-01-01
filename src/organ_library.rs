@@ -8,6 +8,7 @@ use anyhow::Result;
 use crate::config::{
     MidiEventSpec, OrganLibrary, OrganProfile, load_organ_library, save_organ_library,
 };
+use crate::organ_cache::get_old_name;
 
 /// Held while the library file is read, changed and written.
 static LIBRARY_LOCK: Mutex<()> = Mutex::new(());
@@ -67,6 +68,16 @@ impl OrganLibrary {
         if let Some(organ) = self.organs.iter_mut().find(|o| o.id == id) {
             organ.activation_trigger = trigger;
         }
+    }
+
+    fn has_namesake(&self, id: &str, path: &Path) -> bool {
+        // Windows and macOS don't distinguish upper and lower case in file names
+        let name = get_old_name(path).to_lowercase();
+        let mut organs = self.organs.iter().chain(&self.removed);
+        organs.any(|o| {
+            let is_same = o.id == id || is_same_file(&o.path, path);
+            !is_same && get_old_name(&o.path).to_lowercase() == name
+        })
     }
 
     /// Libraries saved by older versions have no IDs.
@@ -183,17 +194,25 @@ pub fn update_organ_library<R>(change: impl FnOnce(&mut OrganLibrary) -> R) -> R
 
 /// Makes sure that an organ is in the saved library and returns its ID.
 pub fn register_organ(path: &Path) -> String {
-    let mut registered = None;
-    let result = update_organ_library(|library| registered = Some(library.register(path)));
-    if let Err(e) = result {
+    let registered = update_organ_library(|library| library.register(path)).or_else(|e| {
         log::error!("Failed to update the organ library: {}", e);
-    }
-    registered.unwrap_or_else(|| {
-        // The library can't be read, so any normal ID could belong to another organ
+        // The ID that was saved earlier, if there is one
+        let saved = load_organ_library()?.find(path).map(|o| o.id.clone());
+        saved.filter(|id| !id.is_empty()).ok_or(e)
+    });
+    registered.unwrap_or_else(|_| {
+        // A normal ID that isn't saved could also be given to another organ
         let mut hasher = DefaultHasher::new();
         path.hash(&mut hasher);
         format!("{}-{:016x}", make_id(&get_file_name(path)), hasher.finish())
     })
+}
+
+/// Whether the library has, or had, another organ whose definition file has the same name.
+/// Nothing is returned if the library can't be read.
+pub fn has_namesake(organ_id: &str, path: &Path) -> Option<bool> {
+    let library = load_organ_library().ok()?;
+    Some(library.has_namesake(organ_id, path))
 }
 
 #[cfg(test)]
@@ -287,6 +306,32 @@ mod tests {
         assert_eq!(library.register(&other), "test-grandorgue");
         assert_eq!(library.organs[0].path, dir.join("usb").join("Test.organ"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_organs_with_the_same_file_name() {
+        let mut library = OrganLibrary::default();
+        let first = Path::new("/a/Friesach.organ");
+        let second = Path::new("/b/friesach.Organ_Hauptwerk_xml");
+        let id = library.register(first);
+        library.register(Path::new("/a/Friesach (Demo).organ"));
+        assert!(!library.has_namesake(&id, first));
+        let second_id = library.register(second);
+        assert!(library.has_namesake(&id, first) && library.has_namesake(&second_id, second));
+        library.remove(&second_id);
+        assert!(library.has_namesake(&id, first));
+
+        // Both used the folder "X"
+        let mut library = OrganLibrary::default();
+        let id = library.register(Path::new("/a/X.Organ_Hauptwerk_xml"));
+        library.register(Path::new("/b/X.Organ_Hauptwerk_xml.xml"));
+        assert!(library.has_namesake(&id, Path::new("/a/X.Organ_Hauptwerk_xml")));
+
+        // Saved by an older version, without an ID
+        let mut library = OrganLibrary::default();
+        library.register(first);
+        library.organs[0].id.clear();
+        assert!(!library.has_namesake(&id, first));
     }
 
     #[test]
