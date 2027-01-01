@@ -112,6 +112,8 @@ Some sample sets contain the same pipes recorded from several positions (for exa
 
 Downloads are available here: [https://github.com/dividebysandwich/rusty-pipes/releases](https://github.com/dividebysandwich/rusty-pipes/releases)
 
+On Linux there is a Debian package, a Flatpak, a plain archive and an AppImage. The AppImage is a single file for any distribution: make it executable and start it. The Windows program runs without the Visual C++ redistributable.
+
 On Arch linux, just run ```yay -S rusty-pipes``` or ```paru -S rusty-pipes``` to install from the AUR.
 
 ## Manual and Documentation

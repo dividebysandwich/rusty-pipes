@@ -75,8 +75,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The oldest Ubuntu available, so that the binary also starts on
+          # distributions with an older C library.
           - TARGET: x86_64-unknown-linux-gnu 
-            OS: ubuntu-latest
+            OS: ubuntu-22.04
           - TARGET: x86_64-apple-darwin
             OS: macos-26-intel
           - TARGET: aarch64-apple-darwin
@@ -120,6 +122,9 @@ jobs:
           echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
           echo "CXXFLAGS=-I$SDK" >> $GITHUB_ENV
           echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $GITHUB_ENV
+          # Link the C runtime into the program, so that it runs without the
+          # Visual C++ redistributable being installed.
+          echo "RUSTFLAGS=-C target-feature=+crt-static" >> $GITHUB_ENV
 
       - name: Enable ASIO feature in Cargo.toml (Windows)
         if: runner.os == 'Windows'
@@ -267,6 +272,9 @@ jobs:
           echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
           echo "CXXFLAGS=-I$SDK" >> $GITHUB_ENV
           echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $GITHUB_ENV
+          # Link the C runtime into the program, so that it runs without the
+          # Visual C++ redistributable being installed.
+          echo "RUSTFLAGS=-C target-feature=+crt-static" >> $GITHUB_ENV
 
       - name: Enable ASIO feature in Cargo.toml
         shell: powershell
@@ -306,10 +314,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The oldest Ubuntu available, so that the package also installs
+          # on releases with an older C library.
           - ARCH: amd64
-            OS: ubuntu-latest
+            OS: ubuntu-22.04
           - ARCH: arm64
-            OS: ubuntu-24.04-arm
+            OS: ubuntu-22.04-arm
     runs-on: ${{ matrix.OS }}
     steps:
       - uses: actions/checkout@v4
@@ -340,9 +350,58 @@ jobs:
           name: result-deb-${{ matrix.ARCH }}
           path: target/debian/*.deb
 
+  build-appimage:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu available: an AppImage runs on distributions
+          # with the same or a newer C library than the one it was built on.
+          - ARCH: x86_64
+            OS: ubuntu-22.04
+          - ARCH: aarch64
+            OS: ubuntu-22.04-arm
+    runs-on: ${{ matrix.OS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpulse-dev
+
+      - name: Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ./target
+          key: appimage-cargo-registry-${{ matrix.ARCH }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build the binary
+        run: cargo build --release --verbose
+
+      - name: Build AppImage
+        run: |
+          if [[ $GITHUB_REF_TYPE =~ ^tag$ ]]; then
+            TAG=$GITHUB_REF_NAME
+          else
+            TAG=$GITHUB_SHA
+          fi
+          mkdir -p ./artifacts
+          ./tools/make-appimage.sh ./target/release/rusty-pipes ${{ matrix.ARCH }} \
+            ./artifacts/rusty-pipes-$TAG-${{ matrix.ARCH }}.AppImage
+          # It has to start on the machine it was built on, at least.
+          ./artifacts/rusty-pipes-$TAG-${{ matrix.ARCH }}.AppImage --appimage-extract-and-run --version
+
+      - name: Archive AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-appimage-${{ matrix.ARCH }}
+          path: ./artifacts/*.AppImage
+
   deploy:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [flatpak, build, build-deb, build-msi]
+    needs: [flatpak, build, build-deb, build-msi, build-appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -365,4 +424,5 @@ jobs:
             ./artifacts/*/*.zip
             ./artifacts/*/*.deb
             ./artifacts/*/*.msi
+            ./artifacts/*/*.AppImage
             ./*.flatpak
