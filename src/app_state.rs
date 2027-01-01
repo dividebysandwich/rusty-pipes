@@ -1299,11 +1299,7 @@ impl AppState {
             ..Default::default()
         };
         self.console.store(&self.organ, &mut settings);
-        std::thread::spawn(move || {
-            if let Err(e) = settings.save(&path) {
-                log::error!("Failed to save console settings to {:?}: {}", path, e);
-            }
-        });
+        settings.save_later(path);
     }
 
     /// Runs whatever is bound to a MIDI event. Returns true when the event
