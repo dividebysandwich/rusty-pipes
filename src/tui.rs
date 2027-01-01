@@ -524,9 +524,8 @@ pub fn run_tui_loop(
                                                         if let Some(id) = id {
                                                             let mut state =
                                                                 tui_state.app_state.lock().unwrap();
-                                                            let active = state
-                                                                .active_tremulants
-                                                                .contains(&id);
+                                                            let active =
+                                                                state.is_tremulant_shown(&id);
                                                             state.set_tremulant_active(
                                                                 id, !active, &audio_tx,
                                                             );
@@ -1097,7 +1096,7 @@ fn draw_tremulants_view(
     let items: Vec<ListItem> = trems
         .iter()
         .map(|trem| {
-            let active = app_state.active_tremulants.contains(&trem.id_str);
+            let active = app_state.is_tremulant_shown(&trem.id_str);
             let status = if active { "[ON] " } else { "[   ] " };
             let content = format!("{}{}", status, trem.name);
 

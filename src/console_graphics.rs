@@ -245,6 +245,7 @@ impl ConsoleGraphics {
                         ConsoleElement::Stop(i) => json!({"stop": i}),
                         ConsoleElement::Coupler(i) => json!({"coupler": i}),
                         ConsoleElement::Tremulant(id) => json!({"tremulant": id}),
+                        ConsoleElement::Switch(i) => json!({"switch": i}),
                     })
                     .collect::<Vec<_>>(),
             }),
@@ -320,6 +321,7 @@ pub struct PanelState {
     pub stops: BTreeSet<usize>,
     pub couplers: BTreeSet<usize>,
     pub tremulants: BTreeSet<String>,
+    pub switches: BTreeSet<usize>,
     pub capture_armed: bool,
     /// Keys held per manual.
     pub held: Vec<Vec<u8>>,
@@ -335,6 +337,7 @@ impl PanelState {
             ConsoleElement::Stop(i) => self.stops.contains(i),
             ConsoleElement::Coupler(i) => self.couplers.contains(i),
             ConsoleElement::Tremulant(id) => self.tremulants.contains(id),
+            ConsoleElement::Switch(i) => self.switches.contains(i),
         }
     }
 

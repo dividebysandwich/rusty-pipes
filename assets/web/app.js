@@ -862,6 +862,9 @@ function renderConsole() {
   generalItems.push(
     consoleButton(t("console_cancel"), false, () => consoleAction({ action: "cancel" }), "cancel")
   );
+  view.switches.forEach((s) => generalItems.push(
+    consoleButton(s.name, s.active, () => consoleAction({ action: "set_switch", index: s.index, on: !s.active }))
+  ));
   consoleGroup(top, t("console_generals"), generalItems);
   if (view.capture_armed) {
     const hint = document.createElement("p");
@@ -1105,7 +1108,7 @@ function panelText(text, origin) {
 
 // What the panels need from the console state.
 function panelStateOf(view) {
-  const st = { stops: new Set(), couplers: new Set(), tremulants: new Set(), armed: view.capture_armed, held: [], enclosures: [] };
+  const st = { stops: new Set(), couplers: new Set(), tremulants: new Set(), switches: new Set(view.engaged_switches), armed: view.capture_armed, held: [], enclosures: [] };
   view.manuals.forEach((m) => {
     m.stops.forEach((s) => s.active && st.stops.add(s.index));
     m.couplers.forEach((c) => c.active && st.couplers.add(c.index));
@@ -1120,6 +1123,7 @@ function panelStateOf(view) {
 function panelElementOn(element, st) {
   if (element.stop !== undefined) return st.stops.has(element.stop);
   if (element.coupler !== undefined) return st.couplers.has(element.coupler);
+  if (element.switch !== undefined) return st.switches.has(element.switch);
   return st.tremulants.has(element.tremulant);
 }
 
@@ -1159,6 +1163,7 @@ function panelButtonTap(button) {
       target.elements.forEach((e) => {
         if (e.stop !== undefined) actions.push({ action: "set_stop", index: e.stop, on });
         else if (e.coupler !== undefined) actions.push({ action: "set_coupler", index: e.coupler, on });
+        else if (e.switch !== undefined) actions.push({ action: "set_switch", index: e.switch, on });
         else if (st.tremulants.has(e.tremulant) !== on) actions.push({ action: "toggle_tremulant", id: e.tremulant });
       });
       return panelActions(actions);

@@ -748,6 +748,7 @@ fn build_console(
                 switch_ids: field(t, "ControllingSwitchID")
                     .map(|s| vec![s.to_string()])
                     .unwrap_or_default(),
+                ..Default::default()
             },
         );
     }

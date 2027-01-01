@@ -566,6 +566,9 @@ fn push_button_actions(button: &PanelButton, state: &PanelState, actions: &mut V
                             actions.push(ConsoleAction::ToggleTremulant { id: id.clone() });
                         }
                     }
+                    ConsoleElement::Switch(index) => {
+                        actions.push(ConsoleAction::SetSwitch { index: *index, on })
+                    }
                 }
             }
         }

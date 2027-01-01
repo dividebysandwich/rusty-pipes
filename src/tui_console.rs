@@ -39,6 +39,7 @@ enum Cell {
     Stop { index: usize, name: String, on: bool, bound: bool },
     Coupler { index: usize, name: String, on: bool, bound: bool },
     Tremulant { id: String, name: String, on: bool },
+    Switch { index: usize, name: String, on: bool },
     Combination { index: usize, name: String, bound: bool },
     Enclosure { index: usize, name: String, position: f32 },
     Perspective { index: usize, name: String, level: f32, loaded: bool, enabled: bool },
@@ -83,6 +84,11 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
         .collect();
 
     let mut extras: Vec<Cell> = view.generals.iter().map(combination_cell).collect();
+    extras.extend(view.switches.iter().map(|s| Cell::Switch {
+        index: s.index,
+        name: s.name.clone(),
+        on: s.active,
+    }));
     extras.extend(view.enclosures.iter().map(|e| Cell::Enclosure {
         index: e.index,
         name: e.name.clone(),
@@ -151,7 +157,7 @@ fn cell_line(cell: &Cell) -> Line<'static> {
                 style,
             ))
         }
-        Cell::Tremulant { name, on, .. } => {
+        Cell::Tremulant { name, on, .. } | Cell::Switch { name, on, .. } => {
             let style = if *on {
                 on_style(Color::Yellow)
             } else {
@@ -362,6 +368,10 @@ pub fn handle_key(
                 Cell::Stop { index, .. } => ConsoleAction::ToggleStop { index: *index },
                 Cell::Coupler { index, .. } => ConsoleAction::ToggleCoupler { index: *index },
                 Cell::Tremulant { id, .. } => ConsoleAction::ToggleTremulant { id: id.clone() },
+                Cell::Switch { index, on, .. } => ConsoleAction::SetSwitch {
+                    index: *index,
+                    on: !on,
+                },
                 Cell::Combination { index, .. } => ConsoleAction::Combination { index: *index },
                 Cell::Perspective { index, enabled, .. } => ConsoleAction::SetPerspectiveEnabled {
                     index: *index,
