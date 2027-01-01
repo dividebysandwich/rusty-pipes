@@ -149,6 +149,8 @@ pub struct WavSampleReader<R: Read + Seek> {
     fmt: WavFmt,
     data_chunk_size: u32,
     bytes_read: u32,
+    /// Raw bytes of the frames being converted by `read_stereo_frames`
+    scratch: Vec<u8>,
 }
 
 impl<R: Read + Seek> WavSampleReader<R> {
@@ -161,6 +163,7 @@ impl<R: Read + Seek> WavSampleReader<R> {
             fmt,
             data_chunk_size: data_size,
             bytes_read: 0,
+            scratch: Vec::new(),
         })
     }
 
@@ -172,6 +175,73 @@ impl<R: Read + Seek> WavSampleReader<R> {
     #[allow(dead_code)]
     pub fn channels(&self) -> u16 {
         self.fmt.num_channels
+    }
+
+    /// Reads whole frames as interleaved stereo into `out` and returns how
+    /// many were read (fewer than `out.len() / 2` only at the end of the
+    /// data). Mono is copied to both sides; of more than two channels only
+    /// the first two are used. The values are identical to what the
+    /// per-sample iterator yields, but this reads and converts a block at a
+    /// time, which is several times cheaper for the loader threads.
+    pub fn read_stereo_frames(&mut self, out: &mut [f32]) -> usize {
+        let channels = self.fmt.num_channels as usize;
+        let bytes_per_sample = (self.fmt.bits_per_sample / 8) as usize;
+        let is_float = self.fmt.audio_format != 1;
+        if channels == 0
+            || !matches!(self.fmt.bits_per_sample, 16 | 24 | 32)
+            || (is_float && self.fmt.bits_per_sample != 32)
+        {
+            return 0;
+        }
+        let bytes_per_frame = channels * bytes_per_sample;
+        let remaining = self.data_chunk_size.saturating_sub(self.bytes_read) as usize;
+        let wanted_frames = (out.len() / 2).min(remaining / bytes_per_frame);
+        if wanted_frames == 0 {
+            return 0;
+        }
+
+        let wanted_bytes = wanted_frames * bytes_per_frame;
+        if self.scratch.len() < wanted_bytes {
+            self.scratch.resize(wanted_bytes, 0);
+        }
+        let mut filled = 0;
+        while filled < wanted_bytes {
+            match self.reader.read(&mut self.scratch[filled..wanted_bytes]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        self.bytes_read += filled as u32;
+        let frames = filled / bytes_per_frame;
+
+        let bits = self.fmt.bits_per_sample;
+        let convert = |b: &[u8]| -> f32 {
+            match bits {
+                16 => i16::from_le_bytes([b[0], b[1]]) as f32 / I16_MAX_F,
+                24 => {
+                    let v = (b[0] as i32 | (b[1] as i32) << 8 | (b[2] as i32) << 16) << 8 >> 8;
+                    v as f32 / I24_MAX_F
+                }
+                _ if is_float => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / I32_MAX_F,
+            }
+        };
+        let raw = &self.scratch[..frames * bytes_per_frame];
+        for (frame, stereo) in raw
+            .chunks_exact(bytes_per_frame)
+            .zip(out.chunks_exact_mut(2))
+        {
+            let left = convert(frame);
+            stereo[0] = left;
+            stereo[1] = if channels == 1 {
+                left
+            } else {
+                convert(&frame[bytes_per_sample..])
+            };
+        }
+        frames
     }
 
     /// Reads a single 24-bit signed sample.
@@ -354,4 +424,63 @@ pub fn parse_cue_chunk(data: &[u8]) -> Vec<u32> {
 
     positions.sort();
     positions
+}
+
+#[cfg(test)]
+mod bulk_read_tests {
+    use super::*;
+    use crate::test_support::*;
+    use std::fs::File;
+    use std::io::BufReader;
+
+    fn open(path: &Path) -> (WavSampleReader<BufReader<File>>, usize) {
+        let mut reader = BufReader::new(File::open(path).unwrap());
+        let (fmt, _, start, size) = parse_wav_metadata(&mut reader, path).unwrap();
+        let channels = fmt.num_channels as usize;
+        (WavSampleReader::new(reader, fmt, start, size).unwrap(), channels)
+    }
+
+    #[test]
+    fn block_reads_match_the_sample_iterator() {
+        let dir = TempDir::new("wav");
+        for (channels, bits) in [(1u16, 16u16), (2, 16), (1, 24), (2, 24), (2, 32)] {
+            let path = dir.path().join(format!("{}_{}.wav", channels, bits));
+            let samples = sine(48000, channels, 311.0, 0.7, 5000, 3.0);
+            write_wav(
+                &path,
+                &WavSpec {
+                    sample_rate: 48000,
+                    channels,
+                    bits,
+                    samples: &samples,
+                    loop_points: None,
+                    cues: &[],
+                },
+            );
+
+            let (iter_reader, ch) = open(&path);
+            let one_by_one: Vec<f32> = iter_reader.collect();
+            let expected: Vec<f32> = one_by_one
+                .chunks_exact(ch)
+                .flat_map(|f| [f[0], f[1.min(ch - 1)]])
+                .collect();
+
+            // Uneven block sizes, including a seek back into the middle.
+            let (mut reader, _) = open(&path);
+            let mut got = Vec::new();
+            for block in [1usize, 700, 3, 2048, 4096] {
+                let mut buf = vec![0.0f32; block * 2];
+                let n = reader.read_stereo_frames(&mut buf);
+                got.extend_from_slice(&buf[..n * 2]);
+            }
+            assert_eq!(got, expected, "{} ch {} bit", channels, bits);
+            let mut buf = [0.0f32; 8];
+            assert_eq!(reader.read_stereo_frames(&mut buf), 0, "end of data");
+
+            reader.seek_to_frame(1234).unwrap();
+            let n = reader.read_stereo_frames(&mut buf);
+            assert_eq!(n, 4);
+            assert_eq!(&buf[..], &expected[1234 * 2..1238 * 2]);
+        }
+    }
 }

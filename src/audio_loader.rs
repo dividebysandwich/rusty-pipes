@@ -130,28 +130,26 @@ enum FillResult {
 enum FrameReader {
     Wav {
         reader: WavSampleReader<BufReader<File>>,
-        channels: usize,
     },
     Flac(FlacFrameReader),
 }
 
 impl FrameReader {
-    fn next_frame(&mut self) -> Option<[f32; 2]> {
+    /// Reads up to `out.len() / 2` stereo frames and returns how many.
+    fn read_stereo_frames(&mut self, out: &mut [f32]) -> usize {
         match self {
-            Self::Wav { reader, channels } => {
-                let left = reader.next()?;
-                let right = if *channels == 1 {
-                    left
-                } else {
-                    reader.next().unwrap_or(0.0)
-                };
-                // Only the first two channels are used
-                for _ in CHANNEL_COUNT..*channels {
-                    reader.next();
+            Self::Wav { reader, .. } => reader.read_stereo_frames(out),
+            Self::Flac(reader) => {
+                let mut frames = 0;
+                for stereo in out.chunks_exact_mut(CHANNEL_COUNT) {
+                    let Some(frame) = reader.next_frame() else {
+                        break;
+                    };
+                    stereo.copy_from_slice(&frame);
+                    frames += 1;
                 }
-                Some([left, right])
+                frames
             }
-            Self::Flac(reader) => reader.next_frame(),
         }
     }
 
@@ -210,7 +208,6 @@ impl SampleStream {
         let loop_range = valid_loop_range(find_loop_info(&chunks), fmt.frame_count(data_size));
         let reader = FrameReader::Wav {
             reader: WavSampleReader::new(reader, fmt, data_start, data_size)?,
-            channels: fmt.num_channels as usize,
         };
         Ok((reader, loop_range))
     }
@@ -226,7 +223,8 @@ impl SampleStream {
 
         let mut frames = [0.0f32; FRAMES_PER_READ * CHANNEL_COUNT];
         let mut frames_read = 0;
-        for frame in frames.chunks_exact_mut(CHANNEL_COUNT) {
+        while frames_read < FRAMES_PER_READ {
+            let mut wanted = FRAMES_PER_READ - frames_read;
             if let Some((loop_start, loop_end)) = self.loop_range {
                 if self.position >= loop_end {
                     if let Err(e) = self.reader.seek_to_frame(loop_start) {
@@ -235,14 +233,20 @@ impl SampleStream {
                     }
                     self.position = loop_start;
                 }
+                wanted = wanted.min(loop_end - self.position);
             }
 
-            let Some(next_frame) = self.reader.next_frame() else {
+            // Whole blocks at a time: converting sample by sample through
+            // the buffered reader costs several times more CPU.
+            let start = frames_read * CHANNEL_COUNT;
+            let got = self
+                .reader
+                .read_stereo_frames(&mut frames[start..start + wanted * CHANNEL_COUNT]);
+            if got == 0 {
                 break;
-            };
-            frame.copy_from_slice(&next_frame);
-            self.position += 1;
-            frames_read += 1;
+            }
+            self.position += got;
+            frames_read += got;
         }
 
         self.producer
