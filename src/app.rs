@@ -13,6 +13,8 @@ pub enum WsMessage {
     PresetsChanged,
     TremulantsChanged,
     AudioChanged,
+    /// Organ-mode console state changed (stops, couplers, enclosures, mode…).
+    ConsoleChanged,
     /// Instructs the web client to reload all state. Pushed by the server
     /// to every newly-connected WebSocket and on every mode change.
     Refetch,
@@ -112,6 +114,8 @@ pub enum TuiMessage {
     MidiProgress(f32, u32, u32),
     MidiSeekChannel(Sender<i32>),
     MidiSysEx(Vec<u8>),
+    /// A continuous controller moved. (controller, value, channel)
+    MidiControlChange(u8, u8, u8),
     ForceClose,
 }
 

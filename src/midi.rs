@@ -197,6 +197,10 @@ fn parse_and_send(message: &[u8], tui_tx: &Sender<TuiMessage>, channel: u8) {
                 let _ = tui_tx.send(TuiMessage::MidiLog(log_msg));
                 let _ = tui_tx.send(TuiMessage::MidiChannelNotesOff(channel));
                 let _ = tui_tx.send(TuiMessage::TuiAllNotesOff);
+            } else if message.len() > 2 {
+                let _ = tui_tx.send(TuiMessage::MidiControlChange(
+                    controller, message[2], channel,
+                ));
             }
         }
         _ => {}
@@ -476,7 +480,14 @@ pub fn play_midi_file(
                                         Instant::now(),
                                     ));
                                 }
-                                MidlyMidiMessage::Controller { controller, .. } => {
+                                MidlyMidiMessage::Controller { controller, value } => {
+                                    if controller.as_int() != 123 {
+                                        let _ = tui_tx.send(TuiMessage::MidiControlChange(
+                                            controller.as_int(),
+                                            value.as_int(),
+                                            channel_num,
+                                        ));
+                                    }
                                     // CC #123 is "All Notes Off"
                                     if controller.as_int() == 123 {
                                         let _ = tui_tx

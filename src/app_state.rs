@@ -6,6 +6,10 @@ use crate::{
     midi_control::{ControlAction, MidiControlMap},
     midi_recorder::MidiRecorder,
     organ::Organ,
+    console_state::{
+        ConsoleAction, ConsoleSettings, ConsoleState, ConsoleView, Registration, SavedRegistration,
+    },
+    organ::ConsoleElement,
     organ_state::{OrganState, SavedStop, start_organ_state_writer},
 };
 
@@ -31,6 +35,9 @@ pub const PRESET_FILE_NAME: &str = "rusty-pipes.presets.json";
 pub struct Preset {
     pub name: String,
     pub stop_channels: HashMap<usize, BTreeSet<u8>>,
+    /// The organ-mode registration at the time the preset was saved.
+    #[serde(default)]
+    pub console: Option<SavedRegistration>,
 }
 pub type PresetBank = [Option<Preset>; 12];
 pub type PresetConfig = HashMap<String, PresetBank>;
@@ -138,6 +145,16 @@ pub struct AppState {
     /// clients. None when no API server is running.
     pub ws_broadcaster: Option<broadcast::Sender<WsMessage>>,
 
+    /// True when the organ is played through its own manuals (organ mode)
+    /// instead of mapping stops to MIDI channels (direct mode).
+    pub organ_mode: bool,
+    /// Console state used in organ mode.
+    pub console: ConsoleState,
+    /// Where the console settings of this organ are kept (None: not saved).
+    console_settings_path: Option<PathBuf>,
+    /// Manual the computer keyboard plays in organ mode.
+    pub keyboard_manual: usize,
+
     /// ID of the organ in the library
     pub organ_id: String,
     /// Saves the registration in the background
@@ -189,6 +206,15 @@ fn format_mm_ss(total_seconds: u32) -> String {
     format!("{:02}:{:02}", minutes, seconds)
 }
 
+/// Adds or removes `value` from a set.
+fn set_member<T: Ord>(set: &mut BTreeSet<T>, value: T, on: bool) {
+    if on {
+        set.insert(value);
+    } else {
+        set.remove(&value);
+    }
+}
+
 impl AppState {
     pub fn new(
         organ: Arc<Organ>,
@@ -200,6 +226,11 @@ impl AppState {
         let presets = Self::load_presets(organ_id, &organ.name);
         let midi_control_map = MidiControlMap::load(organ_id, &organ.name);
         let organ_state_tx = start_organ_state_writer(OrganState::get_file_path(organ_id));
+        let console_settings_path = ConsoleSettings::file_path(organ_id);
+        let console_settings = ConsoleSettings::load(&console_settings_path);
+        let console = ConsoleState::new(&organ, &console_settings);
+        let organ_mode = console_settings.organ_mode && organ.has_console();
+        let keyboard_manual = organ.manuals.iter().position(|m| !m.is_pedal).unwrap_or(0);
         let mut midi_log = VecDeque::with_capacity(MIDI_LOG_CAPACITY);
         // Initialize with empty lines
         for _ in 0..MIDI_LOG_CAPACITY - 1 {
@@ -246,6 +277,10 @@ impl AppState {
             lcd_displays: Vec::new(),
             web_learn_session: None,
             ws_broadcaster: None,
+            organ_mode,
+            console,
+            console_settings_path: Some(console_settings_path),
+            keyboard_manual,
             organ_id: organ_id.to_string(),
             organ_state_tx,
         })
@@ -486,6 +521,292 @@ impl AppState {
         Ok(())
     }
 
+    // --- Organ mode ---
+
+    /// Tells the audio engine what the console wants to sound right now.
+    fn sync_console(&mut self, audio_tx: &Sender<AppMessage>) {
+        for change in self.console.sync(&self.organ) {
+            let Some(stop) = self.organ.stops.get(change.stop_index) else {
+                continue;
+            };
+            let msg = if change.on {
+                AppMessage::NoteOn(change.note, change.velocity, stop.name.clone())
+            } else {
+                AppMessage::NoteOff(change.note, stop.name.clone())
+            };
+            let _ = audio_tx.send(msg);
+        }
+    }
+
+    /// Sends the perspective levels and enclosure positions to the engine.
+    /// Needed once after the engine starts; later changes are sent as they happen.
+    pub fn init_console_audio(&self, audio_tx: &Sender<AppMessage>) {
+        for (i, level) in self.console.perspective_levels.iter().enumerate() {
+            let _ = audio_tx.send(AppMessage::SetPerspectiveLevel(i, *level));
+        }
+        for i in 0..self.organ.enclosures.len() {
+            let gain = self.console.enclosure_gain(&self.organ, i);
+            let _ = audio_tx.send(AppMessage::SetEnclosureLevel(i, gain));
+        }
+    }
+
+    /// Switches between organ mode and direct mode. All sounding notes are
+    /// released, since the two modes route keys differently.
+    pub fn set_organ_mode(&mut self, on: bool, audio_tx: &Sender<AppMessage>) {
+        let on = on && self.organ.has_console();
+        if on == self.organ_mode {
+            return;
+        }
+        let _ = audio_tx.send(AppMessage::AllNotesOff);
+        self.console.release_all_keys();
+        self.console.forget_sounding();
+        self.channel_active_notes.clear();
+        self.handle_tui_all_notes_off();
+        self.organ_mode = on;
+        self.add_midi_log(if on { "Organ mode" } else { "Direct mode" }.to_string());
+        self.save_console_settings();
+        self.ws_broadcast(WsMessage::ConsoleChanged);
+    }
+
+    /// What the user interfaces draw in organ mode.
+    pub fn console_view(&self) -> ConsoleView {
+        self.console
+            .view(&self.organ, self.organ_mode, &self.active_tremulants)
+    }
+
+    /// Applies one console action (from any UI, the web API or MIDI).
+    pub fn console_action(&mut self, action: ConsoleAction, audio_tx: &Sender<AppMessage>) {
+        match action {
+            ConsoleAction::SetStop { index, on } => self.set_console_stop(index, on),
+            ConsoleAction::ToggleStop { index } => {
+                let on = !self.console.engaged_stops.contains(&index);
+                self.set_console_stop(index, on);
+            }
+            ConsoleAction::SetCoupler { index, on } => self.set_console_coupler(index, on),
+            ConsoleAction::ToggleCoupler { index } => {
+                let on = !self.console.engaged_couplers.contains(&index);
+                self.set_console_coupler(index, on);
+            }
+            ConsoleAction::ToggleTremulant { id } => {
+                if self.organ.tremulants.contains_key(&id) {
+                    let on = !self.active_tremulants.contains(&id);
+                    self.set_tremulant_active(id, on, audio_tx);
+                }
+            }
+            ConsoleAction::Combination { index } => {
+                let Some(name) = self.organ.combinations.get(index).map(|c| c.name.clone()) else {
+                    return;
+                };
+                if self.console.capture_armed {
+                    let organ = Arc::clone(&self.organ);
+                    self.console.capture(&organ, index, &self.active_tremulants);
+                    self.console.capture_armed = false;
+                    self.add_midi_log(format!("Stored registration in '{}'", name));
+                } else {
+                    let mut registration = self.console.registration(&self.active_tremulants);
+                    for (element, on) in self.console.combination_elements(&self.organ, index) {
+                        match element {
+                            ConsoleElement::Stop(i) => set_member(&mut registration.stops, i, on),
+                            ConsoleElement::Coupler(i) => {
+                                set_member(&mut registration.couplers, i, on)
+                            }
+                            ConsoleElement::Tremulant(id) => {
+                                set_member(&mut registration.tremulants, id, on)
+                            }
+                        }
+                    }
+                    self.apply_registration(&registration, audio_tx);
+                    self.last_stop_change_name = name;
+                }
+            }
+            ConsoleAction::SetCapture { on } => self.console.capture_armed = on,
+            ConsoleAction::Cancel => {
+                let mut registration = Registration::default();
+                // Stops the definition keeps on (e.g. key action noise) stay on.
+                for (i, stop) in self.organ.stops.iter().enumerate() {
+                    if stop.default_engaged {
+                        registration.stops.insert(i);
+                    }
+                }
+                self.apply_registration(&registration, audio_tx);
+            }
+            ConsoleAction::SetEnclosure { index, position } => {
+                if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
+                    *slot = position.clamp(0.0, 1.0);
+                    let gain = self.console.enclosure_gain(&self.organ, index);
+                    let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
+                }
+            }
+            ConsoleAction::SetPerspectiveLevel { index, level } => {
+                if let Some(slot) = self.console.perspective_levels.get_mut(index) {
+                    *slot = level.clamp(0.0, 2.0);
+                    let _ = audio_tx.send(AppMessage::SetPerspectiveLevel(index, *slot));
+                }
+            }
+            ConsoleAction::SetPerspectiveEnabled { index, on } => {
+                if let Some(slot) = self.console.perspectives_enabled.get_mut(index) {
+                    *slot = on;
+                    // At least one perspective has to stay enabled.
+                    if !self.console.perspectives_enabled.iter().any(|e| *e) {
+                        self.console.perspectives_enabled[index] = true;
+                    }
+                }
+            }
+            ConsoleAction::SetManualChannel { index, channel } => {
+                if index < self.console.manual_channels.len() {
+                    self.console.release_manual(index);
+                    self.console.manual_channels[index] = channel.filter(|c| *c < 16);
+                }
+            }
+        }
+        self.sync_console(audio_tx);
+        self.save_console_settings();
+        self.refresh_lcds();
+        self.ws_broadcast(WsMessage::ConsoleChanged);
+    }
+
+    fn set_console_stop(&mut self, index: usize, on: bool) {
+        let Some(stop) = self.organ.stops.get(index) else {
+            return;
+        };
+        set_member(&mut self.console.engaged_stops, index, on);
+        self.last_stop_change_name = self.get_stop_activity_label(on) + &stop.name;
+    }
+
+    fn set_console_coupler(&mut self, index: usize, on: bool) {
+        let Some(coupler) = self.organ.couplers.get(index) else {
+            return;
+        };
+        set_member(&mut self.console.engaged_couplers, index, on);
+        self.last_stop_change_name = self.get_stop_activity_label(on) + &coupler.name;
+    }
+
+    /// Sets stops, couplers and tremulants to exactly the given registration.
+    fn apply_registration(&mut self, registration: &Registration, audio_tx: &Sender<AppMessage>) {
+        self.console.engaged_stops = registration
+            .stops
+            .iter()
+            .copied()
+            .filter(|&i| i < self.organ.stops.len())
+            .collect();
+        self.console.engaged_couplers = registration
+            .couplers
+            .iter()
+            .copied()
+            .filter(|&i| i < self.organ.couplers.len())
+            .collect();
+        let mut ids: Vec<String> = self.organ.tremulants.keys().cloned().collect();
+        ids.sort();
+        for id in ids {
+            let on = registration.tremulants.contains(&id);
+            if on != self.active_tremulants.contains(&id) {
+                self.set_tremulant_active(id, on, audio_tx);
+            }
+        }
+        self.sync_console(audio_tx);
+        self.save_console_settings();
+        self.ws_broadcast(WsMessage::ConsoleChanged);
+    }
+
+    fn console_saved_registration(&self) -> SavedRegistration {
+        SavedRegistration {
+            stops: self
+                .console
+                .engaged_stops
+                .iter()
+                .filter_map(|&i| self.organ.stops.get(i))
+                .map(|s| s.id_str.clone())
+                .collect(),
+            couplers: self
+                .console
+                .engaged_couplers
+                .iter()
+                .filter_map(|&i| self.organ.couplers.get(i))
+                .map(|c| c.id.clone())
+                .collect(),
+            tremulants: self.active_tremulants.iter().cloned().collect(),
+        }
+    }
+
+    fn registration_from_saved(&self, saved: &SavedRegistration) -> Registration {
+        Registration {
+            stops: self
+                .organ
+                .stops
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.default_engaged || saved.stops.contains(&s.id_str))
+                .map(|(i, _)| i)
+                .collect(),
+            couplers: self
+                .organ
+                .couplers
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| saved.couplers.contains(&c.id))
+                .map(|(i, _)| i)
+                .collect(),
+            tremulants: saved.tremulants.iter().cloned().collect(),
+        }
+    }
+
+    /// Expression and volume pedals (CC 11 and CC 7) move the swell box of
+    /// the manual their channel is assigned to, or the only box there is.
+    fn handle_control_change(
+        &mut self,
+        controller: u8,
+        value: u8,
+        channel: u8,
+        audio_tx: &Sender<AppMessage>,
+    ) {
+        if !self.organ_mode || !matches!(controller, 7 | 11) || self.organ.enclosures.is_empty() {
+            return;
+        }
+        let organ = Arc::clone(&self.organ);
+        let enclosure_of_manual = |manual: usize| -> Option<usize> {
+            organ.manuals.get(manual)?.division_indices.iter().find_map(|&d| {
+                organ.divisions.get(d)?.stop_indices.iter().find_map(|&s| {
+                    organ.stops[s]
+                        .effective_links()
+                        .iter()
+                        .find_map(|l| organ.ranks.get(&l.rank_id)?.enclosure)
+                })
+            })
+        };
+        let target = self
+            .console
+            .manuals_for_channel(channel)
+            .into_iter()
+            .find_map(enclosure_of_manual)
+            .or((organ.enclosures.len() == 1).then_some(0));
+        if let Some(index) = target {
+            let position = value as f32 / 127.0;
+            if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
+                *slot = position;
+                let gain = self.console.enclosure_gain(&organ, index);
+                let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
+                self.ws_broadcast(WsMessage::ConsoleChanged);
+            }
+        }
+    }
+
+    /// Saves the console settings of this organ in the background.
+    fn save_console_settings(&self) {
+        let Some(path) = self.console_settings_path.clone() else {
+            return;
+        };
+        let mut settings = ConsoleSettings {
+            organ_mode: self.organ_mode,
+            ..Default::default()
+        };
+        self.console.store(&self.organ, &mut settings);
+        std::thread::spawn(move || {
+            if let Err(e) = settings.save(&path) {
+                log::error!("Failed to save console settings to {:?}: {}", path, e);
+            }
+        });
+    }
+
     /// Processes an incoming TuiMessage, updates state, and sends AppMessages.
     /// This is the core message-handling logic for both UIs.
     pub fn handle_tui_message(
@@ -532,6 +853,13 @@ impl AppState {
                     .entry(channel)
                     .or_default()
                     .insert(note, vel);
+                if self.organ_mode {
+                    for manual in self.console.manuals_for_channel(channel) {
+                        self.console.key_down(manual, note, vel);
+                    }
+                    self.sync_console(audio_tx);
+                    return Ok(());
+                }
                 // Find all stops mapped to this channel and send AppMessage
                 for (stop_index, active_channels) in &self.stop_channels {
                     if active_channels.contains(&channel) {
@@ -577,6 +905,13 @@ impl AppState {
                 if let Some(notes) = self.channel_active_notes.get_mut(&channel) {
                     notes.remove(&note);
                 }
+                if self.organ_mode {
+                    for manual in self.console.manuals_for_channel(channel) {
+                        self.console.key_up(manual, note);
+                    }
+                    self.sync_console(audio_tx);
+                    return Ok(());
+                }
                 // Find all stops mapped to this channel and send AppMessage
                 for (stop_index, active_channels) in &self.stop_channels {
                     if active_channels.contains(&channel) {
@@ -614,6 +949,16 @@ impl AppState {
                         }
                     }
                 }
+            }
+            TuiMessage::MidiControlChange(controller, value, channel) => {
+                self.handle_control_change(controller, value, channel, audio_tx);
+            }
+            TuiMessage::MidiChannelNotesOff(channel) if self.organ_mode => {
+                self.channel_active_notes.remove(&channel);
+                for manual in self.console.manuals_for_channel(channel) {
+                    self.console.release_manual(manual);
+                }
+                self.sync_console(audio_tx);
             }
             TuiMessage::MidiChannelNotesOff(channel) => {
                 // Handle channel-specific all notes off
@@ -741,6 +1086,21 @@ impl AppState {
     /// Simulates a MIDI event from the computer keyboard on Channel 1 (Index 0).
     /// handles audio dispatching and visual state updates.
     pub fn handle_keyboard_note(&mut self, note: u8, velocity: u8, audio_tx: &Sender<AppMessage>) {
+        if self.organ_mode {
+            // The computer keyboard plays the selected manual.
+            let manual = self.keyboard_manual;
+            let channel = self.console.manual_channels.get(manual).copied().flatten().unwrap_or(0);
+            let now = Instant::now();
+            if velocity > 0 {
+                self.console.key_down(manual, note, velocity);
+                self.handle_tui_note_on(note, channel, now);
+            } else {
+                self.console.key_up(manual, note);
+                self.handle_tui_note_off(note, channel, now);
+            }
+            self.sync_console(audio_tx);
+            return;
+        }
         let channel = 0; // Computer keyboard mimics MIDI Channel 1
         let now = Instant::now();
         let note_name = crate::midi::midi_note_to_name(note); // Ensure this helper is public in midi.rs
@@ -985,6 +1345,7 @@ impl AppState {
         let new_preset = Preset {
             name: name.clone(),
             stop_channels: self.stop_channels.clone(),
+            console: self.organ.has_console().then(|| self.console_saved_registration()),
         };
         self.presets[slot] = Some(new_preset);
 
@@ -1002,6 +1363,28 @@ impl AppState {
     /// Only releases notes if their controlling MIDI channel is no longer mapped to the stop.
     pub fn recall_preset(&mut self, slot: usize, audio_tx: &Sender<AppMessage>) -> Result<()> {
         if slot >= 12 {
+            return Ok(());
+        }
+        if self.organ_mode {
+            // In organ mode a preset recalls the console registration it was
+            // saved with; the channel mapping of direct mode is left alone.
+            let Some(preset) = self.presets[slot].clone() else {
+                self.add_midi_log(format!("No preset found in slot F{}", slot + 1));
+                return Ok(());
+            };
+            let Some(saved) = preset.console else {
+                self.add_midi_log(format!(
+                    "Preset F{} has no organ-mode registration",
+                    slot + 1
+                ));
+                return Ok(());
+            };
+            let registration = self.registration_from_saved(&saved);
+            self.apply_registration(&registration, audio_tx);
+            self.last_recalled_preset_name = format!("F{}: {}", slot + 1, preset.name);
+            self.last_recalled_preset_slot = Some(slot + 1);
+            self.add_midi_log(format!("Recalled preset F{}", slot + 1));
+            self.ws_broadcast(WsMessage::PresetsChanged);
             return Ok(());
         }
         if let Some(preset_data) = &self.presets[slot] {
@@ -1135,6 +1518,7 @@ mod tests {
         state.midi_control_map = MidiControlMap::new();
         state.presets = Default::default();
         state.organ_state_tx = mpsc::channel().0;
+        state.console_settings_path = None;
         let (tx, rx) = mpsc::channel();
         (dir, state, rx, tx)
     }
@@ -1221,6 +1605,7 @@ mod tests {
         state.presets[2] = Some(Preset {
             name: "Flutes".to_string(),
             stop_channels: map,
+            console: None,
         });
 
         state.toggle_stop_channel(0, 0, &tx).unwrap();
@@ -1262,6 +1647,7 @@ mod tests {
         bank[0] = Some(Preset {
             name: "Tutti".to_string(),
             stop_channels: map,
+            console: None,
         });
         let mut config: PresetConfig = HashMap::new();
         config.insert("Organ".to_string(), bank);
@@ -1271,5 +1657,228 @@ mod tests {
         assert_eq!(p.name, "Tutti");
         assert_eq!(p.stop_channels[&3], BTreeSet::from([0u8, 9]));
         assert!(back["Organ"][1].is_none());
+    }
+
+    // --- Organ mode ---
+
+    /// The fixture organ with a console: manual 0 (channel 1) plays Stop A,
+    /// manual 1 (channel 2) plays Stop B, and a coupler adds B to manual 0.
+    fn console_setup() -> (TempDir, AppState, mpsc::Receiver<AppMessage>, Sender<AppMessage>) {
+        use crate::organ::{Combination, CombinationKind, Coupler, Division, Enclosure, Manual};
+        let dir = TempDir::new("console");
+        let mut organ = build_fixture_organ(dir.path(), FixtureMode::Streaming);
+        for (i, name) in ["Great", "Swell"].iter().enumerate() {
+            organ.manuals.push(Manual {
+                id: i.to_string(),
+                name: name.to_string(),
+                short_name: name.to_string(),
+                first_midi_note: 36,
+                key_count: 61,
+                division_indices: vec![i],
+                midi_channel_hint: Some(i as u8),
+                ..Default::default()
+            });
+            organ.divisions.push(Division {
+                id: i.to_string(),
+                name: name.to_string(),
+                stop_indices: vec![i],
+                tremulant_ids: Vec::new(),
+            });
+        }
+        organ.couplers.push(Coupler {
+            id: "c1".into(),
+            name: "Swell / Great".into(),
+            source_manual: 0,
+            dest_division: 1,
+            ..Default::default()
+        });
+        organ.enclosures.push(Enclosure {
+            id: "e1".into(),
+            name: "Swell box".into(),
+            min_level: 0.5,
+        });
+        organ.ranks.get_mut("002").unwrap().enclosure = Some(0);
+        organ.combinations.push(Combination {
+            id: "g1".into(),
+            name: "Tutti".into(),
+            kind: CombinationKind::General,
+            elements: vec![
+                (ConsoleElement::Stop(0), true),
+                (ConsoleElement::Stop(1), true),
+                (ConsoleElement::Coupler(0), true),
+                (ConsoleElement::Tremulant("001".into()), true),
+            ],
+        });
+        let mut state =
+            AppState::new(Arc::new(organ), "test-console", 0.5, 64, KeyboardLayout::Qwerty)
+                .unwrap();
+        state.midi_control_map = MidiControlMap::new();
+        state.presets = Default::default();
+        state.organ_state_tx = mpsc::channel().0;
+        state.console_settings_path = None;
+        state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
+        state.organ_mode = false;
+        let (tx, rx) = mpsc::channel();
+        (dir, state, rx, tx)
+    }
+
+    fn note_on(state: &mut AppState, tx: &Sender<AppMessage>, note: u8, channel: u8) {
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOn(note, 100, channel), tx)
+            .unwrap();
+    }
+
+    fn note_off(state: &mut AppState, tx: &Sender<AppMessage>, note: u8, channel: u8) {
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOff(note, channel), tx)
+            .unwrap();
+    }
+
+    #[test]
+    fn organ_mode_routes_channels_to_manuals() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        assert!(state.organ_mode);
+        assert_eq!(drain(&rx), ["AllNotesOff"]);
+
+        // The direct-mode channel mapping is ignored in organ mode.
+        state.stop_channels.entry(1).or_default().insert(0);
+        note_on(&mut state, &tx, 60, 0);
+        assert!(drain(&rx).is_empty(), "no stop drawn yet");
+
+        state.console_action(ConsoleAction::ToggleStop { index: 0 }, &tx);
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
+        assert!(drain(&rx).is_empty(), "Swell stop does not sound on the Great");
+        state.console_action(ConsoleAction::ToggleCoupler { index: 0 }, &tx);
+        assert_eq!(drain(&rx), ["on 60 Stop B"]);
+
+        note_on(&mut state, &tx, 60, 1); // same pipe from its own manual
+        assert!(drain(&rx).is_empty());
+        note_off(&mut state, &tx, 60, 0);
+        assert_eq!(drain(&rx), ["off 60 Stop A"]);
+        note_off(&mut state, &tx, 60, 1);
+        assert_eq!(drain(&rx), ["off 60 Stop B"]);
+    }
+
+    #[test]
+    fn switching_mode_releases_everything() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
+        note_on(&mut state, &tx, 62, 0);
+        drain(&rx);
+
+        state.set_organ_mode(false, &tx);
+        assert_eq!(drain(&rx), ["AllNotesOff"]);
+        assert!(!state.organ_mode);
+        // Back in direct mode the channel mapping decides again.
+        state.toggle_stop_channel(1, 0, &tx).unwrap();
+        note_on(&mut state, &tx, 62, 0);
+        assert_eq!(drain(&rx), ["on 62 Stop B"]);
+
+        // An organ without console data cannot enter organ mode.
+        let (_d2, mut plain, _rx2, tx2) = setup();
+        plain.set_organ_mode(true, &tx2);
+        assert!(!plain.organ_mode);
+        assert!(!plain.console_view().available);
+    }
+
+    #[test]
+    fn combinations_cancel_and_capture() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        note_on(&mut state, &tx, 64, 0);
+        drain(&rx);
+
+        state.console_action(ConsoleAction::Combination { index: 0 }, &tx);
+        assert_eq!(
+            drain(&rx),
+            [
+                "SetTremulantActive(\"001\", true)",
+                "on 64 Stop A",
+                "on 64 Stop B"
+            ]
+        );
+        assert!(state.active_tremulants.contains("001"));
+
+        state.console_action(ConsoleAction::Cancel, &tx);
+        assert_eq!(
+            drain(&rx),
+            [
+                "SetTremulantActive(\"001\", false)",
+                "off 64 Stop A",
+                "off 64 Stop B"
+            ]
+        );
+
+        // Store "Stop B only" into the combination and recall it.
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
+        state.console_action(ConsoleAction::SetCapture { on: true }, &tx);
+        state.console_action(ConsoleAction::Combination { index: 0 }, &tx);
+        assert!(!state.console.capture_armed);
+        state.console_action(ConsoleAction::Cancel, &tx);
+        state.console_action(ConsoleAction::Combination { index: 0 }, &tx);
+        assert_eq!(state.console.engaged_stops, BTreeSet::from([1]));
+        assert!(state.console.engaged_couplers.is_empty());
+    }
+
+    #[test]
+    fn enclosures_perspectives_and_channels() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        drain(&rx);
+
+        state.console_action(ConsoleAction::SetEnclosure { index: 0, position: 0.0 }, &tx);
+        assert_eq!(drain(&rx), ["SetEnclosureLevel(0, 0.5)"]);
+        // An expression pedal on the Swell's channel moves its box.
+        state
+            .handle_tui_message(TuiMessage::MidiControlChange(11, 127, 1), &tx)
+            .unwrap();
+        assert_eq!(drain(&rx), ["SetEnclosureLevel(0, 1.0)"]);
+        assert_eq!(state.console_view().enclosures[0].position, 1.0);
+
+        // Moving a manual to another channel.
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
+        state.console_action(
+            ConsoleAction::SetManualChannel { index: 0, channel: Some(5) },
+            &tx,
+        );
+        note_on(&mut state, &tx, 60, 0);
+        assert!(drain(&rx).is_empty());
+        note_on(&mut state, &tx, 60, 5);
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+    }
+
+    #[test]
+    fn presets_carry_the_organ_registration() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
+        state.console_action(ConsoleAction::SetCoupler { index: 0, on: true }, &tx);
+        // Build the preset by hand: `save_preset` would write the user's preset file.
+        state.presets[0] = Some(Preset {
+            name: "Swell coupled".into(),
+            stop_channels: HashMap::new(),
+            console: Some(state.console_saved_registration()),
+        });
+        state.console_action(ConsoleAction::Cancel, &tx);
+        note_on(&mut state, &tx, 67, 0);
+        drain(&rx);
+
+        state.recall_preset(0, &tx).unwrap();
+        assert_eq!(drain(&rx), ["on 67 Stop B"]);
+        assert_eq!(state.console.engaged_couplers, BTreeSet::from([0]));
+
+        // A preset from before 2.0 has no registration and changes nothing.
+        state.presets[1] = Some(Preset {
+            name: "Old".into(),
+            stop_channels: HashMap::new(),
+            console: None,
+        });
+        state.recall_preset(1, &tx).unwrap();
+        assert!(drain(&rx).is_empty());
+        let old: Preset = serde_json::from_str(r#"{"name":"x","stop_channels":{}}"#).unwrap();
+        assert!(old.console.is_none());
     }
 }

@@ -27,6 +27,7 @@ mod audio_recorder;
 #[cfg(test)]
 mod audio_tests;
 mod config;
+mod console_state;
 mod gui;
 mod gui_config;
 mod gui_filepicker;
@@ -535,6 +536,14 @@ fn main() -> Result<()> {
 
             // We need to move the config and is_finished Arc into the loading thread
             let load_config = config.clone();
+            // Which perspectives to load was chosen in organ mode the last
+            // time this organ was used.
+            let load_perspectives = console_state::ConsoleSettings::load(
+                &console_state::ConsoleSettings::file_path(&organ_library::register_organ(
+                    &config.organ_file,
+                )),
+            )
+            .perspective_selection();
             let is_finished_clone = Arc::clone(&is_finished);
 
             // This Arc<Mutex<...>> will hold the result from the loading thread
@@ -555,7 +564,7 @@ fn main() -> Result<()> {
                     load_config.sample_rate,
                     Some(organ_progress_tx),
                     (load_config.max_ram_gb * 1024.0) as usize,
-                    &organ::PerspectiveSelection::Primary,
+                    &load_perspectives,
                 );
 
                 log::info!("[LoadingThread] Finished.");
@@ -618,6 +627,14 @@ fn main() -> Result<()> {
             }
 
             let load_config = config.clone();
+            // Which perspectives to load was chosen in organ mode the last
+            // time this organ was used.
+            let load_perspectives = console_state::ConsoleSettings::load(
+                &console_state::ConsoleSettings::file_path(&organ_library::register_organ(
+                    &config.organ_file,
+                )),
+            )
+            .perspective_selection();
 
             // Result container for the background thread
             let organ_result_arc = Arc::new(Mutex::new(None));
@@ -634,7 +651,7 @@ fn main() -> Result<()> {
                     load_config.sample_rate,
                     Some(organ_progress_tx),
                     (load_config.max_ram_gb * 1024.0) as usize,
-                    &organ::PerspectiveSelection::Primary,
+                    &load_perspectives,
                 );
                 *organ_result_clone.lock().unwrap() = Some(load_result);
             });
@@ -729,6 +746,7 @@ fn main() -> Result<()> {
         app_state.lock().unwrap().ws_broadcaster = Some(ws_broadcaster.clone());
 
         app_state.lock().unwrap().restore_organ_state(&audio_tx)?;
+        app_state.lock().unwrap().init_console_audio(&audio_tx);
 
         // --- Initialize MIDI Output & LCDs ---
         {
