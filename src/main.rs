@@ -60,6 +60,7 @@ mod organ_pallets;
 mod organ_state;
 mod organ_switches;
 mod switch_network;
+mod temperament;
 #[cfg(test)]
 mod test_support;
 mod tui;
@@ -133,6 +134,11 @@ struct Args {
     /// Preserve original (de)tuning of recorded samples up to +/- 20 cents to preserve organ character
     #[arg(long)]
     original_tuning: Option<bool>,
+
+    /// Temperament for organs that are not played in their original tuning
+    /// (equal, werckmeister3, kirnberger3, vallotti, young, kellner, meantone6, meantone4, pythagorean)
+    #[arg(long, value_name = "NAME")]
+    temperament: Option<String>,
 
     /// List all available MIDI input devices and exit
     #[arg(long)]
@@ -308,6 +314,13 @@ fn main() -> Result<()> {
     if let Some(o) = args.original_tuning {
         settings.original_tuning = o;
     }
+    if let Some(name) = args.temperament {
+        if temperament::offsets(&name).is_some() {
+            settings.temperament = name;
+        } else {
+            log::warn!("Unknown temperament '{}'", name);
+        }
+    }
     if let Some(d) = args.audio_device {
         settings.audio_device_name = Some(d);
     }
@@ -380,6 +393,7 @@ fn main() -> Result<()> {
             compress_precache: settings.compress_precache,
             convert_to_16bit: settings.convert_to_16bit,
             original_tuning: settings.original_tuning,
+            temperament: settings.temperament.clone(),
             midi_devices: settings.midi_devices.clone(),
             gain: settings.gain,
             polyphony: settings.polyphony,
@@ -474,6 +488,7 @@ fn main() -> Result<()> {
         compress_precache: config.compress_precache,
         convert_to_16bit: config.convert_to_16bit,
         original_tuning: config.original_tuning,
+        temperament: config.temperament.clone(),
         // Includes devices that aren't connected right now, so they aren't forgotten
         midi_devices: config.midi_devices.clone(),
         gain: config.gain,
@@ -608,7 +623,9 @@ fn main() -> Result<()> {
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("Loading thread did not produce an organ"))?;
 
-            organ = Arc::new(organ_result?);
+            let mut loaded = organ_result?;
+            loaded.apply_temperament(&config.temperament);
+            organ = Arc::new(loaded);
         } else {
             // --- TUI Loading ---
             log::info!("Starting TUI loading process...");
@@ -702,7 +719,9 @@ fn main() -> Result<()> {
                 thread::sleep(Duration::from_millis(50));
             };
 
-            organ = Arc::new(organ_result?);
+            let mut loaded = organ_result?;
+            loaded.apply_temperament(&config.temperament);
+            organ = Arc::new(loaded);
         }
 
         if tui_mode {

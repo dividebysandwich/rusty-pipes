@@ -1454,6 +1454,9 @@ struct ConfigAudioSettingsRequest {
     compress_precache: Option<bool>,
     convert_to_16bit: Option<bool>,
     original_tuning: Option<bool>,
+    /// One of equal, werckmeister3, kirnberger3, vallotti, young, kellner,
+    /// meantone6, meantone4 and pythagorean.
+    temperament: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1785,6 +1788,11 @@ async fn config_set_audio_settings(
     }
     if let Some(v) = body.original_tuning {
         st.original_tuning = v;
+    }
+    if let Some(name) = &body.temperament {
+        if crate::temperament::offsets(name).is_some() {
+            st.temperament = name.clone();
+        }
     }
     s.revision = s.revision.wrapping_add(1);
     drop(s);

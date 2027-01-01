@@ -152,9 +152,19 @@ fn get_item_display(idx: usize, state: &ConfigState) -> String {
             val = bool_to_str(settings.convert_to_16bit)
         )
         .to_string(),
-        SettingRow::OriginalTuning => t!(
+        // Either the original tuning or one of the temperaments
+        SettingRow::OriginalTuning if settings.original_tuning => t!(
             "tui_config.fmt_tuning",
             val = bool_to_str(settings.original_tuning)
+        )
+        .to_string(),
+        SettingRow::OriginalTuning => t!(
+            "tui_config.fmt_tuning",
+            val = format!(
+                "{} ({})",
+                bool_to_str(false),
+                crate::temperament::title(&settings.temperament)
+            )
         )
         .to_string(),
         SettingRow::LcdConfiguration => t!(
@@ -417,8 +427,19 @@ pub fn run_config_ui(
                                             !state.config_state.settings.convert_to_16bit
                                     }
                                     SettingRow::OriginalTuning => {
-                                        state.config_state.settings.original_tuning =
-                                            !state.config_state.settings.original_tuning
+                                        // The original tuning, then each of the
+                                        // temperaments, then the original again
+                                        let settings = &mut state.config_state.settings;
+                                        let next = crate::temperament::next(&settings.temperament);
+                                        if settings.original_tuning {
+                                            settings.original_tuning = false;
+                                            settings.temperament =
+                                                crate::temperament::EQUAL.to_string();
+                                        } else if next == crate::temperament::EQUAL {
+                                            settings.original_tuning = true;
+                                        } else {
+                                            settings.temperament = next.to_string();
+                                        }
                                     }
                                     SettingRow::LcdConfiguration => {
                                         state.mode = ConfigMode::LcdConfig;
@@ -440,6 +461,7 @@ pub fn run_config_ui(
                                                 compress_precache: s.compress_precache,
                                                 convert_to_16bit: s.convert_to_16bit,
                                                 original_tuning: s.original_tuning,
+                                                temperament: s.temperament.clone(),
                                                 midi_file: state.config_state.midi_file.clone(),
                                                 midi_devices: s.midi_devices.clone(),
                                                 gain: s.gain,

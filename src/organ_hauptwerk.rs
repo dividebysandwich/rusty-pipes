@@ -187,14 +187,12 @@ impl XmlPipe {
     /// The part of its frequency that the pipe has to be raised by to be in
     /// tune in equal temperament, if its sample has the frequency `sample_hz`
     /// as it is played. On top of that comes the little error that the
-    /// definition asks for. Nothing if the pipe has no pitch, or if that is
+    /// definition asks for. `None` if the pipe has no pitch, or if that is
     /// so far away that something must be wrong.
-    fn tempering(&self, sample_hz: f32, base_hz: f32) -> f32 {
-        let Some(tempered) = self.tempered_frequency(base_hz) else {
-            return 0.0;
-        };
+    fn tempering(&self, sample_hz: f32, base_hz: f32) -> Option<f32> {
+        let tempered = self.tempered_frequency(base_hz)?;
         let raise = tempered / sample_hz * (1.0 + self.tuning_error(tempered)) - 1.0;
-        if raise.is_finite() && raise.abs() < MAX_TEMPERING { raise } else { 0.0 }
+        (raise.is_finite() && raise.abs() < MAX_TEMPERING).then_some(raise)
     }
 
     /// The part of its frequency `hz` that the pipe is out of tune by. It is
@@ -2171,7 +2169,7 @@ fn load_hauptwerk_with_cache(
                 let played_hz = sample_hz * 2f32.powf(final_pitch_tuning_cents / 1200.0);
                 pipe_info.tempering(played_hz, tempered_base_hz)
             }
-            _ => 0.0,
+            _ => None,
         };
 
         let attack_path_str = format!(
@@ -2296,7 +2294,8 @@ fn load_hauptwerk_with_cache(
                     .map(|boxes| boxes.as_slice().into())
                     .unwrap_or_default(),
                 voicing: crate::organ::PipeVoicing {
-                    detune,
+                    detune: detune.unwrap_or(0.0),
+                    tempered_note: detune.map(|_| pipe_info.midi_note),
                     ..Default::default()
                 },
                 releases,
@@ -3017,17 +3016,17 @@ mod tests {
             ..Default::default()
         };
         // A sample of 436 Hz for the A of an organ at 435 Hz is a little too high
-        let raise = pipe("8", "0").tempering(436.0, 435.0);
+        let raise = pipe("8", "0").tempering(436.0, 435.0).unwrap();
         assert!((raise - (435.0 / 436.0 - 1.0)).abs() < 1e-6, "{}", raise);
         // A stop of 4 feet sounds an octave higher
-        assert!(pipe("16", "0").tempering(870.0, 435.0).abs() < 1e-6);
+        assert!(pipe("16", "0").tempering(870.0, 435.0).unwrap().abs() < 1e-6);
         // With the error that the definition asks for it is near that, not on it
-        let with_error = pipe("8", "3").tempering(436.0, 435.0);
+        let with_error = pipe("8", "3").tempering(436.0, 435.0).unwrap();
         let cents = 1200.0 * ((1.0 + with_error) / (1.0 + raise)).log2();
         assert!(cents != 0.0 && cents.abs() <= 3.0, "{}", cents);
         // A noise has no pitch, and a sample that is far off is left alone
-        assert_eq!(pipe("", "3").tempering(436.0, 435.0), 0.0);
-        assert_eq!(pipe("8", "0").tempering(300.0, 435.0), 0.0);
+        assert_eq!(pipe("", "3").tempering(436.0, 435.0), None);
+        assert_eq!(pipe("8", "0").tempering(300.0, 435.0), None);
     }
 
     #[test]

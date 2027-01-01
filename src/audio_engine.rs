@@ -573,7 +573,7 @@ impl AudioEngine {
                 (tuned(pipe_pitch_prev), tuned(pipe_pitch))
             });
             // No pipe is tuned perfectly
-            let out_of_tune = 1.0 + voice.detune.clamp(-0.1, 0.1);
+            let out_of_tune = 1.0 + voice.detune.clamp(-0.15, 0.15);
             let (tuned_start, tuned_end) = (tuned_start * out_of_tune, tuned_end * out_of_tune);
             // Weak wind makes the pipe softer, lower and duller
             let blown_at = |pressures: &[f32], flow: f32| {

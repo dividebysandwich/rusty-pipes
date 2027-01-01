@@ -170,6 +170,8 @@ config:
   chk_compress: "Lossless compression"
   chk_convert: "Convert to 16-bit"
   chk_tuning: "Use Original Tuning"
+  temperament: "Temperament"
+  tooltip_temperament: "The temperament that the organ is tuned to when it doesn't keep its original tuning. Only Hauptwerk sample sets whose definition gives the pitch of each sample can be tuned this way."
   
   # Buttons / Status
   btn_browse: "Browse..."

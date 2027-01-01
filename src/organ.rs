@@ -283,6 +283,9 @@ pub struct PipeVoicing {
     /// The part of its frequency that the pipe is out of tune by, as no organ
     /// is tuned perfectly.
     pub detune: f32,
+    /// The note of its key, if the pipe is tuned to a temperament. A pipe
+    /// that sounds an overtone of its key is tuned pure to that key.
+    pub tempered_note: Option<u8>,
     /// What the pipe takes from the wind of `Organ::wind`, and what it sounds
     /// like when that gets weak.
     pub wind: Option<crate::wind::PipeWind>,
@@ -691,6 +694,28 @@ impl Organ {
 
     /// True when the definition carried enough information to play the
     /// organ through its own manuals (organ mode).
+    /// Retunes the pipes that are in equal temperament to another one.
+    /// Those that keep the tuning of their recording are left alone.
+    pub fn apply_temperament(&mut self, name: &str) {
+        let Some(offsets) = crate::temperament::offsets(name) else {
+            log::warn!("Unknown temperament '{}'", name);
+            return;
+        };
+        if name == crate::temperament::EQUAL {
+            return;
+        }
+        let pipes = self.ranks.values_mut().flat_map(|rank| rank.pipes.values_mut());
+        let mut count = 0;
+        for pipe in pipes {
+            if let Some(note) = pipe.voicing.tempered_note {
+                let cents = offsets[note as usize % 12];
+                pipe.voicing.detune = (1.0 + pipe.voicing.detune) * 2f32.powf(cents / 1200.0) - 1.0;
+                count += 1;
+            }
+        }
+        log::info!("Temperament {}: {} pipes retuned", name, count);
+    }
+
     pub fn has_console(&self) -> bool {
         !self.manuals.is_empty() && self.divisions.iter().any(|d| !d.stop_indices.is_empty())
     }

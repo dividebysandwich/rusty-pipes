@@ -22,6 +22,10 @@ fn default_max_new_voices_per_block() -> usize {
 }
 
 /// Represents a specific MIDI trigger (Note or SysEx)
+fn default_temperament() -> String {
+    crate::temperament::EQUAL.to_string()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MidiEventSpec {
     Note {
@@ -144,6 +148,10 @@ pub struct AppSettings {
     pub compress_precache: bool,
     pub convert_to_16bit: bool,
     pub original_tuning: bool,
+    /// The temperament of organs that are not played in their original
+    /// tuning, see `temperament::TEMPERAMENTS`.
+    #[serde(default = "default_temperament")]
+    pub temperament: String,
     pub tui_mode: bool,
     pub gain: f32,
     pub polyphony: usize,
@@ -265,6 +273,7 @@ impl Default for AppSettings {
             compress_precache: false,
             convert_to_16bit: false,
             original_tuning: false,
+            temperament: default_temperament(),
             tui_mode: false, // Default to GUI
             gain: 0.4,       // Conservative default gain
             polyphony: 128,
@@ -293,6 +302,7 @@ pub struct RuntimeConfig {
     pub compress_precache: bool,
     pub convert_to_16bit: bool,
     pub original_tuning: bool,
+    pub temperament: String,
     pub gain: f32,
     pub polyphony: usize,
     pub max_new_voices_per_block: usize,

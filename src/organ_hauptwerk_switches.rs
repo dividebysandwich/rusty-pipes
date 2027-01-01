@@ -1261,6 +1261,7 @@ pub(crate) fn build_switch_network(
         if let Some(pipe) = rank.and_then(|r| r.pipes.get_mut(&note)) {
             pipe.voicing = PipeVoicing {
                 detune: pipe.voicing.detune,
+                tempered_note: pipe.voicing.tempered_note,
                 ..of_pipe
             };
         }
@@ -1813,8 +1814,9 @@ mod real_organ_tests {
             return;
         };
         for path in list.split(':') {
-            // The tuning of the recording, unless `RUSTY_PIPES_TEST_TEMPERED` is set
-            let organ = crate::organ_hauptwerk::load_hauptwerk(
+            // The tuning of the recording, unless `RUSTY_PIPES_TEST_TEMPERED`
+            // names a temperament
+            let mut organ = crate::organ_hauptwerk::load_hauptwerk(
                 std::path::Path::new(path),
                 false,
                 false,
@@ -1824,6 +1826,9 @@ mod real_organ_tests {
                 &PerspectiveSelection::Primary,
             )
             .unwrap();
+            if let Ok(temperament) = std::env::var("RUSTY_PIPES_TEST_TEMPERED") {
+                organ.apply_temperament(&temperament);
+            }
             println!("ORGAN {} network {}", organ.name, organ.switch_network.is_some());
             let driven = organ.switches.iter().filter(|s| s.is_driven).count();
             let operated = organ.switches.iter().filter(|s| s.is_operated()).count();

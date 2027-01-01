@@ -608,6 +608,25 @@ impl ConfigApp {
                 &t!("config.chk_tuning"),
                 &t!("config.tooltip_tuning"),
             );
+            // Without the original tuning the organ is tuned to a temperament
+            ui.add_enabled_ui(!state.settings.original_tuning, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(t!("config.temperament"));
+                    let chosen = crate::temperament::title(&state.settings.temperament);
+                    egui::ComboBox::from_id_salt("temperament")
+                        .selected_text(chosen)
+                        .show_ui(ui, |ui| {
+                            for (name, title) in crate::temperament::TEMPERAMENTS {
+                                let is_chosen = state.settings.temperament == name;
+                                if ui.selectable_label(is_chosen, title).clicked() {
+                                    state.settings.temperament = name.to_string();
+                                }
+                            }
+                        });
+                })
+                .response
+                .on_hover_text(t!("config.tooltip_temperament"));
+            });
             ui.add_space(8.0);
             ui.add_enabled_ui(!state.settings.precache, |ui| {
                 theme::field(
@@ -809,6 +828,7 @@ pub fn build_runtime_config(state: &ConfigState) -> RuntimeConfig {
         compress_precache: state.settings.compress_precache,
         convert_to_16bit: state.settings.convert_to_16bit,
         original_tuning: state.settings.original_tuning,
+        temperament: state.settings.temperament.clone(),
         midi_file: state.midi_file.clone(),
         midi_devices: state.settings.midi_devices.clone(),
         gain: state.settings.gain,
