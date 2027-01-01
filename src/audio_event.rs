@@ -50,15 +50,43 @@ pub fn enforce_voice_limit(voices: &mut HashMap<u64, Voice>, sample_rate: u32, p
     }
 }
 
+/// Source of "now" for key-press durations. The real-time engine uses the
+/// wall clock; offline renders count rendered frames so results do not
+/// depend on how fast the render runs.
+#[derive(Clone, Copy)]
+pub enum EngineClock {
+    Wall,
+    Frames(u64),
+}
+
+impl EngineClock {
+    fn press_duration_ms(&self, note: &ActiveNote, sample_rate: u32) -> i64 {
+        match self {
+            EngineClock::Wall => note.start_time.elapsed().as_millis() as i64,
+            EngineClock::Frames(now) => {
+                (now.saturating_sub(note.start_frame) * 1000 / sample_rate as u64) as i64
+            }
+        }
+    }
+
+    fn frame(&self) -> u64 {
+        match self {
+            EngineClock::Wall => 0,
+            EngineClock::Frames(now) => *now,
+        }
+    }
+}
+
 pub fn trigger_note_release(
     stopped_note: ActiveNote,
+    clock: EngineClock,
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     sample_rate: u32,
     voice_counter: &mut u64,
     spawner_tx: &mpsc::Sender<SpawnJob>,
 ) {
-    let press_duration = stopped_note.start_time.elapsed().as_millis() as i64;
+    let press_duration = clock.press_duration_ms(&stopped_note, sample_rate);
     let note = stopped_note.note;
 
     if let Some(rank) = organ.ranks.get(&stopped_note.rank_id) {
@@ -120,6 +148,7 @@ pub fn trigger_note_release(
 
 pub fn handle_note_off(
     note: u8,
+    clock: EngineClock,
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
@@ -131,6 +160,7 @@ pub fn handle_note_off(
         for stopped_note in notes_to_stop {
             trigger_note_release(
                 stopped_note,
+                clock,
                 organ,
                 voices,
                 sample_rate,
@@ -143,6 +173,7 @@ pub fn handle_note_off(
 
 pub fn process_note_on(
     msg: AppMessage,
+    clock: EngineClock,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
@@ -180,6 +211,7 @@ pub fn process_note_on(
                                 new_notes.push(ActiveNote {
                                     note,
                                     start_time: note_on_time,
+                                    start_frame: clock.frame(),
                                     stop_index: *stop_index,
                                     rank_id: rank_id.clone(),
                                     voice_id,
@@ -199,6 +231,7 @@ pub fn process_note_on(
 
 pub fn process_message(
     msg: AppMessage,
+    clock: EngineClock,
     wet_dry_ratio: &mut f32,
     system_gain: &mut f32,
     polyphony: &mut usize,
@@ -243,6 +276,7 @@ pub fn process_message(
                     for stopped in to_release {
                         trigger_note_release(
                             stopped,
+                            clock,
                             organ,
                             voices,
                             sample_rate,
@@ -263,6 +297,7 @@ pub fn process_message(
             for note in notes {
                 handle_note_off(
                     note,
+                    clock,
                     organ,
                     voices,
                     active_notes,

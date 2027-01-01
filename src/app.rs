@@ -119,6 +119,8 @@ pub struct ActiveNote {
     pub note: u8,
     /// When the note-on was received.
     pub start_time: Instant,
+    /// Engine frame counter at note-on (used as the clock for offline renders).
+    pub start_frame: u64,
     /// The stop this note is playing on.
     pub stop_index: usize,
     /// The rank this note is playing on.

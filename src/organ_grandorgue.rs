@@ -1071,3 +1071,174 @@ where
 
     Ok(organ)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::*;
+
+    const ODF: &str = r#"; Synthetic test organ
+[Organ]
+ChurchName=Test Church
+NumberOfManuals=1
+HasPedals=N
+NumberOfRanks=1
+NumberOfTremulants=1
+NumberOfWindchestGroups=1
+
+[Manual001]
+Name=Great
+NumberOfLogicalKeys=61
+FirstAccessibleKeyLogicalKeyNumber=1
+FirstAccessibleKeyMIDINoteNumber=36
+NumberOfAccessibleKeys=61
+NumberOfStops=2
+Stop001=001
+Stop002=002
+
+[WindchestGroup001]
+Name=Main chest
+NumberOfTremulants=1
+Tremulant001=001
+
+[Tremulant001]
+Name=Tremulant
+Period=250
+StartRate=50
+StopRate=30
+AmpModDepth=6
+SwitchCount=0
+
+[Rank001]
+Name=Principal 8
+FirstAccessiblePipeLogicalKeyNumber=1
+NumberOfLogicalPipes=3
+AmplitudeLevel=50
+WindchestGroup=001
+Pipe001=samples\p1.wav
+Pipe001ReleaseCount=1
+Pipe001Release001=samples\r1.wav
+Pipe001Release001MaxKeyPressTime=200
+Pipe002=samples\p2.wav
+Pipe002PitchTuning=50
+Pipe003=samples\p#3.wav
+
+[Stop001]
+Name=HW Principal 8'
+NumberOfRanks=1
+Rank001=001
+
+[Stop002]
+Name=Flute 4'
+FirstAccessiblePipeLogicalKeyNumber=13
+NumberOfLogicalPipes=2
+Pipe001=samples\p1.wav
+Pipe002=samples\p2.wav
+
+[Stop003]
+Name=Blower noise
+NumberOfLogicalPipes=1
+Pipe001=samples\p1.wav
+"#;
+
+    fn load_fixture() -> (TempDir, Organ) {
+        let dir = TempDir::new("go");
+        let samples_dir = dir.path().join("samples");
+        std::fs::create_dir_all(&samples_dir).unwrap();
+        for name in ["p1.wav", "p2.wav", "p#3.wav", "r1.wav"] {
+            let samples = sine(48000, 1, 440.0, 0.5, 4800, 0.0);
+            write_wav(
+                &samples_dir.join(name),
+                &WavSpec {
+                    sample_rate: 48000,
+                    channels: 1,
+                    bits: 16,
+                    samples: &samples,
+                    loop_points: Some((1000, 4000)),
+                    cues: &[],
+                },
+            );
+        }
+        let organ = load_grandorgue_common(
+            "TestOrgan",
+            ODF,
+            dir.path().to_path_buf(),
+            dir.path().join("cache"),
+            false,
+            false,
+            48000,
+            &None,
+            |_| Ok(()),
+        )
+        .unwrap();
+        (dir, organ)
+    }
+
+    #[test]
+    fn parses_stops_ranks_and_pipes() {
+        let (dir, organ) = load_fixture();
+        assert_eq!(organ.name, "TestOrgan");
+
+        // The noise stop is filtered, the other two are sorted by id.
+        let names: Vec<&str> = organ.stops.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["HW Principal 8'", "Flute 4'"]);
+        assert_eq!(organ.stops[0].rank_ids, ["001"]);
+        assert_eq!(organ.stops[0].division_id, "HW");
+        // A stop with its own pipes acts as its own rank.
+        assert_eq!(organ.stops[1].rank_ids, ["002"]);
+        assert_eq!(organ.stops[1].division_id, "");
+
+        let rank = &organ.ranks["001"];
+        assert_eq!(rank.name, "Principal 8");
+        assert_eq!(rank.first_midi_note, 36);
+        assert_eq!(rank.pipe_count, 3);
+        assert!((rank.gain_db - (-6.0206)).abs() < 1e-3);
+        assert_eq!(rank.windchest_group_id.as_deref(), Some("001"));
+        let mut notes: Vec<u8> = rank.pipes.keys().copied().collect();
+        notes.sort();
+        assert_eq!(notes, [36, 37, 38]);
+
+        // Untuned sample at the target rate is used in place.
+        let p1 = &rank.pipes[&36];
+        assert_eq!(p1.attack_sample_path, dir.path().join("samples/p1.wav"));
+        assert_eq!(p1.releases.len(), 1);
+        assert_eq!(p1.releases[0].max_key_press_time_ms, 200);
+        // A pitch-tuned pipe is converted into the cache.
+        let p2 = &rank.pipes[&37];
+        assert!(p2.attack_sample_path.starts_with(dir.path().join("cache")));
+        assert!(p2.attack_sample_path.exists());
+        // '#' in file names survives the comment sanitising.
+        assert_eq!(
+            rank.pipes[&38].attack_sample_path,
+            dir.path().join("samples/p#3.wav")
+        );
+
+        let stop_rank = &organ.ranks["002"];
+        assert_eq!(stop_rank.first_midi_note, 48);
+        let mut notes: Vec<u8> = stop_rank.pipes.keys().copied().collect();
+        notes.sort();
+        assert_eq!(notes, [48, 49]);
+    }
+
+    #[test]
+    fn parses_tremulants_and_windchests() {
+        let (_dir, organ) = load_fixture();
+        let trem = &organ.tremulants["001"];
+        assert_eq!(trem.name, "Tremulant");
+        assert_eq!(trem.period, 250.0);
+        assert_eq!(trem.start_rate, 50.0);
+        assert_eq!(trem.stop_rate, 30.0);
+        assert_eq!(trem.amp_mod_depth, 6.0);
+        let wc = &organ.windchest_groups["001"];
+        assert_eq!(wc.name, "Main chest");
+        assert_eq!(wc.tremulant_ids, ["001"]);
+    }
+
+    #[test]
+    fn infers_division_prefixes() {
+        assert_eq!(infer_division_from_name("HW Principal 8'"), "HW");
+        assert_eq!(infer_division_from_name("P  Subbass 16'"), "P");
+        assert_eq!(infer_division_from_name("Pos. Gedackt"), "Pos");
+        assert_eq!(infer_division_from_name("Principal 8'"), "");
+    }
+}

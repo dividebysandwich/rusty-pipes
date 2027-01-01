@@ -192,6 +192,36 @@ pub fn load_hauptwerk(
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
 ) -> Result<Organ> {
+    let organ_name = organ_name_from_path(path);
+    let cache_path = Organ::get_organ_cache_dir(&organ_name)?;
+    load_hauptwerk_with_cache(
+        path,
+        cache_path,
+        convert_to_16_bit,
+        pre_cache,
+        _original_tuning,
+        target_sample_rate,
+        progress_tx,
+    )
+}
+
+fn organ_name_from_path(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .replace(".Organ_Hauptwerk_xml", "")
+}
+
+/// Parses a Hauptwerk definition, writing converted samples below `cache_path`.
+fn load_hauptwerk_with_cache(
+    path: &Path,
+    cache_path: PathBuf,
+    convert_to_16_bit: bool,
+    pre_cache: bool,
+    _original_tuning: bool,
+    target_sample_rate: u32,
+    progress_tx: &Option<mpsc::Sender<(f32, String)>>,
+) -> Result<Organ> {
     log::info!("Loading Hauptwerk organ from: {:?}", path);
     let organ_root_path = detect_hauptwerk_organ_root(path)?;
 
@@ -204,12 +234,7 @@ pub fn load_hauptwerk(
         let _ = tx.send((0.0, t!("gui.progress_parse_xml").to_string()));
     }
 
-    let organ_name = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .replace(".Organ_Hauptwerk_xml", "");
-    let cache_path = Organ::get_organ_cache_dir(&organ_name)?;
+    let organ_name = organ_name_from_path(path);
 
     let mut organ = Organ {
         base_path: organ_root_path.to_path_buf(),
@@ -1215,4 +1240,171 @@ pub fn load_hauptwerk(
         organ.ranks.len()
     );
     Ok(organ)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::*;
+
+    const VERBOSE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Hauptwerk FileFormat="Organ" FileFormatVersion="4.0">
+<ObjectList ObjectType="_General"><_General><Identification_Name>Synthetic HW</Identification_Name></_General></ObjectList>
+<ObjectList ObjectType="Division">
+<Division><DivisionID>1</DivisionID><Name>Pedal</Name></Division>
+<Division><DivisionID>2</DivisionID><Name>Hauptwerk</Name></Division>
+</ObjectList>
+<ObjectList ObjectType="Stop">
+<Stop><StopID>1</StopID><Name>Subbass 16'</Name><DivisionID>1</DivisionID></Stop>
+<Stop><StopID>2</StopID><Name>Principal 8'</Name><DivisionID>2</DivisionID></Stop>
+<Stop><StopID>3</StopID><Name>Key action noise</Name><DivisionID>2</DivisionID></Stop>
+</ObjectList>
+<ObjectList ObjectType="Rank">
+<Rank><RankID>1</RankID><Name>Subbass 16'</Name></Rank>
+<Rank><RankID>2</RankID><Name>Principal 8' (front)</Name></Rank>
+<Rank><RankID>3</RankID><Name>Principal 8' (rear)</Name></Rank>
+</ObjectList>
+<ObjectList ObjectType="StopRank">
+<StopRank><StopID>1</StopID><RankID>1</RankID></StopRank>
+<StopRank><StopID>2</StopID><RankID>3</RankID></StopRank>
+<StopRank><StopID>2</StopID><RankID>2</RankID></StopRank>
+</ObjectList>
+<ObjectList ObjectType="Pipe_SoundEngine01">
+<Pipe_SoundEngine01><PipeID>101</PipeID><RankID>1</RankID><NormalMIDINoteNumber>36</NormalMIDINoteNumber></Pipe_SoundEngine01>
+<Pipe_SoundEngine01><PipeID>102</PipeID><RankID>1</RankID><NormalMIDINoteNumber>37</NormalMIDINoteNumber></Pipe_SoundEngine01>
+<Pipe_SoundEngine01><PipeID>201</PipeID><RankID>2</RankID><NormalMIDINoteNumber>60</NormalMIDINoteNumber></Pipe_SoundEngine01>
+<Pipe_SoundEngine01><PipeID>301</PipeID><RankID>3</RankID><NormalMIDINoteNumber>60</NormalMIDINoteNumber></Pipe_SoundEngine01>
+</ObjectList>
+<ObjectList ObjectType="Pipe_SoundEngine01_Layer">
+<Pipe_SoundEngine01_Layer><LayerID>101</LayerID><PipeID>101</PipeID></Pipe_SoundEngine01_Layer>
+<Pipe_SoundEngine01_Layer><LayerID>102</LayerID><PipeID>102</PipeID></Pipe_SoundEngine01_Layer>
+<Pipe_SoundEngine01_Layer><LayerID>201</LayerID><PipeID>201</PipeID></Pipe_SoundEngine01_Layer>
+<Pipe_SoundEngine01_Layer><LayerID>301</LayerID><PipeID>301</PipeID></Pipe_SoundEngine01_Layer>
+</ObjectList>
+<ObjectList ObjectType="Pipe_SoundEngine01_AttackSample">
+<Pipe_SoundEngine01_AttackSample><LayerID>101</LayerID><SampleID>1</SampleID></Pipe_SoundEngine01_AttackSample>
+<Pipe_SoundEngine01_AttackSample><LayerID>102</LayerID><SampleID>2</SampleID></Pipe_SoundEngine01_AttackSample>
+<Pipe_SoundEngine01_AttackSample><LayerID>201</LayerID><SampleID>3</SampleID></Pipe_SoundEngine01_AttackSample>
+<Pipe_SoundEngine01_AttackSample><LayerID>301</LayerID><SampleID>4</SampleID></Pipe_SoundEngine01_AttackSample>
+</ObjectList>
+<ObjectList ObjectType="Pipe_SoundEngine01_ReleaseSample">
+<Pipe_SoundEngine01_ReleaseSample><LayerID>101</LayerID><SampleID>5</SampleID><MaxKeypressTimeMilliseconds>150</MaxKeypressTimeMilliseconds></Pipe_SoundEngine01_ReleaseSample>
+<Pipe_SoundEngine01_ReleaseSample><LayerID>101</LayerID><SampleID>6</SampleID></Pipe_SoundEngine01_ReleaseSample>
+</ObjectList>
+<ObjectList ObjectType="Sample">
+<Sample><SampleID>1</SampleID><InstallationPackageID>42</InstallationPackageID><SampleFilename>ped/036-C.wav</SampleFilename></Sample>
+<Sample><SampleID>2</SampleID><InstallationPackageID>42</InstallationPackageID><SampleFilename>ped/036-C.wav</SampleFilename></Sample>
+<Sample><SampleID>3</SampleID><InstallationPackageID>42</InstallationPackageID><SampleFilename>hw\\front.wav</SampleFilename></Sample>
+<Sample><SampleID>4</SampleID><InstallationPackageID>42</InstallationPackageID><SampleFilename>hw/rear.wav</SampleFilename></Sample>
+<Sample><SampleID>5</SampleID><InstallationPackageID>42</InstallationPackageID><SampleFilename>ped/rel_short.wav</SampleFilename></Sample>
+<Sample><SampleID>6</SampleID><InstallationPackageID>42</InstallationPackageID><SampleFilename>ped/rel_long.wav</SampleFilename></Sample>
+</ObjectList>
+</Hauptwerk>
+"#;
+
+    /// The same stop/rank structure in the compact `<o>` notation.
+    const COMPACT: &str = r#"<Hauptwerk FileFormat="Organ" FileFormatVersion="5.0">
+<ObjectList ObjectType="Division"><o><a>1</a><b>Pedal</b></o></ObjectList>
+<ObjectList ObjectType="Stop"><o><a>1</a><b>Subbass 16'</b><c>1</c></o></ObjectList>
+<ObjectList ObjectType="Rank"><o><a>1</a><b>Subbass 16'</b></o></ObjectList>
+<ObjectList ObjectType="StopRank"><o><a>1</a><b>x</b><d>1</d></o></ObjectList>
+<ObjectList ObjectType="Pipe_SoundEngine01"><o><a>101</a><b>1</b><d>36</d></o></ObjectList>
+<ObjectList ObjectType="Pipe_SoundEngine01_Layer"><o><a>101</a><b>101</b></o></ObjectList>
+<ObjectList ObjectType="Pipe_SoundEngine01_AttackSample"><o><a>1</a><b>101</b><c>1</c></o></ObjectList>
+<ObjectList ObjectType="Sample"><o><a>1</a><b>42</b><c>ped/036-C.wav</c></o></ObjectList>
+</Hauptwerk>
+"#;
+
+    fn setup(xml: &str) -> (TempDir, Organ) {
+        let dir = TempDir::new("hw");
+        let defs = dir.path().join("OrganDefinitions");
+        let pkg = dir.path().join("OrganInstallationPackages/000042");
+        std::fs::create_dir_all(&defs).unwrap();
+        for sub in ["ped", "hw"] {
+            std::fs::create_dir_all(pkg.join(sub)).unwrap();
+        }
+        for name in [
+            "ped/036-C.wav",
+            "ped/rel_short.wav",
+            "ped/rel_long.wav",
+            "hw/front.wav",
+            "hw/rear.wav",
+        ] {
+            let samples = sine(48000, 1, 440.0, 0.5, 4800, 0.0);
+            write_wav(
+                &pkg.join(name),
+                &WavSpec {
+                    sample_rate: 48000,
+                    channels: 1,
+                    bits: 16,
+                    samples: &samples,
+                    loop_points: Some((1000, 4000)),
+                    cues: &[],
+                },
+            );
+        }
+        let xml_path = defs.join("Synthetic.Organ_Hauptwerk_xml");
+        std::fs::write(&xml_path, xml.replace("\\\\", "\\")).unwrap();
+        let organ = load_hauptwerk_with_cache(
+            &xml_path,
+            dir.path().join("cache"),
+            false,
+            false,
+            false,
+            48000,
+            &None,
+        )
+        .unwrap();
+        (dir, organ)
+    }
+
+    #[test]
+    fn parses_verbose_definition() {
+        let (dir, organ) = setup(VERBOSE);
+        assert_eq!(organ.name, "Synthetic HW");
+
+        let names: Vec<&str> = organ.stops.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["P Subbass 16'", "HW Principal 8'"]);
+        assert_eq!(organ.stops[0].division_id, "P");
+        assert_eq!(organ.stops[0].rank_ids, ["1"]);
+        // Of several perspectives the front rank is preferred.
+        assert_eq!(organ.stops[1].rank_ids, ["2"]);
+
+        let ped = &organ.ranks["1"];
+        assert_eq!(ped.pipe_count, 2);
+        let pkg = dir.path().join("OrganInstallationPackages/000042");
+        // Filename "036-..." gives the recorded pitch, so note 36 is untuned
+        // and played from the source file.
+        let p36 = &ped.pipes[&36];
+        assert_eq!(p36.attack_sample_path, pkg.join("ped/036-C.wav"));
+        let times: Vec<i64> = p36
+            .releases
+            .iter()
+            .map(|r| r.max_key_press_time_ms)
+            .collect();
+        assert_eq!(times, [150, -1]);
+        // Note 37 borrows the same sample, retuned by +100 cents into the cache.
+        let p37 = &ped.pipes[&37];
+        assert!(p37.attack_sample_path.starts_with(dir.path().join("cache")));
+        assert!(
+            p37.attack_sample_path
+                .to_string_lossy()
+                .contains("p+100.0")
+        );
+
+        // Backslash paths are normalised.
+        assert_eq!(
+            organ.ranks["2"].pipes[&60].attack_sample_path,
+            pkg.join("hw/front.wav")
+        );
+    }
+
+    #[test]
+    fn parses_compact_definition() {
+        let (_dir, organ) = setup(COMPACT);
+        assert_eq!(organ.stops.len(), 1);
+        assert_eq!(organ.stops[0].name, "P Subbass 16'");
+        assert_eq!(organ.stops[0].rank_ids, ["1"]);
+        assert!(organ.ranks["1"].pipes.contains_key(&36));
+    }
 }

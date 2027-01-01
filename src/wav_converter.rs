@@ -1148,3 +1148,161 @@ pub fn try_extract_release_sample(
 
     Ok(Some(cache_full_path))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::*;
+
+    fn write_source(dir: &Path, name: &str, rate: u32, channels: u16, bits: u16) -> Vec<f32> {
+        let samples = sine(rate, channels, 440.0, 0.5, rate as usize, 0.0);
+        write_wav(
+            &dir.join(name),
+            &WavSpec {
+                sample_rate: rate,
+                channels,
+                bits,
+                samples: &samples,
+                loop_points: Some((rate / 2, rate * 9 / 10)),
+                cues: &[],
+            },
+        );
+        samples
+    }
+
+    fn left(interleaved: &[f32], channels: usize) -> Vec<f32> {
+        interleaved.iter().step_by(channels).copied().collect()
+    }
+
+    #[test]
+    fn unchanged_file_is_used_in_place() {
+        let dir = TempDir::new("conv");
+        write_source(dir.path(), "a.wav", 48000, 2, 16);
+        let cache = dir.path().join("cache");
+        let out =
+            process_sample_file(Path::new("a.wav"), dir.path(), &cache, 0.0, false, 48000).unwrap();
+        assert_eq!(out, dir.path().join("a.wav"));
+    }
+
+    #[test]
+    fn resample_44k_to_48k() {
+        let dir = TempDir::new("conv");
+        let src = write_source(dir.path(), "a.wav", 44100, 2, 16);
+        let cache = dir.path().join("cache");
+        let out =
+            process_sample_file(Path::new("a.wav"), dir.path(), &cache, 0.0, false, 48000).unwrap();
+        assert!(out.starts_with(&cache));
+
+        let (samples, meta) = load_sample_as_f32(&out, 48000).unwrap();
+        assert_eq!(meta.channel_count, 2);
+        let frames = samples.len() / 2;
+        // The converter pads the final partial chunk, so the file is up to one
+        // resampler chunk longer than the exact ratio.
+        assert!((48000..48000 + 1200).contains(&frames), "frames = {}", frames);
+
+        // Loop points scale with the rate change.
+        let (ls, le) = meta.loop_info.expect("loop preserved");
+        assert!((ls as i64 - 24000).abs() <= 1, "loop start {}", ls);
+        assert!((le as i64 - 43200).abs() <= 1, "loop end {}", le);
+
+        let l = left(&samples, 2);
+        let body = &l[2000..46000];
+        let f = estimate_freq(body, 48000);
+        assert!((f - 440.0).abs() < 0.05, "freq = {}", f);
+        let src_rms = rms(&left(&src, 2));
+        assert!((rms(body) - src_rms).abs() < 0.002);
+
+        assert_matches_golden("resample_44k_48k", &samples, 2e-3, 2e-4);
+    }
+
+    #[test]
+    fn pitch_tuning_shifts_frequency() {
+        let dir = TempDir::new("conv");
+        write_source(dir.path(), "a.wav", 48000, 1, 24);
+        let cache = dir.path().join("cache");
+        let out = process_sample_file(Path::new("a.wav"), dir.path(), &cache, 100.0, false, 48000)
+            .unwrap();
+        let (samples, meta) = load_sample_as_f32(&out, 48000).unwrap();
+        assert_eq!(meta.channel_count, 1);
+        let expected = 440.0 * 2f32.powf(100.0 / 1200.0);
+        let f = estimate_freq(&samples[2000..40000], 48000);
+        assert!((f - expected).abs() < 0.1, "freq = {} expected {}", f, expected);
+        let expected_frames = 48000.0 / 2f64.powf(100.0 / 1200.0);
+        let extra = samples.len() as f64 - expected_frames;
+        assert!((0.0..1200.0).contains(&extra), "frames = {}", samples.len());
+        assert_matches_golden("pitch_plus_100_cents", &samples, 2e-3, 2e-4);
+    }
+
+    #[test]
+    fn convert_24_bit_to_16_bit() {
+        let dir = TempDir::new("conv");
+        let src = write_source(dir.path(), "a.wav", 48000, 2, 24);
+        let cache = dir.path().join("cache");
+        let out =
+            process_sample_file(Path::new("a.wav"), dir.path(), &cache, 0.0, true, 48000).unwrap();
+        let mut reader = BufReader::new(File::open(&out).unwrap());
+        let (fmt, _, _, _) = crate::wav::parse_wav_metadata(&mut reader, &out).unwrap();
+        assert_eq!(fmt.bits_per_sample, 16);
+        let (samples, meta) = load_sample_as_f32(&out, 48000).unwrap();
+        assert_eq!(meta.loop_info, Some((24000, 43200)));
+        assert_eq!(samples.len(), src.len());
+        let d = diff_stats(&src, &samples);
+        assert!(d.max_abs < 2.0 / 32768.0, "{:?}", d);
+    }
+
+    #[test]
+    fn sample_head_is_stereo_prefix() {
+        let dir = TempDir::new("conv");
+        let src = write_source(dir.path(), "a.wav", 48000, 1, 16);
+        let head = load_sample_head(&dir.path().join("a.wav"), 48000, 100).unwrap();
+        assert_eq!(head.len(), 200);
+        for i in 0..100 {
+            assert!((head[i * 2] - src[i]).abs() < 1e-4);
+            assert_eq!(head[i * 2], head[i * 2 + 1]);
+        }
+    }
+
+    #[test]
+    fn release_is_extracted_at_cue_marker() {
+        let dir = TempDir::new("conv");
+        let samples = sine(48000, 1, 440.0, 0.5, 48000, 0.0);
+        write_wav(
+            &dir.path().join("a.wav"),
+            &WavSpec {
+                sample_rate: 48000,
+                channels: 1,
+                bits: 16,
+                samples: &samples,
+                loop_points: Some((10000, 30000)),
+                cues: &[36000],
+            },
+        );
+        let cache = dir.path().join("cache");
+        let out =
+            try_extract_release_sample(Path::new("a.wav"), dir.path(), &cache, 0.0, false, 48000)
+                .unwrap()
+                .expect("release extracted");
+        let (rel, _) = load_sample_as_f32(&out, 48000).unwrap();
+        assert_eq!(rel.len(), 12000);
+        let d = diff_stats(&samples[36000..], &rel);
+        assert!(d.max_abs < 1e-4, "{:?}", d);
+
+        // No cue marker after the loop -> nothing to extract.
+        write_wav(
+            &dir.path().join("b.wav"),
+            &WavSpec {
+                sample_rate: 48000,
+                channels: 1,
+                bits: 16,
+                samples: &samples,
+                loop_points: Some((10000, 30000)),
+                cues: &[],
+            },
+        );
+        assert!(
+            try_extract_release_sample(Path::new("b.wav"), dir.path(), &cache, 0.0, false, 48000)
+                .unwrap()
+                .is_none()
+        );
+    }
+}

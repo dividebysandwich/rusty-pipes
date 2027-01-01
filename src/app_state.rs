@@ -1047,3 +1047,156 @@ impl AppState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::*;
+    use std::sync::mpsc;
+
+    fn setup() -> (TempDir, AppState, mpsc::Receiver<AppMessage>, Sender<AppMessage>) {
+        let dir = TempDir::new("state");
+        let organ = build_fixture_organ(dir.path(), FixtureMode::Streaming);
+        let mut state =
+            AppState::new(Arc::new(organ), 0.5, 64, KeyboardLayout::Qwerty).unwrap();
+        // Never inherit bindings from the developer's own config directory.
+        state.midi_control_map = MidiControlMap::new();
+        state.presets = Default::default();
+        let (tx, rx) = mpsc::channel();
+        (dir, state, rx, tx)
+    }
+
+    fn drain(rx: &mpsc::Receiver<AppMessage>) -> Vec<String> {
+        let mut out: Vec<String> = rx
+            .try_iter()
+            .map(|m| match m {
+                AppMessage::NoteOn(n, _, s) => format!("on {} {}", n, s),
+                AppMessage::NoteOff(n, s) => format!("off {} {}", n, s),
+                other => format!("{:?}", other),
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn notes_reach_only_stops_mapped_to_their_channel() {
+        let (_d, mut state, rx, tx) = setup();
+        state.toggle_stop_channel(0, 0, &tx).unwrap();
+        state.toggle_stop_channel(1, 1, &tx).unwrap();
+        assert!(drain(&rx).is_empty());
+
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0), &tx)
+            .unwrap();
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOn(62, 100, 1), &tx)
+            .unwrap();
+        assert_eq!(drain(&rx), ["on 62 Stop B"]);
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 5), &tx)
+            .unwrap();
+        assert!(drain(&rx).is_empty());
+
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOff(60, 0), &tx)
+            .unwrap();
+        assert_eq!(drain(&rx), ["off 60 Stop A"]);
+    }
+
+    #[test]
+    fn mapping_changes_follow_held_notes() {
+        let (_d, mut state, rx, tx) = setup();
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0), &tx)
+            .unwrap();
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 0), &tx)
+            .unwrap();
+        assert!(drain(&rx).is_empty());
+
+        // Enabling a stop while keys are held starts them.
+        state.set_stop_channel_state(0, 0, true, &tx).unwrap();
+        assert_eq!(drain(&rx), ["on 60 Stop A", "on 64 Stop A"]);
+        // Setting the same state again is a no-op.
+        state.set_stop_channel_state(0, 0, true, &tx).unwrap();
+        assert!(drain(&rx).is_empty());
+        // Disabling releases them.
+        state.toggle_stop_channel(0, 0, &tx).unwrap();
+        assert_eq!(drain(&rx), ["off 60 Stop A", "off 64 Stop A"]);
+
+        state.select_all_channels_for_stop(1, &tx).unwrap();
+        assert_eq!(drain(&rx), ["on 60 Stop B", "on 64 Stop B"]);
+        assert_eq!(state.stop_channels[&1].len(), 16);
+        state.select_none_channels_for_stop(1, &tx).unwrap();
+        assert_eq!(drain(&rx), ["off 60 Stop B", "off 64 Stop B"]);
+
+        state.set_stop_channel_state(0, 0, true, &tx).unwrap();
+        drain(&rx);
+        state
+            .handle_tui_message(TuiMessage::MidiChannelNotesOff(0), &tx)
+            .unwrap();
+        assert_eq!(drain(&rx), ["off 60 Stop A", "off 64 Stop A"]);
+    }
+
+    #[test]
+    fn preset_recall_diffs_against_current_mapping() {
+        let (_d, mut state, rx, tx) = setup();
+        let mut map = HashMap::new();
+        map.insert(1usize, BTreeSet::from([0u8]));
+        state.presets[2] = Some(Preset {
+            name: "Flutes".to_string(),
+            stop_channels: map,
+        });
+
+        state.toggle_stop_channel(0, 0, &tx).unwrap();
+        state
+            .handle_tui_message(TuiMessage::MidiNoteOn(67, 100, 0), &tx)
+            .unwrap();
+        drain(&rx);
+
+        state.recall_preset(2, &tx).unwrap();
+        assert_eq!(drain(&rx), ["off 67 Stop A", "on 67 Stop B"]);
+        assert_eq!(state.last_recalled_preset_slot, Some(3));
+        assert!(state.stop_channels.get(&0).is_none());
+
+        // Empty slot and out-of-range slot change nothing.
+        state.recall_preset(5, &tx).unwrap();
+        state.recall_preset(40, &tx).unwrap();
+        assert!(drain(&rx).is_empty());
+    }
+
+    #[test]
+    fn computer_keyboard_plays_channel_one() {
+        let (_d, mut state, rx, tx) = setup();
+        state.toggle_stop_channel(0, 0, &tx).unwrap();
+        let note = state.get_keyboard_midi_note(4);
+        assert_eq!(note, 52);
+        state.handle_keyboard_note(note, 100, &tx);
+        assert_eq!(drain(&rx), ["on 52 Stop A"]);
+        assert!(state.active_midi_notes.contains_key(&(0, 52)));
+        state.handle_keyboard_note(note, 0, &tx);
+        assert_eq!(drain(&rx), ["off 52 Stop A"]);
+        assert_eq!(state.finished_notes_display.len(), 1);
+    }
+
+    #[test]
+    fn preset_bank_round_trips_through_json() {
+        let mut bank: PresetBank = Default::default();
+        let mut map = HashMap::new();
+        map.insert(3usize, BTreeSet::from([0u8, 9]));
+        bank[0] = Some(Preset {
+            name: "Tutti".to_string(),
+            stop_channels: map,
+        });
+        let mut config: PresetConfig = HashMap::new();
+        config.insert("Organ".to_string(), bank);
+        let json = serde_json::to_string(&config).unwrap();
+        let back: PresetConfig = serde_json::from_str(&json).unwrap();
+        let p = back["Organ"][0].as_ref().unwrap();
+        assert_eq!(p.name, "Tutti");
+        assert_eq!(p.stop_channels[&3], BTreeSet::from([0u8, 9]));
+        assert!(back["Organ"][1].is_none());
+    }
+}

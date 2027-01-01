@@ -24,6 +24,8 @@ mod audio_engine;
 mod audio_event;
 mod audio_loader;
 mod audio_recorder;
+#[cfg(test)]
+mod audio_tests;
 mod config;
 mod gui;
 mod gui_config;
@@ -39,6 +41,8 @@ mod midi_recorder;
 mod organ;
 mod organ_grandorgue;
 mod organ_hauptwerk;
+#[cfg(test)]
+mod test_support;
 mod tui;
 mod tui_config;
 mod tui_filepicker;

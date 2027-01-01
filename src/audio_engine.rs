@@ -7,7 +7,7 @@ use std::thread;
 use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::StereoConvolver;
-use crate::audio_event::{enforce_voice_limit, process_message, process_note_on};
+use crate::audio_event::{EngineClock, enforce_voice_limit, process_message, process_note_on};
 use crate::audio_loader::run_loader_job;
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
@@ -51,6 +51,12 @@ pub struct AudioEngine {
     prev_windchest_mods: HashMap<String, f32>,
     scratch_read_buffer: Vec<f32>,
     audio_recorder: Option<AudioRecorder>,
+
+    /// Frames rendered so far.
+    frames_rendered: u64,
+    /// When set, key-press durations are measured in rendered frames
+    /// instead of wall-clock time (offline rendering).
+    use_frame_clock: bool,
 }
 
 impl AudioEngine {
@@ -122,6 +128,22 @@ impl AudioEngine {
             prev_windchest_mods: HashMap::new(),
             scratch_read_buffer: vec![0.0; scratch_capacity],
             audio_recorder: None,
+            frames_rendered: 0,
+            use_frame_clock: false,
+        }
+    }
+
+    /// Switches key-press timing to the rendered-frame clock, for offline use.
+    #[cfg(test)]
+    pub fn set_offline(&mut self) {
+        self.use_frame_clock = true;
+    }
+
+    fn clock(&self) -> EngineClock {
+        if self.use_frame_clock {
+            EngineClock::Frames(self.frames_rendered)
+        } else {
+            EngineClock::Wall
         }
     }
 
@@ -132,10 +154,12 @@ impl AudioEngine {
     /// Feeds one control message into the engine. Note-ons are queued and
     /// started (throttled) by the next `process_block` calls.
     pub fn handle_message(&mut self, msg: AppMessage) {
+        let clock = self.clock();
         match msg {
             AppMessage::NoteOn(..) => self.pending_note_queue.push_back(msg),
             _ => process_message(
                 msg,
+                clock,
                 &mut self.wet_dry_ratio,
                 &mut self.system_gain,
                 &mut self.polyphony,
@@ -157,13 +181,11 @@ impl AudioEngine {
         }
     }
 
-    /// Renders one block and returns it as interleaved stereo.
-    pub fn process_block(&mut self) -> &[f32] {
-        let sample_rate = self.sample_rate;
-        let buffer_size_frames = self.buffer_size_frames;
+    /// Starts queued note-ons, at most `max_new_voices_per_block` per call.
+    pub fn start_pending_notes(&mut self) {
         let max_new_voices_per_block = self.max_new_voices_per_block;
-        let polyphony = self.polyphony;
-        let system_gain = self.system_gain;
+        let sample_rate = self.sample_rate;
+        let clock = self.clock();
         let Self {
             organ,
             voices,
@@ -172,6 +194,65 @@ impl AudioEngine {
             stop_name_to_index_map,
             spawner_tx,
             pending_note_queue,
+            ..
+        } = self;
+
+        // Throttle Note Ons
+        let mut new_voice_count = 0;
+        while new_voice_count < max_new_voices_per_block {
+            if let Some(msg) = pending_note_queue.pop_front() {
+                process_note_on(
+                    msg,
+                    clock,
+                    active_notes,
+                    organ,
+                    voices,
+                    voice_counter,
+                    stop_name_to_index_map,
+                    sample_rate,
+                    spawner_tx,
+                );
+                new_voice_count += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Blocks until every voice's loader has either finished or filled its
+    /// ring buffer, so that an offline render does not depend on thread timing.
+    #[cfg(test)]
+    pub fn wait_until_voices_ready(&self) {
+        use ringbuf::traits::Observer as _;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        for voice in self.voices.values() {
+            while !voice.is_finished.load(Ordering::SeqCst)
+                && voice.consumer.vacant_len() >= 1024 * CHANNEL_COUNT
+            {
+                assert!(std::time::Instant::now() < deadline, "voice loader stalled");
+                thread::sleep(std::time::Duration::from_micros(200));
+            }
+        }
+    }
+
+    /// Loads an impulse response synchronously (the normal path loads it on a
+    /// background thread and picks it up a few blocks later).
+    #[cfg(test)]
+    pub fn load_ir_blocking(&mut self, path: &std::path::Path) {
+        self.convolver =
+            StereoConvolver::from_file(path, self.sample_rate, self.buffer_size_frames).unwrap();
+    }
+
+    /// Renders one block and returns it as interleaved stereo.
+    pub fn process_block(&mut self) -> &[f32] {
+        let sample_rate = self.sample_rate;
+        let buffer_size_frames = self.buffer_size_frames;
+        self.start_pending_notes();
+        let polyphony = self.polyphony;
+        let system_gain = self.system_gain;
+        let Self {
+            organ,
+            voices,
             ir_loader_rx,
             convolver,
             wet_dry_ratio,
@@ -188,26 +269,6 @@ impl AudioEngine {
             audio_recorder,
             ..
         } = self;
-
-        // Throttle Note Ons
-        let mut new_voice_count = 0;
-        while new_voice_count < max_new_voices_per_block {
-            if let Some(msg) = pending_note_queue.pop_front() {
-                process_note_on(
-                    msg,
-                    active_notes,
-                    organ,
-                    voices,
-                    voice_counter,
-                    stop_name_to_index_map,
-                    sample_rate,
-                    spawner_tx,
-                );
-                new_voice_count += 1;
-            } else {
-                break;
-            }
-        }
 
         // Receive Reverb IR
         if let Ok(Ok(conv)) = ir_loader_rx.try_recv() {
@@ -529,6 +590,7 @@ impl AudioEngine {
             rec.push(mix_buffer);
         }
 
+        self.frames_rendered += buffer_size_frames as u64;
         &self.mix_buffer
     }
 }
