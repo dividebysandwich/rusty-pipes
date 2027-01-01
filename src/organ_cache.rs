@@ -57,7 +57,9 @@ fn prepare_folder(
     is_shared: Option<bool>,
 ) -> Result<PathBuf> {
     let folder = root.join(format!("{}.samples", to_short_id(organ_id)));
-    if folder.exists() {
+    // An empty one may be left from a time when the old folder couldn't be taken over
+    let is_empty = fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none());
+    if folder.exists() && !is_empty {
         return Ok(folder);
     }
 
@@ -77,6 +79,9 @@ fn prepare_folder(
             }
             Some(false) => {
                 log::info!("[Cache] Renaming {:?} to {:?}", old_folder, folder);
+                if is_empty {
+                    let _ = fs::remove_dir(&folder);
+                }
                 fs::rename(&old_folder, &folder)
             }
             None => Ok(()),
