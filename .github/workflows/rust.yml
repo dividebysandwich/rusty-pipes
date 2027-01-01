@@ -110,7 +110,7 @@ jobs:
           # 2.3.5 the headers include each other relative to the SDK root,
           # so the SDK is fetched here and its root added to the search path.
           curl -sSL --fail -o "$RUNNER_TEMP/asio_sdk.zip" https://www.steinberg.net/asiosdk
-          unzip -q "$RUNNER_TEMP/asio_sdk.zip" -d "$RUNNER_TEMP/asio_sdk"
+          7z x -y -o"$RUNNER_TEMP/asio_sdk" "$RUNNER_TEMP/asio_sdk.zip" > /dev/null
           SDK="$(cygpath -m "$(find "$RUNNER_TEMP/asio_sdk" -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
           test -f "$SDK/common/asio.h"
           echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
@@ -253,7 +253,7 @@ jobs:
           # 2.3.5 the headers include each other relative to the SDK root,
           # so the SDK is fetched here and its root added to the search path.
           curl -sSL --fail -o "$RUNNER_TEMP/asio_sdk.zip" https://www.steinberg.net/asiosdk
-          unzip -q "$RUNNER_TEMP/asio_sdk.zip" -d "$RUNNER_TEMP/asio_sdk"
+          7z x -y -o"$RUNNER_TEMP/asio_sdk" "$RUNNER_TEMP/asio_sdk.zip" > /dev/null
           SDK="$(cygpath -m "$(find "$RUNNER_TEMP/asio_sdk" -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
           test -f "$SDK/common/asio.h"
           echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
