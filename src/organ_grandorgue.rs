@@ -111,7 +111,8 @@ fn resolve_definition_content(data: Vec<u8>) -> Result<String> {
                         continue;
                     }
 
-                    let name = file.name();
+                    let Ok(name) = file.name() else { continue };
+                    let name = name.into_owned();
                     let name_lower = name.replace('\\', "/").to_lowercase();
 
                     if name_lower.contains("__macosx")
@@ -121,7 +122,7 @@ fn resolve_definition_content(data: Vec<u8>) -> Result<String> {
                         continue;
                     }
 
-                    let path = Path::new(name);
+                    let path = Path::new(&name);
                     let ext = path
                         .extension()
                         .and_then(|e| e.to_str())
@@ -176,7 +177,7 @@ fn resolve_definition_content(data: Vec<u8>) -> Result<String> {
                     let mut file = archive.by_index(idx)?;
                     log::info!(
                         "Extracted inner definition file: {} (Size: {})",
-                        file.name(),
+                        file.name().unwrap_or_default(),
                         file.size()
                     );
 
@@ -287,8 +288,9 @@ pub fn load_grandorgue_zip(
         let mut found = None;
         for i in 0..archive.len() {
             let file = archive.by_index(i)?;
-            if file.name().to_lowercase().ends_with(".organ") {
-                found = Some(file.name().to_string());
+            let name = file.name()?;
+            if name.to_lowercase().ends_with(".organ") {
+                found = Some(name.to_string());
                 break;
             }
         }
@@ -354,7 +356,7 @@ pub fn load_grandorgue_zip(
                 for idx in 0..len {
                     // Open file once
                     let mut file = archive.by_index(idx)?;
-                    if file.name().eq_ignore_ascii_case(&entry_name) {
+                    if file.name().is_ok_and(|n| n.eq_ignore_ascii_case(&entry_name)) {
                         let mut out = fs::File::create(&dest_path)?;
                         // We use the same file handle we just checked
                         std::io::copy(&mut file, &mut out)?;

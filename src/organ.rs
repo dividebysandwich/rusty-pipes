@@ -735,3 +735,47 @@ impl Organ {
         Ok(())
     }
 }
+
+/// Prints a structural summary of real organ definitions so two builds can
+/// be compared. `RUSTY_PIPES_TEST_ORGANS=a.organ:b.Organ_Hauptwerk_xml`
+#[cfg(test)]
+mod real_parse_tests {
+    #[test]
+    #[ignore]
+    fn real_organ_summaries() {
+        let Ok(list) = std::env::var("RUSTY_PIPES_TEST_ORGANS") else {
+            return;
+        };
+        for path in list.split(':') {
+            let p = std::path::Path::new(path);
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+            let organ = if ext == "organ" {
+                crate::organ_grandorgue::load_grandorgue_dir(p, false, true, 48000, &None)
+            } else {
+                crate::organ_hauptwerk::load_hauptwerk(p, false, false, true, 48000, &None)
+            }
+            .unwrap();
+            println!("SUMMARY organ {} stops {} ranks {}", organ.name, organ.stops.len(), organ.ranks.len());
+            for s in &organ.stops {
+                println!("SUMMARY stop {} | {} | {} | {:?}", s.id_str, s.name, s.division_id, s.rank_ids);
+            }
+            let mut ids: Vec<&String> = organ.ranks.keys().collect();
+            ids.sort();
+            for id in ids {
+                let r = &organ.ranks[id];
+                let mut notes: Vec<u8> = r.pipes.keys().copied().collect();
+                notes.sort();
+                let rel: usize = r.pipes.values().map(|p| p.releases.len()).sum();
+                let mut paths: Vec<String> = r.pipes.values().map(|p| p.attack_sample_path.to_string_lossy().to_string()).collect();
+                paths.sort();
+                println!("SUMMARY rank {} | {} | gain {:.3} | wc {:?} | pipes {} {:?}-{:?} | rel {} | {:?}", id, r.name, r.gain_db, r.windchest_group_id, notes.len(), notes.first(), notes.last(), rel, paths.first());
+            }
+            let mut t: Vec<_> = organ.tremulants.values().map(|t| format!("{} {} {} {} {} {}", t.id_str, t.name, t.period, t.start_rate, t.stop_rate, t.amp_mod_depth)).collect();
+            t.sort();
+            println!("SUMMARY trems {:?}", t);
+            let mut w: Vec<_> = organ.windchest_groups.values().map(|w| format!("{} {} {:?}", w.id_str, w.name, w.tremulant_ids)).collect();
+            w.sort();
+            println!("SUMMARY wc {:?}", w);
+        }
+    }
+}

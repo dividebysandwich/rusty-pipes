@@ -288,9 +288,9 @@ fn load_hauptwerk_with_cache(
         for attr in start_event.attributes() {
             let attr = attr?;
             xml.push(' ');
-            xml.push_str(&String::from_utf8_lossy(attr.key.as_ref()));
+            xml.push_str(attr.key.as_ref());
             xml.push_str("=\"");
-            xml.push_str(&String::from_utf8_lossy(&attr.value));
+            xml.push_str(&attr.value);
             xml.push_str("\"");
         }
         xml.push('>');
@@ -301,13 +301,13 @@ fn load_hauptwerk_with_cache(
                 Event::Start(e) => {
                     depth += 1;
                     xml.push('<');
-                    xml.push_str(&String::from_utf8_lossy(e.name().as_ref()));
+                    xml.push_str(e.name().as_ref());
                     for attr in e.attributes() {
                         let attr = attr?;
                         xml.push(' ');
-                        xml.push_str(&String::from_utf8_lossy(attr.key.as_ref()));
+                        xml.push_str(attr.key.as_ref());
                         xml.push_str("=\"");
-                        xml.push_str(&String::from_utf8_lossy(&attr.value));
+                        xml.push_str(&attr.value);
                         xml.push_str("\"");
                     }
                     xml.push('>');
@@ -315,7 +315,7 @@ fn load_hauptwerk_with_cache(
                 Event::End(e) => {
                     depth -= 1;
                     xml.push_str("</");
-                    xml.push_str(&String::from_utf8_lossy(e.name().as_ref()));
+                    xml.push_str(e.name().as_ref());
                     xml.push('>');
                     if depth == 0 {
                         return Ok(xml);
@@ -323,21 +323,21 @@ fn load_hauptwerk_with_cache(
                 }
                 Event::Empty(e) => {
                     xml.push('<');
-                    xml.push_str(&String::from_utf8_lossy(e.name().as_ref()));
+                    xml.push_str(e.name().as_ref());
                     for attr in e.attributes() {
                         let attr = attr?;
                         xml.push(' ');
-                        xml.push_str(&String::from_utf8_lossy(attr.key.as_ref()));
+                        xml.push_str(attr.key.as_ref());
                         xml.push_str("=\"");
-                        xml.push_str(&String::from_utf8_lossy(&attr.value));
+                        xml.push_str(&attr.value);
                         xml.push_str("\"");
                     }
                     xml.push_str("/>");
                 }
-                Event::Text(e) => xml.push_str(&String::from_utf8_lossy(&e)),
+                Event::Text(e) => xml.push_str(&e),
                 Event::CData(e) => {
                     xml.push_str("<![CDATA[");
-                    xml.push_str(&String::from_utf8_lossy(&e));
+                    xml.push_str(&e);
                     xml.push_str("]]>");
                 }
                 Event::Eof => return Err(anyhow!("Unexpected EOF while reading {}", name_str)),
@@ -357,9 +357,9 @@ fn load_hauptwerk_with_cache(
         for attr in empty_event.attributes() {
             let attr = attr?;
             xml.push(' ');
-            xml.push_str(&String::from_utf8_lossy(attr.key.as_ref()));
+            xml.push_str(attr.key.as_ref());
             xml.push_str("=\"");
-            xml.push_str(&String::from_utf8_lossy(&attr.value));
+            xml.push_str(&attr.value);
             xml.push_str("\"");
         }
         xml.push_str("/>");
@@ -371,15 +371,15 @@ fn load_hauptwerk_with_cache(
             Ok(Event::Start(ref e)) => {
                 let name = e.name();
                 let local = name.local_name();
-                let tag_name = local.as_ref();
+                let tag_name = local.as_ref().as_bytes();
 
                 match tag_name {
                     b"ObjectList" => {
                         if let Some(Ok(attr)) = e.attributes().find(|a| {
                             a.as_ref()
-                                .map_or(false, |a| a.key.local_name().as_ref() == b"ObjectType")
+                                .map_or(false, |a| a.key.local_name().as_ref() == "ObjectType")
                         }) {
-                            current_object_type = String::from_utf8_lossy(&attr.value).to_string();
+                            current_object_type = attr.value.to_string();
                         }
                     }
                     b"Stop" if current_object_type == "Stop" => {
@@ -526,7 +526,7 @@ fn load_hauptwerk_with_cache(
             Ok(Event::Empty(ref e)) => {
                 let name = e.name();
                 let local = name.local_name();
-                let tag_name = local.as_ref();
+                let tag_name = local.as_ref().as_bytes();
 
                 match tag_name {
                     b"Stop" if current_object_type == "Stop" => {
