@@ -299,8 +299,14 @@ impl GraphicalConsole {
         if let (Some(index), Some(p)) = (self.dragged_enclosure, pointer) {
             if let Some(PanelElement::Enclosure(e)) = panel.elements.get(index) {
                 if let Some(enclosure) = e.enclosure {
-                    let position =
-                        (1.0 - (p.y - e.hit.y as f32) / e.hit.h.max(1) as f32).clamp(0.0, 1.0);
+                    // A pedal opens upwards, a slider that is wider than high
+                    // goes from left to right
+                    let position = if e.hit.w > 2 * e.hit.h {
+                        (p.x - e.hit.x as f32) / e.hit.w.max(1) as f32
+                    } else {
+                        1.0 - (p.y - e.hit.y as f32) / e.hit.h.max(1) as f32
+                    };
+                    let position = position.clamp(0.0, 1.0);
                     let current = state.enclosures.get(enclosure).copied().unwrap_or(-1.0);
                     if (position - current).abs() > 0.004 {
                         out.actions.push(ConsoleAction::SetEnclosure {

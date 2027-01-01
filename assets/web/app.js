@@ -1265,7 +1265,8 @@ function bindPanelKeyTracking() {
   window.addEventListener("blur", panelReleaseAllKeys);
 }
 
-// A swell pedal: dragging up opens, dragging down closes.
+// A swell pedal: dragging up opens, dragging down closes. A slider that is
+// wider than high goes from left to right.
 function bindPanelEnclosure(hit, index) {
   let dragging = false;
   let wanted = null;
@@ -1286,7 +1287,10 @@ function bindPanelEnclosure(hit, index) {
   };
   const move = (e) => {
     const box = hit.getBoundingClientRect();
-    wanted = Math.min(1, Math.max(0, 1 - (e.clientY - box.top) / Math.max(1, box.height)));
+    const along = box.width > 2 * box.height
+      ? (e.clientX - box.left) / Math.max(1, box.width)
+      : 1 - (e.clientY - box.top) / Math.max(1, box.height);
+    wanted = Math.min(1, Math.max(0, along));
     send();
   };
   hit.addEventListener("pointerdown", (e) => {
