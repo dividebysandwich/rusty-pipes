@@ -269,3 +269,170 @@ pub fn pill(ui: &mut egui::Ui, text: &str, on: bool, tone: Tone) -> egui::Respon
     }
     ui.add(button)
 }
+
+// --- Building blocks for forms and dialogs ---
+
+/// A titled card: the unit a form or dialog is laid out in.
+pub fn card<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let p = current(ui);
+    egui::Frame::new()
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(RADIUS_LARGE))
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if !title.is_empty() {
+                ui.label(
+                    egui::RichText::new(title.to_uppercase())
+                        .small()
+                        .strong()
+                        .color(p.accent_text),
+                );
+                ui.add_space(6.0);
+            }
+            add_contents(ui)
+        })
+        .inner
+}
+
+/// A form field: a quiet label above its control.
+pub fn field<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    tooltip: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let p = current(ui);
+    let text = egui::RichText::new(label.trim_end_matches(':')).color(p.text_muted);
+    let response = ui.label(text);
+    if !tooltip.is_empty() {
+        response.on_hover_text(tooltip);
+    }
+    let result = add_contents(ui);
+    ui.add_space(8.0);
+    result
+}
+
+/// The one button a screen is about: filled copper.
+pub fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    let p = current(ui);
+    let label = egui::RichText::new(text).strong().size(16.0).color(p.on_accent);
+    let button = egui::Button::new(label)
+        .fill(p.accent)
+        .corner_radius(CornerRadius::same(RADIUS + 2))
+        .min_size(egui::vec2(150.0, 36.0));
+    ui.add_enabled(enabled, button)
+}
+
+/// A secondary button of the same height as the primary one.
+pub fn secondary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let button = egui::Button::new(egui::RichText::new(text).size(15.0))
+        .corner_radius(CornerRadius::same(RADIUS + 2))
+        .min_size(egui::vec2(90.0, 36.0));
+    ui.add(button)
+}
+
+/// An on/off switch: a pill with a sliding knob, copper when on.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let p = current(ui);
+    let size = egui::vec2(34.0, 18.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    if ui.is_rect_visible(rect) {
+        let t = ui.ctx().animate_bool_responsive(response.id, *on);
+        let track = blend(p.surface_active, p.accent, t);
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(255), track);
+        if response.hovered() {
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(255),
+                Stroke::new(1.0, p.accent_hover),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let radius = rect.height() / 2.0 - 3.0;
+        let x = egui::lerp((rect.left() + radius + 3.0)..=(rect.right() - radius - 3.0), t);
+        painter.circle_filled(egui::pos2(x, rect.center().y), radius, p.text_strong);
+    }
+    response
+}
+
+/// A switch with its label to the right; clicking the label toggles too.
+pub fn labeled_switch(ui: &mut egui::Ui, on: &mut bool, label: &str, tooltip: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        changed |= switch(ui, on).changed();
+        let response = ui.add(egui::Label::new(label).sense(egui::Sense::click()));
+        if response.clicked() {
+            *on = !*on;
+            changed = true;
+        }
+        if !tooltip.is_empty() {
+            response.on_hover_text(tooltip);
+        }
+    });
+    changed
+}
+
+/// A small rounded label for a state or a value (for example a bound MIDI event).
+pub fn chip(ui: &mut egui::Ui, text: &str, tone: Option<Tone>) -> egui::Response {
+    let p = current(ui);
+    let (fill, color) = match tone {
+        Some(tone) => (blend(p.surface, tone.color(p), 0.28), p.text_strong),
+        None => (p.surface, p.text_muted),
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(CornerRadius::same(255))
+        .inner_margin(egui::Margin::symmetric(9, 2))
+        .show(ui, |ui| ui.label(egui::RichText::new(text).color(color)))
+        .response
+}
+
+/// The Rusty Pipes mark: a rank of organ pipes, drawn in copper.
+pub fn pipes_mark(ui: &mut egui::Ui, height: f32) {
+    let p = current(ui);
+    let heights = [0.45, 0.62, 0.8, 1.0, 0.8, 0.62, 0.45];
+    let pipe_width = height * 0.16;
+    let gap = height * 0.07;
+    let width = heights.len() as f32 * (pipe_width + gap) - gap;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+    for (i, h) in heights.iter().enumerate() {
+        let x = rect.left() + i as f32 * (pipe_width + gap);
+        let top = rect.bottom() - height * h;
+        let pipe = egui::Rect::from_min_max(
+            egui::pos2(x, top),
+            egui::pos2(x + pipe_width, rect.bottom()),
+        );
+        let color = if i == 3 { p.accent_hover } else { p.accent };
+        painter.rect_filled(
+            pipe,
+            CornerRadius {
+                nw: 3,
+                ne: 3,
+                sw: 1,
+                se: 1,
+            },
+            color,
+        );
+        // The mouth of the pipe.
+        let mouth_y = rect.bottom() - height * 0.16;
+        painter.line_segment(
+            [
+                egui::pos2(x + pipe_width * 0.2, mouth_y),
+                egui::pos2(x + pipe_width * 0.8, mouth_y),
+            ],
+            Stroke::new(1.5, p.background),
+        );
+    }
+}
