@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use crate::console_state::LearnView;
 use crate::organ::ConsoleElement;
 
 /// A rectangle in panel pixels.
@@ -327,8 +328,8 @@ pub struct PanelState {
     pub held: Vec<Vec<u8>>,
     /// 0 = closed, 1 = open, per enclosure.
     pub enclosures: Vec<f32>,
-    /// Name of the element a MIDI-learn request is waiting for.
-    pub learning: Option<String>,
+    /// The MIDI-learn request that waits for its event.
+    pub learning: Option<LearnView>,
 }
 
 impl PanelState {

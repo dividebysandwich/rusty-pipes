@@ -3,7 +3,7 @@
 use eframe::egui;
 use rust_i18n::t;
 
-use crate::console_state::{ConsoleAction, ConsoleView, ItemView};
+use crate::console_state::{ConsoleAction, ConsoleView, ItemView, ManualView};
 use crate::gui_theme::{Tone, pill, tab_toggle};
 use crate::midi_control::ConsoleTargetKind;
 
@@ -66,6 +66,34 @@ fn label_of(item: &ItemView) -> String {
     } else {
         item.name.clone()
     }
+}
+
+/// The real keyboard of a manual, which is assigned by pressing one of its keys.
+fn keyboard_row(ui: &mut egui::Ui, manual: &ManualView, actions: &mut Vec<ConsoleAction>) {
+    let (target, index) = (ConsoleTargetKind::Manual, manual.index);
+    ui.horizontal(|ui| {
+        let text = match &manual.keyboard {
+            Some(name) => format!("{} ♪", name),
+            None => t!("console.keyboard_assign").to_string(),
+        };
+        let clear_width = if manual.keyboard.is_some() { 30.0 } else { 0.0 };
+        let size = egui::vec2(ui.available_width() - clear_width, 0.0);
+        let button = egui::Button::new(text).truncate().min_size(size);
+        let button = ui.add_sized([size.x, ui.spacing().interact_size.y], button);
+        if button.on_hover_text(t!("console.keyboard_hint")).clicked() {
+            actions.push(ConsoleAction::Learn {
+                target: target.clone(),
+                index,
+                enable: true,
+            });
+        }
+        if manual.keyboard.is_some() {
+            let button = ui.button("✖").on_hover_text(t!("console.learn_clear"));
+            if button.clicked() {
+                actions.push(ConsoleAction::ClearBinding { target, index });
+            }
+        }
+    });
 }
 
 fn group_label(ui: &mut egui::Ui, text: &str) {
@@ -149,7 +177,7 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(
-                        egui::RichText::new(t!("console.learn_waiting", name = learning.name))
+                        egui::RichText::new(learning.instruction())
                             .color(waiting)
                             .strong(),
                     );
@@ -177,38 +205,42 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 }
                                 ui.label(title);
 
-                                let channel_text = match manual.channel {
-                                    Some(c) => format!("{} {}", t!("console.channel"), c + 1),
-                                    None => format!(
-                                        "{}: {}",
-                                        t!("console.channel"),
-                                        t!("console.channel_none")
-                                    ),
-                                };
-                                egui::ComboBox::from_id_salt(("console_channel", manual.index))
-                                    .selected_text(channel_text)
-                                    .width(ui.available_width())
-                                    .show_ui(ui, |ui| {
-                                        let mut pick = |ui: &mut egui::Ui,
-                                                        channel: Option<u8>,
-                                                        text: String| {
-                                            if ui
-                                                .selectable_label(manual.channel == channel, text)
-                                                .clicked()
-                                            {
-                                                response.actions.push(
-                                                    ConsoleAction::SetManualChannel {
-                                                        index: manual.index,
-                                                        channel,
-                                                    },
-                                                );
+                                keyboard_row(ui, manual, &mut response.actions);
+                                // An assigned keyboard plays its manual on any channel
+                                if manual.keyboard.is_none() {
+                                    let channel_text = match manual.channel {
+                                        Some(c) => format!("{} {}", t!("console.channel"), c + 1),
+                                        None => format!(
+                                            "{}: {}",
+                                            t!("console.channel"),
+                                            t!("console.channel_none")
+                                        ),
+                                    };
+                                    egui::ComboBox::from_id_salt(("console_channel", manual.index))
+                                        .selected_text(channel_text)
+                                        .width(ui.available_width())
+                                        .show_ui(ui, |ui| {
+                                            let mut pick = |ui: &mut egui::Ui,
+                                                            channel: Option<u8>,
+                                                            text: String| {
+                                                if ui
+                                                    .selectable_label(manual.channel == channel, text)
+                                                    .clicked()
+                                                {
+                                                    response.actions.push(
+                                                        ConsoleAction::SetManualChannel {
+                                                            index: manual.index,
+                                                            channel,
+                                                        },
+                                                    );
+                                                }
+                                            };
+                                            pick(ui, None, t!("console.channel_none").to_string());
+                                            for c in 0..16u8 {
+                                                pick(ui, Some(c), (c + 1).to_string());
                                             }
-                                        };
-                                        pick(ui, None, t!("console.channel_none").to_string());
-                                        for c in 0..16u8 {
-                                            pick(ui, Some(c), (c + 1).to_string());
-                                        }
-                                    });
+                                        });
+                                }
 
                                 group_label(ui, &t!("console.stops"));
                                 for stop in &manual.stops {

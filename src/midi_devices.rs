@@ -12,6 +12,7 @@ use crate::app::TuiMessage;
 use crate::app_state::{AppState, connect_to_midi};
 use crate::config::{MidiDeviceConfig, sync_midi_devices};
 use crate::midi;
+use crate::midi_keyboards::{KeyboardInput, MidiSource, RecordingChannels};
 use crate::midi_recorder::MidiRecorder;
 
 /// How often we look for devices that were switched on or off. Has to be shorter
@@ -46,13 +47,16 @@ impl MidiDeviceWatcher {
     ) -> Result<Self> {
         let scanner = MidiInput::new("Rusty Pipes - Device Scan")?;
         let (stop_tx, stop_rx) = mpsc::channel();
+        let recording_channels = Arc::clone(&app_state.lock().unwrap().recording_channels);
         let mut connections = DeviceConnections {
             devices,
             connections: HashMap::new(),
+            known_ports: HashSet::new(),
             failed: HashSet::new(),
             tui_tx,
             app_state,
             midi_recorder,
+            recording_channels,
         };
 
         let thread = thread::spawn(move || {
@@ -94,11 +98,14 @@ struct DeviceConnections {
     devices: Vec<MidiDeviceConfig>,
     /// Keyed by port ID, because equal devices can have the same name
     connections: HashMap<String, Connection>,
+    /// The names of all ports at the last scan
+    known_ports: HashSet<String>,
     /// Ports we couldn't connect to, so that the error is only reported once
     failed: HashSet<String>,
     tui_tx: Sender<TuiMessage>,
     app_state: Arc<Mutex<AppState>>,
     midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
+    recording_channels: RecordingChannels,
 }
 
 impl DeviceConnections {
@@ -119,6 +126,18 @@ impl DeviceConnections {
 
         let names: Vec<String> = ports.iter().map(|(_, name)| name.clone()).collect();
         sync_midi_devices(&mut self.devices, &names);
+        let is_new = |name: &&String| {
+            let is_enabled = self.devices.iter().any(|d| d.enabled && d.name == **name);
+            is_enabled && !self.known_ports.contains(*name)
+        };
+        let new_ports: Vec<String> = names.iter().filter(is_new).cloned().collect();
+        self.known_ports = names.iter().cloned().collect();
+        if !new_ports.is_empty() {
+            // In the same queue as the notes, so that those of the old port come first
+            let _ = self
+                .tui_tx
+                .send(TuiMessage::MidiPortsChanged(names, new_ports));
+        }
         for (port, name) in &ports {
             if self.connections.contains_key(&port.id()) {
                 continue;
@@ -147,6 +166,7 @@ impl DeviceConnections {
                     device,
                     Arc::clone(&self.midi_recorder),
                     Arc::clone(&held_notes),
+                    Arc::clone(&self.recording_channels),
                 )
             });
 
@@ -218,8 +238,14 @@ impl DeviceConnections {
 
         // Keys held while the device went away never send their note off
         let now = Instant::now();
-        for (channel, note) in held_notes.lock().unwrap().drain() {
-            let _ = self.tui_tx.send(TuiMessage::MidiNoteOff(note, channel));
+        for ((raw_channel, note), pressed) in held_notes.lock().unwrap().drain() {
+            let channel = pressed.recording.channel;
+            let source = MidiSource {
+                channel: pressed.channel,
+                keyboard: Some(KeyboardInput::new(&name, raw_channel)),
+                has_controls: true,
+            };
+            let _ = self.tui_tx.send(TuiMessage::MidiNoteOff(note, source));
             let _ = self.tui_tx.send(TuiMessage::TuiNoteOff(note, channel, now));
         }
 

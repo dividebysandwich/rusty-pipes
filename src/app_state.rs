@@ -4,6 +4,7 @@ use crate::{
     input::KeyboardLayout,
     midi,
     midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
+    midi_keyboards::{KeyboardInput, MidiSource, RecordingChannels, sync_keyboards},
     midi_recorder::MidiRecorder,
     organ::{Organ, Tremulant},
     console_graphics::PanelState,
@@ -67,6 +68,7 @@ pub fn connect_to_midi(
     config: MidiDeviceConfig, // New Argument
     shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
     held_notes: midi::HeldNotes,
+    recording_channels: RecordingChannels,
 ) -> Result<MidiInputConnection<()>> {
     // We delegate to the logic in midi.rs, which sets up the callback
     // with the specific channel mapping rules found in `config`.
@@ -78,6 +80,7 @@ pub fn connect_to_midi(
         config,
         shared_midi_recorder,
         held_notes,
+        recording_channels,
     )
 }
 
@@ -165,6 +168,7 @@ pub struct AppState {
     pub organ_file: PathBuf,
     /// Organ-mode MIDI learn waiting for its event.
     console_learn: Option<ConsoleLearn>,
+    pub recording_channels: RecordingChannels,
 
     /// ID of the organ in the library
     pub organ_id: String,
@@ -251,7 +255,7 @@ impl AppState {
             midi_log.push_back("".to_string());
         }
 
-        Ok(Self {
+        let state = Self {
             organ,
             stop_channels: HashMap::new(),
             midi_log,
@@ -299,9 +303,12 @@ impl AppState {
             keyboard_manual,
             organ_file: PathBuf::new(),
             console_learn: None,
+            recording_channels: RecordingChannels::default(),
             organ_id: organ_id.to_string(),
             organ_state_tx,
-        })
+        };
+        state.update_recording_channels();
+        Ok(state)
     }
 
     /// Switches the stops and tremulants on that were on when this organ was last used.
@@ -622,6 +629,7 @@ impl AppState {
         self.channel_active_notes.clear();
         self.handle_tui_all_notes_off();
         self.organ_mode = on;
+        self.update_recording_channels();
         self.follow_switches(audio_tx);
         self.add_midi_log(if on { "Organ mode" } else { "Direct mode" }.to_string());
         self.save_console_settings();
@@ -652,7 +660,13 @@ impl AppState {
         for general in &mut view.generals {
             general.binding = describe(ConsoleTargetKind::Combination, general.index);
         }
-        view.learning = self
+        view.learning = self.learn_view();
+        view
+    }
+
+    /// The MIDI-learn request that waits for its event.
+    fn learn_view(&self) -> Option<LearnView> {
+        self
             .console_learn
             .as_ref()
             .filter(|l| l.started.elapsed() < CONSOLE_LEARN_TIMEOUT)
@@ -661,8 +675,7 @@ impl AppState {
                 index: l.index,
                 enable: l.enable,
                 name: l.name.clone(),
-            });
-        view
+            })
     }
 
     /// Chooses how organ mode is shown on the desktop: as lists or as the
@@ -697,11 +710,7 @@ impl AppState {
                 .map(|manual| self.console.held_keys(manual).collect())
                 .collect(),
             enclosures: self.console.enclosure_positions.clone(),
-            learning: self
-                .console_learn
-                .as_ref()
-                .filter(|l| l.started.elapsed() < CONSOLE_LEARN_TIMEOUT)
-                .map(|l| l.name.clone()),
+            learning: self.learn_view(),
         }
     }
 
@@ -828,6 +837,8 @@ impl AppState {
                 if index < self.console.manual_channels.len() {
                     self.console.release_manual(index);
                     self.console.manual_channels[index] = channel.filter(|c| *c < 16);
+                    self.console.separate_keyboard_channels();
+                    self.update_recording_channels();
                 }
             }
             ConsoleAction::Learn {
@@ -836,8 +847,7 @@ impl AppState {
                 enable,
             } => {
                 if let Some(name) = self.console_target_name(&target, index) {
-                    // A combination only has a trigger.
-                    let enable = enable || target == ConsoleTargetKind::Combination;
+                    let enable = enable || !target.has_off_event();
                     self.console_learn = Some(ConsoleLearn {
                         target,
                         index,
@@ -848,6 +858,16 @@ impl AppState {
                 }
             }
             ConsoleAction::CancelLearn => self.console_learn = None,
+            ConsoleAction::ClearBinding {
+                target: ConsoleTargetKind::Manual,
+                index,
+            } => {
+                if let Some(keyboard) = self.console.keyboards.get_mut(index) {
+                    *keyboard = None;
+                    self.console.release_all_keys();
+                    self.update_recording_channels();
+                }
+            }
             ConsoleAction::ClearBinding { target, index } => {
                 if let Some(id) = self.console_target_id(&target, index) {
                     self.midi_control_map.clear_console(&target, &id);
@@ -859,6 +879,44 @@ impl AppState {
         self.save_console_settings();
         self.refresh_lcds();
         self.ws_broadcast(WsMessage::ConsoleChanged);
+    }
+
+    /// Has to be called after every change of the keyboards or channels of the manuals.
+    /// Direct mode has no manuals.
+    fn update_recording_channels(&self) {
+        let keyboards = if self.organ_mode {
+            self.console.list_keyboards()
+        } else {
+            Vec::new()
+        };
+        *self.recording_channels.lock().unwrap() = keyboards;
+    }
+
+    /// Lets the real keyboard play the manual that waits for it.
+    fn assign_keyboard(&mut self, manual: usize, input: KeyboardInput) {
+        let name = self.organ.manuals[manual].name.clone();
+        self.add_midi_log(format!("{}: {}", name, input.device_name()));
+        self.console.assign_keyboard(manual, input);
+        // The keys that are down would be released on another manual
+        self.console.release_all_keys();
+        self.update_recording_channels();
+        self.save_console_settings();
+        self.ws_broadcast(WsMessage::ConsoleChanged);
+    }
+
+    fn find_keyboards_again(
+        &mut self,
+        ports: &[String],
+        new_ports: &[String],
+        audio_tx: &Sender<AppMessage>,
+    ) {
+        if sync_keyboards(&mut self.console.keyboards, ports, new_ports) {
+            self.console.release_all_keys();
+            self.sync_console(audio_tx);
+            self.update_recording_channels();
+            self.save_console_settings();
+            self.ws_broadcast(WsMessage::ConsoleChanged);
+        }
     }
 
     /// Turns on a switch that the player operates and everything that follows it.
@@ -1036,7 +1094,7 @@ impl AppState {
         &mut self,
         controller: u8,
         value: u8,
-        channel: u8,
+        source: &MidiSource,
         audio_tx: &Sender<AppMessage>,
     ) {
         if !self.organ_mode || !matches!(controller, 7 | 11) || self.organ.enclosures.is_empty() {
@@ -1055,7 +1113,7 @@ impl AppState {
         };
         let target = self
             .console
-            .manuals_for_channel(channel)
+            .manuals_for(source)
             .into_iter()
             .find_map(enclosure_of_manual)
             .or((organ.enclosures.len() == 1).then_some(0));
@@ -1095,6 +1153,7 @@ impl AppState {
     fn run_midi_bindings(
         &mut self,
         spec: &MidiEventSpec,
+        keyboard: Option<&KeyboardInput>,
         audio_tx: &Sender<AppMessage>,
     ) -> Result<bool> {
         if let Some(learn) = self
@@ -1106,6 +1165,14 @@ impl AppState {
             // that was being played) is not what the user wants to bind.
             let is_release = matches!(spec, MidiEventSpec::Note { is_note_off: true, .. });
             if learn.enable && is_release {
+                self.console_learn = Some(learn);
+            } else if learn.target == ConsoleTargetKind::Manual {
+                if let Some(input) = keyboard {
+                    self.assign_keyboard(learn.index, input.clone());
+                    self.sync_console(audio_tx);
+                    return Ok(true);
+                }
+                // The note of a MIDI file
                 self.console_learn = Some(learn);
             } else if let Some(id) = self.console_target_id(&learn.target, learn.index) {
                 self.midi_control_map
@@ -1183,6 +1250,7 @@ impl AppState {
             ConsoleTargetKind::Combination => {
                 self.organ.combinations.get(index).map(|c| c.id.clone())
             }
+            ConsoleTargetKind::Manual => self.organ.manuals.get(index).map(|m| m.id.clone()),
         }
     }
 
@@ -1193,6 +1261,7 @@ impl AppState {
             ConsoleTargetKind::Combination => {
                 self.organ.combinations.get(index).map(|c| c.name.clone())
             }
+            ConsoleTargetKind::Manual => self.organ.manuals.get(index).map(|m| m.name.clone()),
         }
     }
 
@@ -1220,7 +1289,8 @@ impl AppState {
         match msg {
             TuiMessage::ForceClose => {}
             // --- Raw MIDI events ---
-            TuiMessage::MidiNoteOn(note, vel, channel) => {
+            TuiMessage::MidiNoteOn(note, vel, source) => {
+                let channel = source.channel;
                 // Create Spec
                 let spec = MidiEventSpec::Note {
                     channel,
@@ -1232,7 +1302,8 @@ impl AppState {
                 self.last_midi_event_received = Some((spec.clone(), Instant::now()));
 
                 // Check if this triggers any stop changes
-                if self.run_midi_bindings(&spec, audio_tx)? {
+                let keyboard = source.keyboard.as_ref();
+                if source.has_controls && self.run_midi_bindings(&spec, keyboard, audio_tx)? {
                     return Ok(());
                 }
 
@@ -1242,7 +1313,7 @@ impl AppState {
                     .or_default()
                     .insert(note, vel);
                 if self.organ_mode {
-                    for manual in self.console.manuals_for_channel(channel) {
+                    for manual in self.console.manuals_for(&source) {
                         self.console.key_down(manual, note, vel);
                     }
                     self.sync_console(audio_tx);
@@ -1258,7 +1329,8 @@ impl AppState {
                     }
                 }
             }
-            TuiMessage::MidiNoteOff(note, channel) => {
+            TuiMessage::MidiNoteOff(note, source) => {
+                let channel = source.channel;
                 // Create Spec
                 let spec = MidiEventSpec::Note {
                     channel,
@@ -1270,7 +1342,8 @@ impl AppState {
                 self.last_midi_event_received = Some((spec.clone(), Instant::now()));
 
                 // Check if this triggers any stop changes
-                if self.run_midi_bindings(&spec, audio_tx)? {
+                let keyboard = source.keyboard.as_ref();
+                if source.has_controls && self.run_midi_bindings(&spec, keyboard, audio_tx)? {
                     return Ok(());
                 }
 
@@ -1279,7 +1352,7 @@ impl AppState {
                     notes.remove(&note);
                 }
                 if self.organ_mode {
-                    for manual in self.console.manuals_for_channel(channel) {
+                    for manual in self.console.manuals_for(&source) {
                         self.console.key_up(manual, note);
                     }
                     self.sync_console(audio_tx);
@@ -1295,6 +1368,9 @@ impl AppState {
                     }
                 }
             }
+            TuiMessage::MidiPortsChanged(ports, new_ports) => {
+                self.find_keyboards_again(&ports, &new_ports, audio_tx);
+            }
             TuiMessage::MidiSysEx(data) => {
                 // Create Spec
                 let spec = MidiEventSpec::SysEx(data.clone());
@@ -1304,21 +1380,21 @@ impl AppState {
                 self.last_sysex = Some(data); // Kept for legacy if needed
 
                 // Check if this SysEx triggers any stop changes (e.g. Stop Toggle via SysEx)
-                if self.run_midi_bindings(&spec, audio_tx)? {
+                if self.run_midi_bindings(&spec, None, audio_tx)? {
                     return Ok(());
                 }
             }
-            TuiMessage::MidiControlChange(controller, value, channel) => {
-                self.handle_control_change(controller, value, channel, audio_tx);
+            TuiMessage::MidiControlChange(controller, value, source) => {
+                self.handle_control_change(controller, value, &source, audio_tx);
             }
-            TuiMessage::MidiChannelNotesOff(channel) if self.organ_mode => {
-                self.channel_active_notes.remove(&channel);
-                for manual in self.console.manuals_for_channel(channel) {
+            TuiMessage::MidiChannelNotesOff(source) if self.organ_mode => {
+                self.channel_active_notes.remove(&source.channel);
+                for manual in self.console.manuals_for(&source) {
                     self.console.release_manual(manual);
                 }
                 self.sync_console(audio_tx);
             }
-            TuiMessage::MidiChannelNotesOff(channel) => {
+            TuiMessage::MidiChannelNotesOff(MidiSource { channel, .. }) => {
                 // Handle channel-specific all notes off
                 if let Some(notes_to_stop) = self.channel_active_notes.remove(&channel) {
                     // Find all stops mapped to this channel
@@ -1894,20 +1970,20 @@ mod tests {
         assert!(drain(&rx).is_empty());
 
         state
-            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0), &tx)
+            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx)
             .unwrap();
         assert_eq!(drain(&rx), ["on 60 Stop A"]);
         state
-            .handle_tui_message(TuiMessage::MidiNoteOn(62, 100, 1), &tx)
+            .handle_tui_message(TuiMessage::MidiNoteOn(62, 100, 1.into()), &tx)
             .unwrap();
         assert_eq!(drain(&rx), ["on 62 Stop B"]);
         state
-            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 5), &tx)
+            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 5.into()), &tx)
             .unwrap();
         assert!(drain(&rx).is_empty());
 
         state
-            .handle_tui_message(TuiMessage::MidiNoteOff(60, 0), &tx)
+            .handle_tui_message(TuiMessage::MidiNoteOff(60, 0.into()), &tx)
             .unwrap();
         assert_eq!(drain(&rx), ["off 60 Stop A"]);
     }
@@ -1916,10 +1992,10 @@ mod tests {
     fn mapping_changes_follow_held_notes() {
         let (_d, mut state, rx, tx) = setup();
         state
-            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0), &tx)
+            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx)
             .unwrap();
         state
-            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 0), &tx)
+            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 0.into()), &tx)
             .unwrap();
         assert!(drain(&rx).is_empty());
 
@@ -1942,7 +2018,7 @@ mod tests {
         state.set_stop_channel_state(0, 0, true, &tx).unwrap();
         drain(&rx);
         state
-            .handle_tui_message(TuiMessage::MidiChannelNotesOff(0), &tx)
+            .handle_tui_message(TuiMessage::MidiChannelNotesOff(0.into()), &tx)
             .unwrap();
         assert_eq!(drain(&rx), ["off 60 Stop A", "off 64 Stop A"]);
     }
@@ -1960,7 +2036,7 @@ mod tests {
 
         state.toggle_stop_channel(0, 0, &tx).unwrap();
         state
-            .handle_tui_message(TuiMessage::MidiNoteOn(67, 100, 0), &tx)
+            .handle_tui_message(TuiMessage::MidiNoteOn(67, 100, 0.into()), &tx)
             .unwrap();
         drain(&rx);
 
@@ -2074,13 +2150,13 @@ mod tests {
 
     fn note_on(state: &mut AppState, tx: &Sender<AppMessage>, note: u8, channel: u8) {
         state
-            .handle_tui_message(TuiMessage::MidiNoteOn(note, 100, channel), tx)
+            .handle_tui_message(TuiMessage::MidiNoteOn(note, 100, channel.into()), tx)
             .unwrap();
     }
 
     fn note_off(state: &mut AppState, tx: &Sender<AppMessage>, note: u8, channel: u8) {
         state
-            .handle_tui_message(TuiMessage::MidiNoteOff(note, channel), tx)
+            .handle_tui_message(TuiMessage::MidiNoteOff(note, channel.into()), tx)
             .unwrap();
     }
 
@@ -2183,7 +2259,7 @@ mod tests {
         assert_eq!(drain(&rx), ["SetEnclosureLevel(0, 0.5)"]);
         // An expression pedal on the Swell's channel moves its box.
         state
-            .handle_tui_message(TuiMessage::MidiControlChange(11, 127, 1), &tx)
+            .handle_tui_message(TuiMessage::MidiControlChange(11, 127, 1.into()), &tx)
             .unwrap();
         assert_eq!(drain(&rx), ["SetEnclosureLevel(0, 1.0)"]);
         assert_eq!(state.console_view().enclosures[0].position, 1.0);
@@ -2628,5 +2704,143 @@ mod tests {
         assert!(state.is_tremulant_shown("001") && state.active_tremulants.is_empty());
         let mut messages = std::iter::from_fn(|| ws_rx.try_recv().ok());
         assert!(messages.any(|m| matches!(m, WsMessage::TremulantsChanged)));
+    }
+
+    #[test]
+    fn a_key_press_assigns_the_keyboard_to_a_manual() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        drain(&rx);
+        let key = |state: &mut AppState, port: &str, note: u8, is_down: bool| {
+            let source = MidiSource {
+                channel: 9,
+                keyboard: Some(KeyboardInput::new(port, 0)),
+                has_controls: true,
+            };
+            let message = if is_down {
+                TuiMessage::MidiNoteOn(note, 100, source)
+            } else {
+                TuiMessage::MidiNoteOff(note, source)
+            };
+            state.handle_tui_message(message, &tx).unwrap();
+        };
+        let held = |state: &AppState| [0, 1].map(|m| state.console.held_keys(m).count());
+        let keyboards = |state: &AppState| -> Vec<Option<String>> {
+            let manuals = state.console_view().manuals.into_iter();
+            manuals.map(|m| m.keyboard).collect()
+        };
+        let assign = |state: &mut AppState, manual: usize, port: &str| {
+            let learn = ConsoleAction::Learn {
+                target: ConsoleTargetKind::Manual,
+                index: manual,
+                enable: false,
+            };
+            state.console_action(learn, &tx);
+            // The note of a MIDI file doesn't count
+            note_on(state, &tx, 50, 9);
+            assert!(state.console_view().learning.is_some());
+            key(state, port, 51, true);
+            assert!(state.console_view().learning.is_none());
+            assert_eq!(held(state), [0, 0]);
+            key(state, port, 51, false);
+        };
+        assign(&mut state, 1, "Piano 24:0");
+        assert_eq!(keyboards(&state), [None, Some("Piano".to_string())]);
+        key(&mut state, "Piano 24:0", 60, true);
+        assert_eq!(held(&state), [0, 1]);
+        // Others still use their channel, where no manual is
+        key(&mut state, "Organ 20:0", 62, true);
+        assert_eq!(held(&state), [0, 1]);
+
+        // It only plays one manual, and no key stays down when it changes
+        assign(&mut state, 0, "Piano 24:0");
+        key(&mut state, "Piano 24:0", 60, false);
+        key(&mut state, "Piano 24:0", 64, true);
+        assert_eq!(held(&state), [1, 0]);
+
+        // The channel of a manual doesn't matter
+        for (index, channel) in [(0, None), (1, Some(0))] {
+            state.console_action(ConsoleAction::SetManualChannel { index, channel }, &tx);
+        }
+        key(&mut state, "Piano 24:0", 65, true);
+        assert_eq!(held(&state), [1, 0]);
+
+        // An equal device is another keyboard
+        assign(&mut state, 1, "Piano 28:0");
+        let ports = ["Piano 24:0", "Piano 28:0"].map(|p| Some(p.to_string()));
+        assert_eq!(keyboards(&state), ports);
+
+        let mut settings = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut settings);
+        let restored = ConsoleState::new(&state.organ, &settings);
+        assert_eq!(restored.keyboards, state.console.keyboards);
+
+        let clear = ConsoleAction::ClearBinding {
+            target: ConsoleTargetKind::Manual,
+            index: 0,
+        };
+        state.console_action(clear, &tx);
+        assert_eq!(keyboards(&state), [None, Some("Piano".to_string())]);
+    }
+
+    #[test]
+    fn recordings_keep_the_manuals_of_assigned_keyboards() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        let recorded = |state: &AppState| state.recording_channels.lock().unwrap().clone();
+        let piano = KeyboardInput::new("Console 20:0", 1);
+        state.assign_keyboard(1, piano.clone());
+        assert_eq!(recorded(&state), [(piano.clone(), 1)]);
+        let source = MidiSource {
+            channel: 4,
+            keyboard: Some(piano),
+            has_controls: true,
+        };
+        let press = TuiMessage::MidiNoteOn(60, 100, source);
+        state.handle_tui_message(press, &tx).unwrap();
+        assert_eq!(state.console.held_keys(1).count(), 1);
+        let ports = vec!["Console 24:0".to_string()];
+        let reconnected = TuiMessage::MidiPortsChanged(ports.clone(), ports);
+        state.handle_tui_message(reconnected, &tx).unwrap();
+        assert_eq!(state.console.held_keys(1).count(), 0);
+        let piano = KeyboardInput::new("Console 24:0", 1);
+        assert_eq!(recorded(&state), [(piano, 1)]);
+
+        // Played back, they aren't taken for the controls of other devices
+        let learn = ConsoleAction::Learn {
+            target: ConsoleTargetKind::Stop,
+            index: 0,
+            enable: true,
+        };
+        state.console_action(learn, &tx);
+        let panel = MidiSource {
+            channel: 1,
+            keyboard: Some(KeyboardInput::new("Panel", 0)),
+            has_controls: true,
+        };
+        let press = |state: &mut AppState, source: MidiSource| {
+            let message = TuiMessage::MidiNoteOn(36, 100, source);
+            state.handle_tui_message(message, &tx).unwrap();
+            state.console.engaged_stops.contains(&0)
+        };
+        press(&mut state, panel.clone());
+        let music = MidiSource {
+            has_controls: false,
+            ..1.into()
+        };
+        assert!(!press(&mut state, music));
+        assert!(press(&mut state, 1.into()));
+
+        // Each manual with a keyboard needs a channel of its own
+        let set_channel = ConsoleAction::SetManualChannel {
+            index: 0,
+            channel: Some(1),
+        };
+        state.console_action(set_channel, &tx);
+        assert_eq!(state.console.manual_channels, [Some(1), Some(15)]);
+        assert_eq!(recorded(&state)[0].1, 15);
+
+        state.set_organ_mode(false, &tx);
+        assert!(recorded(&state).is_empty());
     }
 }

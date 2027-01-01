@@ -53,6 +53,15 @@ pub enum ConsoleTargetKind {
     Stop,
     Coupler,
     Combination,
+    /// The real keyboard that plays a manual, which is kept with the console settings.
+    Manual,
+}
+
+impl ConsoleTargetKind {
+    /// Stops and couplers can have one event to switch them on and another one for off.
+    pub fn has_off_event(&self) -> bool {
+        matches!(self, Self::Stop | Self::Coupler)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -105,6 +114,7 @@ impl MidiControlMap {
                 self.console_combinations.insert(id.to_string(), event);
                 return;
             }
+            ConsoleTargetKind::Manual => return,
         };
         let entry = controls.entry(id.to_string()).or_default();
         if is_enable_action {
@@ -125,6 +135,7 @@ impl MidiControlMap {
             ConsoleTargetKind::Combination => {
                 self.console_combinations.remove(id);
             }
+            ConsoleTargetKind::Manual => {}
         }
     }
 
@@ -136,6 +147,7 @@ impl MidiControlMap {
             ConsoleTargetKind::Combination => {
                 return self.console_combinations.get(id).map(|e| e.to_string());
             }
+            ConsoleTargetKind::Manual => return None,
         };
         match (&control.enable_event, &control.disable_event) {
             (Some(on), Some(off)) => Some(format!("{} / {}", on, off)),

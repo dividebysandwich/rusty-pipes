@@ -35,7 +35,7 @@ pub enum ConsoleCommand {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Cell {
-    Channel { manual: usize, channel: Option<u8> },
+    Channel { manual: usize, channel: Option<u8>, keyboard: Option<String> },
     Stop { index: usize, name: String, on: bool, bound: bool },
     Coupler { index: usize, name: String, on: bool, bound: bool },
     Tremulant { id: String, name: String, on: bool },
@@ -55,6 +55,7 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
             let mut cells = vec![Cell::Channel {
                 manual: m.index,
                 channel: m.channel,
+                keyboard: m.keyboard.clone(),
             }];
             cells.extend(m.stops.iter().map(|s| Cell::Stop {
                 index: s.index,
@@ -132,8 +133,11 @@ fn check(on: bool) -> &'static str {
 fn cell_line(cell: &Cell) -> Line<'static> {
     let on_style = |color: Color| Style::default().fg(color).add_modifier(Modifier::BOLD);
     match cell {
-        Cell::Channel { channel, .. } => {
+        Cell::Channel {
+            channel, keyboard, ..
+        } => {
             let text = match channel {
+                _ if keyboard.is_some() => format!("{} ♪", keyboard.as_deref().unwrap_or_default()),
                 Some(c) => format!("{} {}", t!("console.channel"), c + 1),
                 None => format!("{}: {}", t!("console.channel"), t!("console.channel_none")),
             };
@@ -218,7 +222,7 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ConsoleView, state: &mut Conso
     ];
     if let Some(learning) = &view.learning {
         header.push(Span::styled(
-            format!("  {}", t!("console.learn_waiting", name = learning.name)),
+            format!("  {}", learning.instruction()),
             Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
         ));
     } else if view.capture_armed {
@@ -330,6 +334,7 @@ pub fn handle_key(
         KeyCode::Down => state.row = (state.row + 1).min(rows.saturating_sub(1)),
         KeyCode::BackTab | KeyCode::Backspace => {
             let (target, index) = match columns[state.col].1.get(state.row)? {
+                Cell::Channel { manual, .. } => (ConsoleTargetKind::Manual, *manual),
                 Cell::Stop { index, .. } => (ConsoleTargetKind::Stop, *index),
                 Cell::Coupler { index, .. } => (ConsoleTargetKind::Coupler, *index),
                 Cell::Combination { index, .. } => (ConsoleTargetKind::Combination, *index),
@@ -352,7 +357,7 @@ pub fn handle_key(
                     index,
                     enable: true,
                 },
-                Some(l) if l.enable && target != ConsoleTargetKind::Combination => {
+                Some(l) if l.enable && target.has_off_event() => {
                     ConsoleAction::Learn {
                         target,
                         index,
@@ -385,7 +390,13 @@ pub fn handle_key(
             let up = code == KeyCode::PageUp;
             let step = if up { 0.05 } else { -0.05 };
             let action = match columns[state.col].1.get(state.row)? {
-                Cell::Channel { manual, channel } => {
+                // The channel doesn't show while a keyboard is assigned
+                Cell::Channel {
+                    keyboard: Some(_), ..
+                } => return None,
+                Cell::Channel {
+                    manual, channel, ..
+                } => {
                     // None, 1, 2, ... 16
                     let next = match (channel, up) {
                         (None, true) => Some(0),

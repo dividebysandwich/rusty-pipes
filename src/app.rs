@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
+use crate::midi_keyboards::MidiSource;
+
 /// Change hints broadcast to connected web clients. The server sends a hint
 /// and the client refetches the relevant REST endpoint — this avoids having
 /// to serialize full state over the wire and keeps the REST API authoritative.
@@ -104,18 +106,20 @@ pub enum TuiMessage {
     TuiNoteOff(u8, u8, Instant),
     TuiAllNotesOff,
     /// --- Midi events to TUI---
-    /// (note, velocity, channel)
-    MidiNoteOn(u8, u8, u8),
-    /// (note, channel)
-    MidiNoteOff(u8, u8),
-    /// (channel)
-    MidiChannelNotesOff(u8),
+    /// (note, velocity, source)
+    MidiNoteOn(u8, u8, MidiSource),
+    /// (note, source)
+    MidiNoteOff(u8, MidiSource),
+    /// (source)
+    MidiChannelNotesOff(MidiSource),
+    /// MIDI devices were connected. (names of all ports, names of the new ones in use)
+    MidiPortsChanged(Vec<String>, Vec<String>),
     MidiPlaybackFinished,
     MidiProgress(f32, u32, u32),
     MidiSeekChannel(Sender<i32>),
     MidiSysEx(Vec<u8>),
-    /// A continuous controller moved. (controller, value, channel)
-    MidiControlChange(u8, u8, u8),
+    /// A continuous controller moved. (controller, value, source)
+    MidiControlChange(u8, u8, MidiSource),
     ForceClose,
 }
 

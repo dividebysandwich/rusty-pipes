@@ -6,12 +6,14 @@
 //! couplers add. This module holds that state and the key routing; it knows
 //! nothing about audio or UI, which makes it easy to test.
 
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::midi_control::ConsoleTargetKind;
+use crate::midi_keyboards::{KeyboardInput, MidiSource};
 use crate::organ::{
     CombinationKind, ConsoleElement, Coupler, CouplerKind, Division, Organ, PerspectiveSelection,
     Tremulant,
@@ -88,6 +90,17 @@ pub struct LearnView {
     pub name: String,
 }
 
+impl LearnView {
+    /// What the player has to do now.
+    pub fn instruction(&self) -> String {
+        match self.target {
+            ConsoleTargetKind::Manual => t!("console.keyboard_waiting", name = self.name),
+            _ => t!("console.learn_waiting", name = self.name),
+        }
+        .to_string()
+    }
+}
+
 /// Per-organ console settings kept between sessions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -100,6 +113,8 @@ pub struct ConsoleSettings {
     pub separate_window: bool,
     /// Manual id -> MIDI channel (0-15).
     pub manual_channels: HashMap<String, u8>,
+    /// Manual id -> the real keyboard that plays it.
+    pub keyboards: HashMap<String, KeyboardInput>,
     /// Names of the perspectives to load; empty means the default one.
     pub perspectives_enabled: Vec<String>,
     pub perspective_levels: HashMap<String, f32>,
@@ -133,6 +148,7 @@ impl Default for ConsoleSettings {
             graphical: false,
             separate_window: false,
             manual_channels: HashMap::new(),
+            keyboards: HashMap::new(),
             perspectives_enabled: Vec::new(),
             perspective_levels: HashMap::new(),
             engaged_stops: Vec::new(),
@@ -194,6 +210,8 @@ pub struct ConsoleState {
     pub perspectives_enabled: Vec<bool>,
     /// MIDI channel per manual.
     pub manual_channels: Vec<Option<u8>>,
+    /// The real keyboard assigned to each manual.
+    pub keyboards: Vec<Option<KeyboardInput>>,
     /// Keys held per manual (note -> velocity).
     held: Vec<BTreeMap<u8, u8>>,
     /// What the router has told the audio engine to sound.
@@ -249,6 +267,10 @@ impl ConsoleState {
                 used.insert(free);
             }
         }
+
+        let keyboards = organ.manuals.iter();
+        let keyboards = keyboards.map(|m| settings.keyboards.get(&m.id).cloned());
+        state.keyboards = keyboards.collect();
 
         // Registration: saved one if there is any, else the defaults.
         let has_saved = !settings.engaged_stops.is_empty()
@@ -334,6 +356,10 @@ impl ConsoleState {
             .iter()
             .zip(&self.manual_channels)
             .filter_map(|(m, c)| Some((m.id.clone(), (*c)?)))
+            .collect();
+        let keyboards = organ.manuals.iter().zip(&self.keyboards);
+        settings.keyboards = keyboards
+            .filter_map(|(m, k)| Some((m.id.clone(), k.clone()?)))
             .collect();
         settings.engaged_stops = self
             .engaged_stops
@@ -431,6 +457,65 @@ impl ConsoleState {
     ) -> bool {
         let knob = organ.tremulants.get(id).and_then(|t| t.knob);
         self.is_drawn(knob.filter(|_| organ_mode), active.contains(id))
+    }
+
+    /// Lets a real keyboard play this manual and no other one.
+    pub fn assign_keyboard(&mut self, manual: usize, input: KeyboardInput) {
+        if manual >= self.keyboards.len() {
+            return;
+        }
+        for keyboard in &mut self.keyboards {
+            keyboard.take_if(|k| *k == input);
+        }
+        self.keyboards[manual] = Some(input);
+        self.separate_keyboard_channels();
+    }
+
+    /// Recordings tell the manuals of assigned keyboards by their channels, so each of them
+    /// needs one of its own. The last ones are the least likely to be used by other devices.
+    pub fn separate_keyboard_channels(&mut self) {
+        for manual in 0..self.keyboards.len() {
+            let current = self.manual_channels[manual];
+            let users = self.manual_channels.iter().filter(|c| **c == current);
+            let has_own = current.is_some() && users.count() == 1;
+            if self.keyboards[manual].is_some() && !has_own {
+                let is_free = |c: &u8| !self.manual_channels.contains(&Some(*c));
+                self.manual_channels[manual] = (0..16).rev().find(is_free).or(current);
+            }
+        }
+    }
+
+    /// The assigned keyboards with the channel of their manual.
+    pub fn list_keyboards(&self) -> Vec<(KeyboardInput, u8)> {
+        let keyboards = self.keyboards.iter().zip(&self.manual_channels);
+        keyboards
+            .filter_map(|(k, channel)| Some((k.clone()?, (*channel)?)))
+            .collect()
+    }
+
+    /// The name of the keyboard of a manual, with the channel or port number if it
+    /// takes them to tell it from others.
+    fn describe_keyboard(&self, manual: usize) -> Option<String> {
+        let input = self.keyboards.get(manual)?.as_ref()?;
+        let others = self.keyboards.iter().flatten().filter(|k| *k != input);
+        let mut equal = others.filter(|k| k.device_name() == input.device_name());
+        Some(match equal.next() {
+            Some(other) if other.port == input.port => {
+                format!("{} ({})", input.device_name(), input.channel + 1)
+            }
+            Some(_) => input.port.clone(),
+            None => input.device_name().to_string(),
+        })
+    }
+
+    /// Manuals that a message is for: the one its keyboard is assigned to, else those
+    /// that listen to its channel.
+    pub fn manuals_for(&self, source: &MidiSource) -> Vec<usize> {
+        let is_source = |k: &Option<KeyboardInput>| k.is_some() && *k == source.keyboard;
+        match self.keyboards.iter().position(is_source) {
+            Some(manual) => vec![manual],
+            None => self.manuals_for_channel(source.channel),
+        }
     }
 
     /// Manuals that listen to a MIDI channel.
@@ -915,6 +1000,8 @@ pub struct ManualView {
     pub is_pedal: bool,
     /// MIDI channel 0-15.
     pub channel: Option<u8>,
+    /// The real keyboard assigned to it, which plays it whatever its channel is.
+    pub keyboard: Option<String>,
     pub stops: Vec<ItemView>,
     pub couplers: Vec<ItemView>,
     pub tremulants: Vec<TremulantView>,
@@ -1000,6 +1087,7 @@ impl ConsoleState {
                     name: manual.name.clone(),
                     is_pedal: manual.is_pedal,
                     channel: self.manual_channels.get(index).copied().flatten(),
+                    keyboard: self.describe_keyboard(index),
                     stops,
                     couplers: organ
                         .couplers

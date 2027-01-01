@@ -184,11 +184,11 @@ impl GraphicalConsole {
             self.release_pointer(&mut response);
             self.panel = Some(current);
         }
-        if let Some(name) = &state.learning {
+        if let Some(learning) = &state.learning {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    egui::RichText::new(t!("console.learn_waiting", name = name))
+                    egui::RichText::new(learning.instruction())
                         .color(crate::gui_theme::current(ui).danger)
                         .strong(),
                 );
