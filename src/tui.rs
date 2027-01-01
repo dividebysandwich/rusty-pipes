@@ -47,6 +47,8 @@ enum MainViewMode {
     Stops,
     Tremulants,
     Presets,
+    /// The organ's own console (organ mode).
+    Organ,
 }
 
 impl MainViewMode {
@@ -54,7 +56,8 @@ impl MainViewMode {
         match self {
             MainViewMode::Stops => MainViewMode::Tremulants,
             MainViewMode::Tremulants => MainViewMode::Presets,
-            MainViewMode::Presets => MainViewMode::Stops,
+            MainViewMode::Presets => MainViewMode::Organ,
+            MainViewMode::Organ => MainViewMode::Stops,
         }
     }
 }
@@ -66,6 +69,7 @@ struct TuiState {
 
     // Main View Mode (Stops, Tremulants, Presets)
     main_view_mode: MainViewMode,
+    console_state: crate::tui_console::ConsoleTuiState,
 
     // List States for each view
     stop_list_state: ListState, // Renamed from list_state
@@ -104,6 +108,7 @@ impl TuiState {
         Ok(Self {
             mode: AppMode::MainApp, // Always start in MainApp
             main_view_mode: MainViewMode::Stops,
+            console_state: Default::default(),
             app_state,
             stop_list_state,
             tremulant_list_state,
@@ -119,6 +124,7 @@ impl TuiState {
 
     fn next_item(&mut self) {
         match self.main_view_mode {
+            MainViewMode::Organ => {}
             MainViewMode::Stops => {
                 if self.stops_count == 0 {
                     return;
@@ -153,6 +159,7 @@ impl TuiState {
 
     fn prev_item(&mut self) {
         match self.main_view_mode {
+            MainViewMode::Organ => {}
             MainViewMode::Stops => {
                 if self.stops_count == 0 {
                     return;
@@ -381,6 +388,39 @@ pub fn run_tui_loop(
                         // Handle UI Keys (Only on Press)
                         if key.kind == KeyEventKind::Press {
                             match &mut tui_state.mode {
+                                AppMode::MainApp
+                                    if tui_state.main_view_mode == MainViewMode::Organ
+                                        && key.code != KeyCode::Tab
+                                        && {
+                                            // The console view gets first pick of the keys.
+                                            let view =
+                                                tui_state.app_state.lock().unwrap().console_view();
+                                            let command = crate::tui_console::handle_key(
+                                                key.code,
+                                                &view,
+                                                &mut tui_state.console_state,
+                                            );
+                                            let handled = command.is_some();
+                                            let mut state = tui_state.app_state.lock().unwrap();
+                                            match command {
+                                                Some(crate::tui_console::ConsoleCommand::Action(a)) => {
+                                                    state.console_action(a, &audio_tx)
+                                                }
+                                                Some(crate::tui_console::ConsoleCommand::ToggleMode) => {
+                                                    let on = !state.organ_mode;
+                                                    state.set_organ_mode(on, &audio_tx);
+                                                }
+                                                Some(crate::tui_console::ConsoleCommand::Reload) => {
+                                                    *exit_action.lock().unwrap() =
+                                                        MainLoopAction::ReloadOrgan {
+                                                            file: state.organ_file.clone(),
+                                                        };
+                                                    is_running.store(false, Ordering::SeqCst);
+                                                }
+                                                None => {}
+                                            }
+                                            handled
+                                        } => {}
                                 AppMode::MainApp => {
                                     // --- Handle Main App Input ---
                                     match key.code {
@@ -398,6 +438,7 @@ pub fn run_tui_loop(
                                         }
                                         KeyCode::Char('i') => {
                                             match tui_state.main_view_mode {
+                                                MainViewMode::Organ => {}
                                                 MainViewMode::Stops => {
                                                     if let Some(idx) =
                                                         tui_state.stop_list_state.selected()
@@ -747,11 +788,13 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
         .split(frame.area());
 
     // --- Tabs ---
-    let titles = vec!["Stops", "Tremulants", "Presets"];
+    let organ_tab = t!("console.tab").to_string();
+    let titles = vec!["Stops", "Tremulants", "Presets", organ_tab.as_str()];
     let selected_tab = match tui_state.main_view_mode {
         MainViewMode::Stops => 0,
         MainViewMode::Tremulants => 1,
         MainViewMode::Presets => 2,
+        MainViewMode::Organ => 3,
     };
 
     let tabs = ratatui::widgets::Tabs::new(titles)
@@ -789,6 +832,12 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
             content_area,
             app_state,
             &mut tui_state.preset_list_state,
+        ),
+        MainViewMode::Organ => crate::tui_console::draw(
+            frame,
+            content_area,
+            &app_state.console_view(),
+            &mut tui_state.console_state,
         ),
     }
 

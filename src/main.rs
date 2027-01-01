@@ -51,6 +51,7 @@ mod organ_state;
 mod test_support;
 mod tui;
 mod tui_config;
+mod tui_console;
 mod tui_filepicker;
 mod tui_lcd;
 mod tui_midi;

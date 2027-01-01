@@ -531,5 +531,6 @@ console:
   reload_hint: "Reload the organ to apply the perspective selection."
   not_loaded: "not loaded"
   keyboard_manual: "Computer keyboard plays:"
-  help_tui: "Tab: Direct/Organ | Arrows: move | Space/Enter: toggle | +/-: adjust | c: channel | s: Set | x: Cancel | r: Reload"
+  help_tui: "Home: Direct/Organ | Arrows: move | Enter: toggle | PgUp/PgDn: adjust | Ins: Set | Del: Cancel | End: reload"
+  extras: "Console"
   err_fmt: "Console action failed: %{err}"
