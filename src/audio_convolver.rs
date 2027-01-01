@@ -9,6 +9,9 @@ use symphonia::core::errors::Error;
 use crate::wav::{WavSampleReader, parse_wav_metadata};
 use crate::wav_converter::open_symphonia_reader;
 
+/// How much of a FLAC or MP3 file is read as an impulse response.
+const MAX_COMPRESSED_SECONDS: usize = 60;
+
 /// Simple Linear Interpolation Resampler.
 pub fn resample_interleaved(
     input: &[f32],
@@ -124,6 +127,17 @@ fn read_compressed(path: &Path) -> Result<ImpulseResponse> {
         }
         decoded.copy_to_vec_interleaved(&mut packet_samples);
         ir.samples.extend_from_slice(&packet_samples);
+        // No room rings this long. A piece of music that ended up among the
+        // reverbs would take a lot of memory.
+        let seconds = ir.samples.len() / (channels * sample_rate as usize).max(1);
+        if seconds >= MAX_COMPRESSED_SECONDS {
+            log::warn!(
+                "[Convolver] Only the first {} seconds of {:?} are used",
+                MAX_COMPRESSED_SECONDS,
+                path
+            );
+            break;
+        }
     }
     if skipped_packets > 0 {
         log::warn!(
