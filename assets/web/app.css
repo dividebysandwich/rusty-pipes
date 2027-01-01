@@ -911,3 +911,127 @@ input[type="number"] {
   min-width: 4.5rem;
 }
 
+
+/* ORGAN MODE (CONSOLE) */
+.console-mode {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+.segmented {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: inherit;
+  padding: 0.45rem 1rem;
+  cursor: pointer;
+}
+.segmented.active {
+  background: var(--accent);
+  border-color: var(--accent-strong);
+  color: #201400;
+  font-weight: 600;
+}
+.segmented:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.console-inactive .console-manuals,
+.console-inactive .console-top {
+  opacity: 0.55;
+}
+.console-manuals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.console-manual {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+}
+.console-manual-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+.console-manual-head h3 {
+  margin: 0;
+}
+.console-manual-head h3.playing {
+  color: var(--accent);
+}
+.console-manual-head select {
+  max-width: 9.5rem;
+}
+.console-manual h4,
+.console-top h4 {
+  margin: 0.75rem 0 0.35rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+}
+.console-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.console-top .console-items {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.console-item {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: inherit;
+  padding: 0.5rem 0.65rem;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+.console-item.active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #0d2010;
+  font-weight: 600;
+}
+.console-item.coupler.active {
+  background: var(--accent);
+  border-color: var(--accent-strong);
+  color: #201400;
+}
+.console-item.set.active {
+  background: #c0392b;
+  border-color: #c0392b;
+  color: #fff;
+}
+.console-item.combination {
+  min-width: 3rem;
+  text-align: center;
+}
+.console-extras {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.console-extras .card {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+}
+.console-extras .card h3 {
+  margin-top: 0;
+}
+.console-slider-label {
+  min-width: 8rem;
+}

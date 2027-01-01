@@ -122,6 +122,10 @@ const api = {
   setReverbMix: (mix) => api.json("POST", "/audio/reverbs/mix", { mix }),
   recordMidi: (active) => api.json("POST", "/record/midi", { active }),
   recordAudio: (active) => api.json("POST", "/record/audio", { active }),
+  console: () => api.json("GET", "/console"),
+  consoleAction: (action) => api.json("POST", "/console/action", action),
+  consoleMode: (organMode) => api.json("POST", "/console/mode", { organ_mode: organMode }),
+  consoleReload: () => api.json("POST", "/console/reload"),
   tremulants: () => api.json("GET", "/tremulants"),
   setTremulant: (id, active) =>
     api.json("POST", `/tremulants/${encodeURIComponent(id)}`, { active }),
@@ -310,6 +314,10 @@ function setupTabs() {
       if (target === "organs") loadOrgans().catch(() => {});
     });
   });
+  // Deep link, e.g. /ui/#console opens the Organ tab.
+  const wanted = window.location.hash.replace("#", "");
+  const initial = Array.from(tabs).find((t) => t.dataset.tab === wanted);
+  if (initial) initial.click();
 }
 
 // ---------- Tabs (config view) ----------
@@ -652,6 +660,256 @@ function openSavePresetDialog(preset) {
 }
 
 // ---------- Tremulants ----------
+// =============================================================================
+// Organ mode (console)
+// =============================================================================
+async function loadConsole() {
+  state.console = await api.console();
+  renderConsole();
+}
+
+async function consoleAction(action) {
+  try {
+    state.console = await api.consoleAction(action);
+    renderConsole();
+  } catch (e) {
+    toast(t("console_err_fmt", { err: e.message }), { error: true });
+  }
+}
+
+async function setConsoleMode(organMode) {
+  try {
+    state.console = await api.consoleMode(organMode);
+    renderConsole();
+  } catch (e) {
+    toast(t("console_err_fmt", { err: e.message }), { error: true });
+  }
+}
+
+function consoleButton(label, active, onTap, extraClass) {
+  const b = document.createElement("button");
+  b.className = "console-item" + (extraClass ? " " + extraClass : "");
+  if (active) b.classList.add("active");
+  b.textContent = label;
+  b.addEventListener("click", onTap);
+  return b;
+}
+
+function consoleGroup(parent, title, items) {
+  if (items.length === 0) return;
+  const h = document.createElement("h4");
+  h.textContent = title;
+  parent.appendChild(h);
+  const box = document.createElement("div");
+  box.className = "console-items";
+  items.forEach((el) => box.appendChild(el));
+  parent.appendChild(box);
+}
+
+function consoleSlider(label, value, max, onInput, suffix) {
+  const row = document.createElement("div");
+  row.className = "slider-row";
+  const name = document.createElement("span");
+  name.className = "console-slider-label";
+  name.textContent = label;
+  const input = document.createElement("input");
+  input.type = "range";
+  input.min = "0";
+  input.max = String(max);
+  input.step = "0.01";
+  input.value = String(value);
+  const out = document.createElement("span");
+  out.className = "slider-value";
+  out.textContent = Math.round(value * 100) + "%";
+  input.addEventListener("input", () => {
+    out.textContent = Math.round(parseFloat(input.value) * 100) + "%";
+  });
+  input.addEventListener("change", () => onInput(parseFloat(input.value)));
+  row.appendChild(name);
+  row.appendChild(input);
+  row.appendChild(out);
+  if (suffix) row.appendChild(suffix);
+  return row;
+}
+
+function renderConsole() {
+  const view = state.console;
+  const body = document.getElementById("console-body");
+  if (!view || !body) return;
+  const direct = document.getElementById("console-mode-direct");
+  const organ = document.getElementById("console-mode-organ");
+  direct.classList.toggle("active", !view.organ_mode);
+  organ.classList.toggle("active", view.organ_mode);
+  organ.disabled = !view.available;
+  body.innerHTML = "";
+
+  if (!view.available) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = t("console_unavailable");
+    body.appendChild(p);
+    return;
+  }
+  body.classList.toggle("console-inactive", !view.organ_mode);
+
+  // Generals, Set and Cancel
+  const top = document.createElement("div");
+  top.className = "console-top";
+  const generalItems = view.generals.map((g) =>
+    consoleButton(g.name, false, () => consoleAction({ action: "combination", index: g.index }), "combination")
+  );
+  const hasCombinations =
+    view.generals.length > 0 || view.manuals.some((m) => m.divisionals.length > 0);
+  if (hasCombinations) {
+    generalItems.push(
+      consoleButton(t("console_set"), view.capture_armed, () =>
+        consoleAction({ action: "set_capture", on: !view.capture_armed }), "set")
+    );
+  }
+  generalItems.push(
+    consoleButton(t("console_cancel"), false, () => consoleAction({ action: "cancel" }), "cancel")
+  );
+  consoleGroup(top, t("console_generals"), generalItems);
+  if (view.capture_armed) {
+    const hint = document.createElement("p");
+    hint.className = "muted";
+    hint.textContent = t("console_set_hint");
+    top.appendChild(hint);
+  }
+  body.appendChild(top);
+
+  // One column per manual
+  const manuals = document.createElement("div");
+  manuals.className = "console-manuals";
+  view.manuals.forEach((m) => {
+    const col = document.createElement("div");
+    col.className = "console-manual";
+    const head = document.createElement("div");
+    head.className = "console-manual-head";
+    const h = document.createElement("h3");
+    h.textContent = m.name;
+    if (m.held_keys.length > 0) h.classList.add("playing");
+    head.appendChild(h);
+    const sel = document.createElement("select");
+    sel.title = t("console_channel");
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = t("console_channel") + ": " + t("console_channel_none");
+    sel.appendChild(none);
+    for (let c = 0; c < 16; c++) {
+      const o = document.createElement("option");
+      o.value = String(c);
+      o.textContent = t("console_channel") + " " + (c + 1);
+      sel.appendChild(o);
+    }
+    sel.value = m.channel === null || m.channel === undefined ? "" : String(m.channel);
+    sel.addEventListener("change", () =>
+      consoleAction({
+        action: "set_manual_channel",
+        index: m.index,
+        channel: sel.value === "" ? null : parseInt(sel.value, 10),
+      })
+    );
+    head.appendChild(sel);
+    col.appendChild(head);
+
+    consoleGroup(
+      col,
+      t("console_stops"),
+      m.stops.map((s) =>
+        consoleButton(s.name, s.active, () => consoleAction({ action: "toggle_stop", index: s.index }))
+      )
+    );
+    consoleGroup(
+      col,
+      t("console_couplers"),
+      m.couplers.map((c) =>
+        consoleButton(c.name, c.active, () => consoleAction({ action: "toggle_coupler", index: c.index }), "coupler")
+      )
+    );
+    consoleGroup(
+      col,
+      t("console_tremulants"),
+      m.tremulants.map((tr) =>
+        consoleButton(tr.name, tr.active, () => consoleAction({ action: "toggle_tremulant", id: tr.id }), "coupler")
+      )
+    );
+    consoleGroup(
+      col,
+      t("console_combinations"),
+      m.divisionals.map((d) =>
+        consoleButton(d.name, false, () => consoleAction({ action: "combination", index: d.index }), "combination")
+      )
+    );
+    manuals.appendChild(col);
+  });
+  body.appendChild(manuals);
+
+  // Swell boxes and perspectives
+  const extras = document.createElement("div");
+  extras.className = "console-extras";
+  if (view.enclosures.length > 0) {
+    const box = document.createElement("div");
+    box.className = "card";
+    const h = document.createElement("h3");
+    h.textContent = t("console_enclosures");
+    box.appendChild(h);
+    view.enclosures.forEach((e) =>
+      box.appendChild(
+        consoleSlider(e.name, e.position, 1, (v) =>
+          consoleAction({ action: "set_enclosure", index: e.index, position: v })
+        )
+      )
+    );
+    extras.appendChild(box);
+  }
+  if (view.perspectives.length > 0) {
+    const box = document.createElement("div");
+    box.className = "card";
+    const h = document.createElement("h3");
+    h.textContent = t("console_perspectives");
+    box.appendChild(h);
+    const hint = document.createElement("p");
+    hint.className = "muted";
+    hint.textContent = t("console_perspective_hint");
+    box.appendChild(hint);
+    view.perspectives.forEach((p) => {
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = p.enabled;
+      check.title = p.loaded ? "" : t("console_not_loaded");
+      check.addEventListener("change", () =>
+        consoleAction({ action: "set_perspective_enabled", index: p.index, on: check.checked })
+      );
+      const label = p.loaded ? p.name : p.name + " (" + t("console_not_loaded") + ")";
+      box.appendChild(
+        consoleSlider(label, p.level, 2, (v) =>
+          consoleAction({ action: "set_perspective_level", index: p.index, level: v }), check)
+      );
+    });
+    if (view.needs_reload) {
+      const hint2 = document.createElement("p");
+      hint2.className = "muted";
+      hint2.textContent = t("console_reload_hint");
+      box.appendChild(hint2);
+      box.appendChild(
+        consoleButton(t("console_reload"), false, () => {
+          api.consoleReload().catch((e) => toast(t("console_err_fmt", { err: e.message }), { error: true }));
+        }, "set")
+      );
+    }
+    extras.appendChild(box);
+  }
+  body.appendChild(extras);
+}
+
+function setupConsoleControls() {
+  const direct = document.getElementById("console-mode-direct");
+  const organ = document.getElementById("console-mode-organ");
+  if (direct) direct.addEventListener("click", () => setConsoleMode(false));
+  if (organ) organ.addEventListener("click", () => setConsoleMode(true));
+}
+
 async function loadTremulants() {
   state.tremulants = await api.tremulants();
   renderTremulants();
@@ -1839,6 +2097,10 @@ function handleWsMessage(msg) {
       break;
     case "TremulantsChanged":
       loadTremulants().catch(() => {});
+      loadConsole().catch(() => {});
+      break;
+    case "ConsoleChanged":
+      loadConsole().catch(() => {});
       break;
     case "AudioChanged":
       api
@@ -1872,6 +2134,7 @@ function refetchAllPlay() {
     loadStops(),
     loadPresets(),
     loadTremulants(),
+    loadConsole(),
     loadAudio(),
   ]);
 }
@@ -1891,6 +2154,7 @@ async function init() {
   setupConfigTabs();
   setupChannelSelect();
   setupAudioControls();
+  setupConsoleControls();
   setupRecordingControls();
   setupConfigControls();
   setupFileBrowser();

@@ -1254,9 +1254,12 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
             .filter_map(|id| stop_index.get(id).copied())
             .collect();
         // Tremulants of a division: those listed on the manual plus those
-        // acting on the windchests its ranks stand on.
+        // acting on the windchests a good part of its stops stand on (a
+        // single stop borrowed from another division does not count).
         let mut tremulant_ids = lists.tremulants.clone();
+        let mut counts: HashMap<String, usize> = HashMap::new();
         for &si in &stop_indices {
+            let mut ids: Vec<String> = Vec::new();
             for rank_id in &organ.stops[si].rank_ids {
                 let wc = organ
                     .ranks
@@ -1264,11 +1267,24 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                     .and_then(|r| r.windchest_group_id.as_ref())
                     .and_then(|id| windchest(organ, id));
                 for t in wc.map(|w| w.tremulant_ids.clone()).unwrap_or_default() {
-                    let t = object_ref(&t).map(|r| r.0).unwrap_or(t);
-                    if !tremulant_ids.contains(&t) {
-                        tremulant_ids.push(t);
-                    }
+                    ids.push(object_ref(&t).map(|r| r.0).unwrap_or(t));
                 }
+            }
+            ids.sort();
+            ids.dedup();
+            for id in ids {
+                *counts.entry(id).or_default() += 1;
+            }
+        }
+        let mut from_chests: Vec<String> = counts
+            .into_iter()
+            .filter(|(_, count)| count * 4 >= stop_indices.len())
+            .map(|(id, _)| id)
+            .collect();
+        from_chests.sort();
+        for id in from_chests {
+            if !tremulant_ids.contains(&id) {
+                tremulant_ids.push(id);
             }
         }
 

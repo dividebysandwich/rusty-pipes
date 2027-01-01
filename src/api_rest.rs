@@ -301,7 +301,11 @@ macro_rules! require_config {
         midi_learn_cancel,
         clear_stop_binding,
         clear_tremulant_binding,
-        clear_preset_binding
+        clear_preset_binding,
+        get_console,
+        console_action,
+        set_console_mode,
+        reload_console
     ),
     components(
         schemas(
@@ -784,6 +788,81 @@ async fn set_reverb_mix(
     };
     broadcast(&data, WsMessage::AudioChanged);
     HttpResponse::Ok().json(serde_json::json!({"status": "success", "mix": mix}))
+}
+
+// --- Organ mode (console) ---
+
+#[derive(Deserialize, ToSchema)]
+struct ConsoleModeRequest {
+    /// True for organ mode, false for direct mode.
+    organ_mode: bool,
+}
+
+/// Get the console: manuals with their stops, couplers, tremulants and
+/// divisional combinations, plus generals, enclosures and perspectives.
+#[utoipa::path(
+    get, path = "/console", tag = "Console",
+    responses((status = 200, description = "Console state. `available` is false when the organ definition has no console information."))
+)]
+async fn get_console(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let state = play.app_state.lock().unwrap();
+    HttpResponse::Ok().json(state.console_view())
+}
+
+/// Apply one console action.
+///
+/// The body is a JSON object tagged by `action`, for example
+/// `{"action":"toggle_stop","index":3}`, `{"action":"set_coupler","index":0,"on":true}`,
+/// `{"action":"toggle_tremulant","id":"001"}`, `{"action":"combination","index":2}`,
+/// `{"action":"set_capture","on":true}`, `{"action":"cancel"}`,
+/// `{"action":"set_enclosure","index":0,"position":0.5}`,
+/// `{"action":"set_perspective_level","index":1,"level":0.8}`,
+/// `{"action":"set_perspective_enabled","index":1,"on":true}` or
+/// `{"action":"set_manual_channel","index":0,"channel":2}`.
+#[utoipa::path(
+    post, path = "/console/action", tag = "Console",
+    responses((status = 200, description = "The console state after the action"), (status = 400))
+)]
+async fn console_action(
+    body: web::Json<crate::console_state::ConsoleAction>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    state.console_action(body.into_inner(), &play.audio_tx);
+    HttpResponse::Ok().json(state.console_view())
+}
+
+/// Switch between organ mode and direct mode.
+#[utoipa::path(
+    post, path = "/console/mode", tag = "Console",
+    responses((status = 200, description = "The console state after the switch"))
+)]
+async fn set_console_mode(
+    body: web::Json<ConsoleModeRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    state.set_organ_mode(body.organ_mode, &play.audio_tx);
+    HttpResponse::Ok().json(state.console_view())
+}
+
+/// Reload the organ, which applies a changed perspective selection.
+#[utoipa::path(
+    post, path = "/console/reload", tag = "Console",
+    responses((status = 200))
+)]
+async fn reload_console(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let file = play.app_state.lock().unwrap().organ_file.clone();
+    if file.as_os_str().is_empty() {
+        return HttpResponse::InternalServerError().body("Organ file unknown");
+    }
+    *play.exit_action.lock().unwrap() = MainLoopAction::ReloadOrgan { file };
+    let _ = play.audio_tx.send(AppMessage::Quit);
+    HttpResponse::Ok().json(serde_json::json!({"status": "reloading"}))
 }
 
 /// Get list of Tremulants and their status.
@@ -2139,6 +2218,10 @@ pub fn start_api_server(
                 .route("/record/midi", web::post().to(start_stop_midi_recording))
                 .route("/record/audio", web::post().to(start_stop_audio_recording))
                 // Tremulants
+                .route("/console", web::get().to(get_console))
+                .route("/console/action", web::post().to(console_action))
+                .route("/console/mode", web::post().to(set_console_mode))
+                .route("/console/reload", web::post().to(reload_console))
                 .route("/tremulants", web::get().to(get_tremulants))
                 .route("/tremulants/{trem_id}", web::post().to(set_tremulant))
                 // MIDI Learn (web flow)

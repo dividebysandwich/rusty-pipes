@@ -26,7 +26,7 @@ pub struct NoteChange {
 }
 
 /// Something the user (or a MIDI binding, or a web client) does to the console.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ConsoleAction {
     SetStop { index: usize, on: bool },

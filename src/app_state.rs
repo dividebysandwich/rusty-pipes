@@ -154,6 +154,8 @@ pub struct AppState {
     console_settings_path: Option<PathBuf>,
     /// Manual the computer keyboard plays in organ mode.
     pub keyboard_manual: usize,
+    /// Definition file of the loaded organ (used to reload it).
+    pub organ_file: PathBuf,
 
     /// ID of the organ in the library
     pub organ_id: String,
@@ -281,6 +283,7 @@ impl AppState {
             console,
             console_settings_path: Some(console_settings_path),
             keyboard_manual,
+            organ_file: PathBuf::new(),
             organ_id: organ_id.to_string(),
             organ_state_tx,
         })

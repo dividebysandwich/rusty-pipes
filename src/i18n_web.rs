@@ -112,6 +112,30 @@ pub fn web_translations() -> Value {
         t!("web.tremulants_hint").into(),
     );
     s.insert("no_tremulants".into(), t!("web.no_tremulants").into());
+    s.insert("console_tab".into(), t!("console.tab").into());
+    s.insert("console_mode_direct".into(), t!("console.mode_direct").into());
+    s.insert("console_mode_organ".into(), t!("console.mode_organ").into());
+    s.insert("console_mode_label".into(), t!("console.mode_label").into());
+    s.insert("console_mode_hint".into(), t!("console.mode_hint").into());
+    s.insert("console_unavailable".into(), t!("console.unavailable").into());
+    s.insert("console_channel".into(), t!("console.channel").into());
+    s.insert("console_channel_none".into(), t!("console.channel_none").into());
+    s.insert("console_stops".into(), t!("console.stops").into());
+    s.insert("console_couplers".into(), t!("console.couplers").into());
+    s.insert("console_tremulants".into(), t!("console.tremulants").into());
+    s.insert("console_combinations".into(), t!("console.combinations").into());
+    s.insert("console_generals".into(), t!("console.generals").into());
+    s.insert("console_set".into(), t!("console.set").into());
+    s.insert("console_set_hint".into(), t!("console.set_hint").into());
+    s.insert("console_cancel".into(), t!("console.cancel").into());
+    s.insert("console_enclosures".into(), t!("console.enclosures").into());
+    s.insert("console_perspectives".into(), t!("console.perspectives").into());
+    s.insert("console_perspective_hint".into(), t!("console.perspective_hint").into());
+    s.insert("console_reload".into(), t!("console.reload").into());
+    s.insert("console_reload_hint".into(), t!("console.reload_hint").into());
+    s.insert("console_not_loaded".into(), t!("console.not_loaded").into());
+    s.insert("console_keyboard_manual".into(), t!("console.keyboard_manual").into());
+    s.insert("console_err_fmt".into(), t!("console.err_fmt").into());
     s.insert(
         "audio_master_gain".into(),
         t!("web.audio_master_gain").into(),

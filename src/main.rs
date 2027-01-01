@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-rust_i18n::i18n!("locales");
+rust_i18n::i18n!("locales", fallback = "en");
 
 mod api_rest;
 mod app;
@@ -747,6 +747,7 @@ fn main() -> Result<()> {
 
         app_state.lock().unwrap().restore_organ_state(&audio_tx)?;
         app_state.lock().unwrap().init_console_audio(&audio_tx);
+        app_state.lock().unwrap().organ_file = config.organ_file.clone();
 
         // --- Initialize MIDI Output & LCDs ---
         {
