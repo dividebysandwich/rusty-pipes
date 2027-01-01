@@ -1,12 +1,13 @@
 use anyhow::{Context, Result, anyhow};
 use quick_xml::de::Deserializer;
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use rust_i18n::t;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, canonicalize};
-use std::io::BufReader;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
@@ -23,6 +24,13 @@ fn default_i64() -> i64 {
 }
 fn default_u8() -> u8 {
     0
+}
+
+/// Reads an integer, treating an empty or malformed value like a missing one
+/// so that a blank optional field doesn't discard the whole element.
+fn i64_or_default<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    Ok(value.trim().parse().unwrap_or_else(|_| default_i64()))
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -124,10 +132,32 @@ struct XmlAttackSample {
 struct XmlReleaseSample {
     #[serde(rename = "LayerID")]
     layer_id: String,
-    #[serde(rename = "MaxKeypressTimeMilliseconds", default = "default_i64")]
-    max_key_press_time_ms: i64,
+    #[serde(
+        rename = "ReleaseSelCriteria_LatestKeyReleaseTimeMs",
+        default = "default_i64",
+        deserialize_with = "i64_or_default"
+    )]
+    latest_key_release_time_ms: i64,
+    // Separate field instead of a serde alias, which rejects elements that have both
+    #[serde(
+        rename = "MaxKeypressTimeMilliseconds",
+        default = "default_i64",
+        deserialize_with = "i64_or_default"
+    )]
+    max_keypress_time_ms: i64,
     #[serde(rename = "SampleID")]
     sample_id: String,
+}
+
+impl XmlReleaseSample {
+    /// Longest key press this release is meant for, or -1 for the default release.
+    fn max_key_press_time_ms(&self) -> i64 {
+        if self.latest_key_release_time_ms != default_i64() {
+            self.latest_key_release_time_ms
+        } else {
+            self.max_keypress_time_ms
+        }
+    }
 }
 
 /// Determine the organ root directory by checking for the existence
@@ -181,6 +211,111 @@ fn detect_hauptwerk_organ_root(xml_path: &Path) -> Result<PathBuf> {
         "Invalid Hauptwerk file structure. Could not locate 'OrganInstallationPackages' sibling directory for {:?}",
         xml_path
     ))
+}
+
+/// Deserializes a single XML element that was captured as a string.
+fn parse_snippet<'a, T: Deserialize<'a>>(xml: &'a str) -> Result<T> {
+    let mut reader = quick_xml::reader::NsReader::from_str(xml);
+    // read_element_raw() already trimmed the values. Trimming here would also
+    // strip the spaces around entities, which split a value into several events.
+    reader.config_mut().trim_text(false);
+    reader.config_mut().expand_empty_elements = true;
+    let mut deserializer = Deserializer::borrowing(reader);
+    T::deserialize(&mut deserializer).map_err(|e| anyhow::anyhow!("{}", e))
+}
+
+/// Copies the element opened by `start_event`, up to its end tag, into a string.
+fn read_element_raw<R: BufRead>(
+    reader: &mut Reader<R>,
+    start_event: &BytesStart,
+    tag_name: &[u8],
+) -> Result<String> {
+    let mut depth = 1;
+    let mut xml = String::from("<");
+    let name_str = String::from_utf8_lossy(tag_name);
+    xml.push_str(&name_str);
+
+    for attr in start_event.attributes() {
+        let attr = attr?;
+        xml.push(' ');
+        xml.push_str(attr.key.as_ref());
+        xml.push_str("=\"");
+        xml.push_str(&attr.value);
+        xml.push_str("\"");
+    }
+    xml.push('>');
+
+    let mut buf = Vec::new();
+    // Text and entities of the current value, trimmed once it is complete
+    let mut value = String::new();
+    loop {
+        let event = reader.read_event_into(&mut buf)?;
+        if !matches!(event, Event::Text(_) | Event::GeneralRef(_)) {
+            xml.push_str(value.trim_ascii());
+            value.clear();
+        }
+        match event {
+            Event::Start(e) => {
+                depth += 1;
+                xml.push('<');
+                xml.push_str(e.name().as_ref());
+                for attr in e.attributes() {
+                    let attr = attr?;
+                    xml.push(' ');
+                    xml.push_str(attr.key.as_ref());
+                    xml.push_str("=\"");
+                    xml.push_str(&attr.value);
+                    xml.push_str("\"");
+                }
+                xml.push('>');
+            }
+            Event::End(e) => {
+                depth -= 1;
+                xml.push_str("</");
+                xml.push_str(e.name().as_ref());
+                xml.push('>');
+                if depth == 0 {
+                    return Ok(xml);
+                }
+            }
+            Event::Empty(e) => {
+                xml.push('<');
+                xml.push_str(e.name().as_ref());
+                for attr in e.attributes() {
+                    let attr = attr?;
+                    xml.push(' ');
+                    xml.push_str(attr.key.as_ref());
+                    xml.push_str("=\"");
+                    xml.push_str(&attr.value);
+                    xml.push_str("\"");
+                }
+                xml.push_str("/>");
+            }
+            Event::Text(e) => value.push_str(&e),
+            // Entities such as "&#xDF;" arrive separately from the surrounding text
+            Event::GeneralRef(e) => {
+                let name: &str = &e;
+                let is_known = match e.resolve_char_ref() {
+                    Ok(Some(_)) => true,
+                    Ok(None) => resolve_predefined_entity(&name).is_some(),
+                    Err(_) => false,
+                };
+                // Escape unknown entities so they stay as text. Left as they
+                // are, they would make the whole element fail to parse.
+                value.push_str(if is_known { "&" } else { "&amp;" });
+                value.push_str(&name);
+                value.push(';');
+            }
+            Event::CData(e) => {
+                xml.push_str("<![CDATA[");
+                xml.push_str(&e);
+                xml.push_str("]]>");
+            }
+            Event::Eof => return Err(anyhow!("Unexpected EOF while reading {}", name_str)),
+            _ => {}
+        }
+        buf.clear();
+    }
 }
 
 /// Loads and parses a Hauptwerk (.Organ_Hauptwerk_xml) file.
@@ -269,86 +404,6 @@ fn load_hauptwerk_with_cache(
 
     let mut buf = Vec::new();
     let mut current_object_type = String::new();
-
-    fn parse_snippet<'a, T: Deserialize<'a>>(xml: &'a str) -> Result<T> {
-        let mut reader = quick_xml::reader::NsReader::from_str(xml);
-        reader.config_mut().trim_text(true);
-        reader.config_mut().expand_empty_elements = true;
-        let mut deserializer = Deserializer::borrowing(reader);
-        T::deserialize(&mut deserializer).map_err(|e| anyhow::anyhow!("{}", e))
-    }
-
-    fn read_element_raw(
-        reader: &mut Reader<BufReader<File>>,
-        start_event: &BytesStart,
-        tag_name: &[u8],
-    ) -> Result<String> {
-        let mut depth = 1;
-        let mut xml = String::from("<");
-        let name_str = String::from_utf8_lossy(tag_name);
-        xml.push_str(&name_str);
-
-        for attr in start_event.attributes() {
-            let attr = attr?;
-            xml.push(' ');
-            xml.push_str(attr.key.as_ref());
-            xml.push_str("=\"");
-            xml.push_str(&attr.value);
-            xml.push_str("\"");
-        }
-        xml.push('>');
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(e) => {
-                    depth += 1;
-                    xml.push('<');
-                    xml.push_str(e.name().as_ref());
-                    for attr in e.attributes() {
-                        let attr = attr?;
-                        xml.push(' ');
-                        xml.push_str(attr.key.as_ref());
-                        xml.push_str("=\"");
-                        xml.push_str(&attr.value);
-                        xml.push_str("\"");
-                    }
-                    xml.push('>');
-                }
-                Event::End(e) => {
-                    depth -= 1;
-                    xml.push_str("</");
-                    xml.push_str(e.name().as_ref());
-                    xml.push('>');
-                    if depth == 0 {
-                        return Ok(xml);
-                    }
-                }
-                Event::Empty(e) => {
-                    xml.push('<');
-                    xml.push_str(e.name().as_ref());
-                    for attr in e.attributes() {
-                        let attr = attr?;
-                        xml.push(' ');
-                        xml.push_str(attr.key.as_ref());
-                        xml.push_str("=\"");
-                        xml.push_str(&attr.value);
-                        xml.push_str("\"");
-                    }
-                    xml.push_str("/>");
-                }
-                Event::Text(e) => xml.push_str(&e),
-                Event::CData(e) => {
-                    xml.push_str("<![CDATA[");
-                    xml.push_str(&e);
-                    xml.push_str("]]>");
-                }
-                Event::Eof => return Err(anyhow!("Unexpected EOF while reading {}", name_str)),
-                _ => {}
-            }
-            buf.clear();
-        }
-    }
 
     fn deserialize_empty_item<T: for<'de> Deserialize<'de>>(
         empty_event: &BytesStart,
@@ -504,7 +559,8 @@ fn load_hauptwerk_with_cache(
                                         xml_release_samples.push(XmlReleaseSample {
                                             layer_id: obj.b.unwrap_or_default(),
                                             sample_id: obj.c.unwrap_or_default(),
-                                            max_key_press_time_ms: -1,
+                                            latest_key_release_time_ms: -1,
+                                            max_keypress_time_ms: -1,
                                         })
                                     }
                                     "Sample" => xml_samples.push(XmlSample {
@@ -617,7 +673,8 @@ fn load_hauptwerk_with_cache(
                                     xml_release_samples.push(XmlReleaseSample {
                                         layer_id: obj.b.unwrap_or_default(),
                                         sample_id: obj.c.unwrap_or_default(),
-                                        max_key_press_time_ms: -1,
+                                        latest_key_release_time_ms: -1,
+                                        max_keypress_time_ms: -1,
                                     })
                                 }
                                 "Sample" => xml_samples.push(XmlSample {
@@ -944,7 +1001,7 @@ fn load_hauptwerk_with_cache(
                         ) {
                             releases.push(ReleaseSample {
                                 path: extracted_path,
-                                max_key_press_time_ms: release_link.max_key_press_time_ms,
+                                max_key_press_time_ms: release_link.max_key_press_time_ms(),
                                 preloaded_bytes: None,
                             });
                         }
@@ -960,7 +1017,7 @@ fn load_hauptwerk_with_cache(
                             Ok(final_rel_path) => {
                                 releases.push(ReleaseSample {
                                     path: final_rel_path,
-                                    max_key_press_time_ms: release_link.max_key_press_time_ms,
+                                    max_key_press_time_ms: release_link.max_key_press_time_ms(),
                                     preloaded_bytes: None,
                                 });
                             }
@@ -1413,5 +1470,95 @@ mod tests {
         assert_eq!(organ.stops[0].name, "P Subbass 16'");
         assert_eq!(organ.stops[0].rank_ids, ["1"]);
         assert!(organ.ranks["1"].pipes.contains_key(&36));
+    }
+}
+
+#[cfg(test)]
+mod xml_tests {
+    use super::*;
+
+    /// Runs an element through the same capture-then-deserialize steps as the loader.
+    fn parse_element<T: for<'de> Deserialize<'de>>(xml: &str) -> T {
+        let mut reader = Reader::from_reader(xml.as_bytes());
+        let mut buf = Vec::new();
+        let Event::Start(start) = reader.read_event_into(&mut buf).unwrap() else {
+            panic!("expected a start tag");
+        };
+        let raw = read_element_raw(&mut reader, &start, start.name().as_ref().as_bytes()).unwrap();
+        parse_snippet(&raw).unwrap()
+    }
+
+    fn parse_stop_name(name: &str) -> String {
+        let xml = format!("<Stop><StopID>2</StopID><Name>{name}</Name></Stop>");
+        parse_element::<XmlStop>(&xml).name
+    }
+
+    fn parse_release_time(field: &str) -> i64 {
+        let xml = format!(
+            "<Pipe_SoundEngine01_ReleaseSample><LayerID>1</LayerID><SampleID>2</SampleID>{field}</Pipe_SoundEngine01_ReleaseSample>"
+        );
+        parse_element::<XmlReleaseSample>(&xml).max_key_press_time_ms()
+    }
+
+    #[test]
+    fn keeps_character_references_in_names() {
+        assert_eq!(parse_stop_name("P  Contraba&#xDF; 16'"), "P  Contrabaß 16'");
+        assert_eq!(parse_stop_name("Holzfl&#246;te 8'"), "Holzflöte 8'");
+    }
+
+    #[test]
+    fn keeps_predefined_entities_in_names() {
+        assert_eq!(parse_stop_name("Flute &amp; Reed"), "Flute & Reed");
+        assert_eq!(parse_stop_name("a &lt; b"), "a < b");
+    }
+
+    #[test]
+    fn keeps_unknown_entities_as_text() {
+        assert_eq!(parse_stop_name("Fl&ouml;te 8'"), "Fl&ouml;te 8'");
+        assert_eq!(parse_stop_name("Gedackt&#0; 8'"), "Gedackt&#0; 8'");
+    }
+
+    #[test]
+    fn ignores_whitespace_around_values_and_elements() {
+        let pipe: XmlPipe = parse_element(
+            "<Pipe_SoundEngine01>\n  <PipeID> 7 </PipeID>\n  <RankID>1</RankID>\n  \
+             <NormalMIDINoteNumber> 36 </NormalMIDINoteNumber>\n</Pipe_SoundEngine01>",
+        );
+        assert_eq!((pipe.id.as_str(), pipe.midi_note), ("7", 36));
+        assert_eq!(parse_stop_name(" Gedackt 8' "), "Gedackt 8'");
+    }
+
+    #[test]
+    fn reads_release_key_press_time() {
+        assert_eq!(
+            parse_release_time(
+                "<ReleaseSelCriteria_LatestKeyReleaseTimeMs>156</ReleaseSelCriteria_LatestKeyReleaseTimeMs>"
+            ),
+            156
+        );
+        assert_eq!(
+            parse_release_time("<MaxKeypressTimeMilliseconds>205</MaxKeypressTimeMilliseconds>"),
+            205
+        );
+    }
+
+    #[test]
+    fn accepts_both_release_time_fields_at_once() {
+        assert_eq!(
+            parse_release_time(
+                "<MaxKeypressTimeMilliseconds>205</MaxKeypressTimeMilliseconds>\
+                 <ReleaseSelCriteria_LatestKeyReleaseTimeMs>156</ReleaseSelCriteria_LatestKeyReleaseTimeMs>"
+            ),
+            156
+        );
+    }
+
+    #[test]
+    fn missing_or_empty_release_time_means_default() {
+        assert_eq!(parse_release_time(""), -1);
+        assert_eq!(
+            parse_release_time("<ReleaseSelCriteria_LatestKeyReleaseTimeMs/>"),
+            -1
+        );
     }
 }
