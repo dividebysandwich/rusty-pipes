@@ -70,6 +70,8 @@ Rusty Pipes can be played in two ways. Organ mode is the default whenever the or
 * "Cancel" switches everything off.
 * Stops, couplers, combinations and the other buttons of a console can be bound to MIDI events (MIDI learn): right-click them in the desktop UI, long-press them in the web UI, or press Shift+Tab on them in the terminal UI. A stop or coupler with only an "on" event is toggled by it, which suits a single piston.
 * The consoles of Hauptwerk sets work the way their definitions wire them: fixed and free combinations, a crescendo pedal, "reeds off" and the like act on the stops as on the real console, and their lamps show what is on. The buttons of the main page are listed next to "Cancel", and the crescendo pedal is listed with the swell boxes. A stop that such a device has turned on sounds without its knob being drawn, as on the organ itself.
+* Hauptwerk sets also have a registration stepper with frames 0 to 999: "Stepper next" and "Stepper previous" (the buttons of the console for it, or two buttons in the lists if it has none) move from frame to frame and recall the registration stored there. With "Set" armed, they store the current registration in the frame they move to instead. The number of the current frame is shown on the "next" button.
+* Hauptwerk sets that describe their wind are played with it: the blower fills the bellows and chests, every sounding pipe takes its share, and large chords make the pipes of a chest a little softer, lower and duller. Turning the blower off lets the organ run out of wind. Ranks that were recorded with a tremulant fade in and out under held keys when the tremulant is switched, and what a definition lets follow the keys does so, for example pipes that waver in pitch as they are played.
 * The F1-F12 presets also remember the organ-mode registration.
 
 Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do.
@@ -104,7 +106,7 @@ Some sample sets contain the same pipes recorded from several positions (for exa
 * The graphical console is not shown by the terminal UI
 * On the graphical consoles of GrandOrgue sets, setter functions other than Set and general cancel (sequencer, crescendo, transposer) are shown but do nothing
 * The swell boxes of GrandOrgue sets change volume only, they do not filter the sound
-* In Hauptwerk sets the wind model is left out, and so are the registration sequencer ("stepper") that Hauptwerk itself provides and what a definition makes depend on the keys that are held, such as pipes that go out of tune while many of them sound
+* In Hauptwerk sets, the wind changes the level, the pitch and the overtones of pipes, but the random fluctuations that a definition can ask for are left out, and so is what the speed of a key does to the wind of its pipe
 * Does not work as a plugin in DAWs
 
 *Contributions to add the above or other features are welcome!*
