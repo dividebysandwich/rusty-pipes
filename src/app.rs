@@ -90,6 +90,9 @@ pub enum AppMessage {
     SetPipeTone(usize, f32),
     /// Whether pipes wait before they speak, if their organ says how long.
     SetPipeDelays(bool),
+    /// How far a valve of the wind is open (index into `WindModel::links`,
+    /// 0.0 to 1.0), e.g. that of the blower.
+    SetWindValve(usize, f32),
     StartAudioRecording,
     StopAudioRecording,
     StartMidiRecording,

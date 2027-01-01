@@ -66,6 +66,8 @@ pub struct Voice {
     /// Index into the engine's pitches of pipes, and the part of its
     /// frequency that the sample gets higher by with each step of that pitch.
     pub pitch: Option<(usize, f32)>,
+    /// What the wind of the organ does to the pipe
+    pub wind: Option<crate::wind::PipeWind>,
     /// Frames of silence that are still to come before the sample
     lead_in: usize,
     /// How long the release of this pipe waits after its key
@@ -137,6 +139,7 @@ impl Voice {
             enclosures: Arc::default(),
             swell_tone: None,
             pitch: None,
+            wind: None,
             lead_in: 0,
             release_delay_frames: 0,
             input_buffer: Vec::new(),

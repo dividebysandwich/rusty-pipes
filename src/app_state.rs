@@ -168,6 +168,8 @@ pub struct AppState {
     /// What the engine was last told about the pitches and tones that sliders
     /// of the console set, and about the delays of the pipes.
     sent_voicing: (Vec<f32>, Vec<f32>, bool),
+    /// The same for the valves of the wind, by their index.
+    sent_valves: HashMap<usize, f32>,
     /// When time last passed for the console, while something on it is on its way.
     console_moved_at: Option<Instant>,
     /// True while something on the console is on its way, like a switch that
@@ -298,6 +300,7 @@ impl AppState {
             midi_control_map,
             last_midi_event_received: None,
             sent_voicing: Default::default(),
+            sent_valves: HashMap::new(),
             console_moved_at: None,
             console_is_moving: Arc::new(AtomicBool::new(false)),
             midi_file_path: None,
@@ -665,6 +668,21 @@ impl AppState {
             let delayed = self.console.delays_pipes(&self.organ);
             let _ = audio_tx.send(AppMessage::SetPipeDelays(delayed));
         }
+        for (link, opening) in self.wind_valves() {
+            let _ = audio_tx.send(AppMessage::SetWindValve(link, opening));
+        }
+    }
+
+    /// How far the console has the valves of the wind open. Only organ mode
+    /// has the switches for them, so in direct mode they are all open.
+    fn wind_valves(&self) -> Vec<(usize, f32)> {
+        let mut valves = self.console.wind_valves(&self.organ);
+        if !self.organ_mode {
+            for (_, opening) in &mut valves {
+                *opening = 1.0;
+            }
+        }
+        valves
     }
 
     /// Tells the engine what has changed of the pitches and tones that sliders
@@ -687,6 +705,11 @@ impl AppState {
         if *delays != delayed {
             *delays = delayed;
             let _ = audio_tx.send(AppMessage::SetPipeDelays(delayed));
+        }
+        for (link, opening) in self.wind_valves() {
+            if self.sent_valves.insert(link, opening) != Some(opening) {
+                let _ = audio_tx.send(AppMessage::SetWindValve(link, opening));
+            }
         }
     }
 

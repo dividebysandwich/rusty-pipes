@@ -14,6 +14,7 @@ use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
 use crate::organ::{Organ, StopRankLink};
 use crate::voice::{CHANNEL_COUNT, TREMULANT_AM_BOOST, TremulantLfo, Voice};
+use crate::wind::WindState;
 
 /// The most that a slider of a console can add to the overtones of a pipe or
 /// take off them.
@@ -59,6 +60,11 @@ pub struct AudioEngine {
     pipe_tone_prev: Vec<f32>,
     /// Whether pipes wait before they speak, if their organ says how long.
     delays_pipes: bool,
+    /// The wind of the organ, its pressures at the end of the previous block
+    /// and what the sounding pipes take from each compartment.
+    wind: Option<WindState>,
+    wind_prev: Vec<f32>,
+    wind_demand: Vec<f32>,
     active_notes: HashMap<u8, Vec<ActiveNote>>,
     held_pipes: HeldPipes,
     voices: HashMap<u64, Voice>,
@@ -118,6 +124,8 @@ impl AudioEngine {
         let enclosure_count = organ.enclosures.len();
         let pitch_count = organ.voicing.pitches.len();
         let tone_count = organ.voicing.tones.len();
+        let wind = organ.wind.as_ref().map(|model| WindState::new(Arc::clone(model)));
+        let wind_prev = wind.as_ref().map_or(Vec::new(), |wind| wind.pressures().to_vec());
 
         Self {
             organ,
@@ -146,6 +154,9 @@ impl AudioEngine {
             pipe_tone: vec![1.0; tone_count],
             pipe_tone_prev: vec![1.0; tone_count],
             delays_pipes: false,
+            wind_demand: vec![0.0; wind_prev.len()],
+            wind_prev,
+            wind,
             active_notes: HashMap::new(),
             held_pipes: HeldPipes::default(),
             voices: HashMap::with_capacity(128),
@@ -218,6 +229,11 @@ impl AudioEngine {
                 }
             }
             AppMessage::SetPipeDelays(on) => self.delays_pipes = on,
+            AppMessage::SetWindValve(link, opening) => {
+                if let Some(wind) = self.wind.as_mut().filter(|_| opening.is_finite()) {
+                    wind.set_opening(link, opening);
+                }
+            }
             AppMessage::SetTremulantActive(id, is_on) => {
                 let was_on = self.active_tremulants_ids.insert(id.clone(), is_on);
                 if was_on.unwrap_or(false) != is_on {
@@ -371,6 +387,9 @@ impl AudioEngine {
             pipe_pitch_prev,
             pipe_tone,
             pipe_tone_prev,
+            wind,
+            wind_prev,
+            wind_demand,
             ..
         } = self;
 
@@ -498,6 +517,22 @@ impl AudioEngine {
             }
         }
 
+        // The wind: the pipes whose keys are held take from their chests
+        if let Some(wind) = wind {
+            wind_prev.copy_from_slice(wind.pressures());
+            wind_demand.fill(0.0);
+            let sounding = voices.values().filter(|voice| {
+                voice.is_attack_sample && !voice.is_fading_out && !voice.is_waiting()
+            });
+            for pipe in sounding.filter_map(|voice| voice.wind) {
+                if let Some(demand) = wind_demand.get_mut(pipe.compartment) {
+                    *demand += pipe.demand();
+                }
+            }
+            wind.advance(buffer_size_frames as f32 / sample_rate as f32, wind_demand);
+        }
+        let wind_now = wind.as_ref().map_or(&[][..], |wind| wind.pressures());
+
         // Voice Processing Loop
         for (voice_id, voice) in voices.iter_mut() {
             if voice.is_fading_out && voice.fade_level <= 0.0001 {
@@ -522,8 +557,18 @@ impl AudioEngine {
                 };
                 (tuned(pipe_pitch_prev), tuned(pipe_pitch))
             });
-            let pitch_start = (1.0 + (trem_start_am - 1.0) * 0.1) * tuned_start;
-            let pitch_end = (1.0 + (trem_end_am - 1.0) * 0.1) * tuned_end;
+            // Weak wind makes the pipe softer, lower and duller
+            let blown_at = |pressures: &[f32]| {
+                let wind = voice.wind.as_ref();
+                let pressure = wind.and_then(|w| pressures.get(w.compartment));
+                match (wind, pressure) {
+                    (Some(wind), Some(pressure)) => wind.sound_at(*pressure),
+                    _ => (1.0, 1.0, 1.0),
+                }
+            };
+            let (blown_start, blown_end) = (blown_at(wind_prev), blown_at(wind_now));
+            let pitch_start = (1.0 + (trem_start_am - 1.0) * 0.1) * tuned_start * blown_start.1;
+            let pitch_end = (1.0 + (trem_end_am - 1.0) * 0.1) * tuned_end * blown_end.1;
             let avg_pitch = (pitch_start + pitch_end) * 0.5;
 
             let needed_frames_float = buffer_size_frames as f32 * avg_pitch;
@@ -575,14 +620,19 @@ impl AudioEngine {
                 dyn_start *= enclosure_gain_prev.get(e).copied().unwrap_or(1.0);
                 dyn_end *= enclosure_gain.get(e).copied().unwrap_or(1.0);
             }
+            dyn_start *= blown_start.0;
+            dyn_end *= blown_end.0;
 
             // A closing swell box also dulls the tone, and a slider can change it
             let tone = voice.swell_tone.as_ref();
             let treble_at = |positions: &[f32], tones: &[f32]| {
                 tone.map_or(1.0, |t| t.treble_at(positions, tones))
             };
-            let mut treble = treble_at(enclosure_position_prev, pipe_tone_prev);
-            let treble_end = treble_at(enclosure_position, pipe_tone);
+            // (what is too little to be heard isn't worth the filter)
+            let blown_tone = |tone: f32| if (tone - 1.0).abs() < 0.01 { 1.0 } else { tone };
+            let mut treble =
+                treble_at(enclosure_position_prev, pipe_tone_prev) * blown_tone(blown_start.2);
+            let treble_end = treble_at(enclosure_position, pipe_tone) * blown_tone(blown_end.2);
             let treble_delta = (treble_end - treble) / buffer_size_frames as f32;
             let is_box_open = treble == 1.0 && treble_end == 1.0;
             if is_box_open {

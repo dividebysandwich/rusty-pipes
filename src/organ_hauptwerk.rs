@@ -128,6 +128,13 @@ struct XmlPipe {
     /// 8 for a pipe that sounds the note of its key, 16 for the octave above
     #[serde(rename = "Pitch_Tempered_RankBasePitch64ftHarmonicNum", default)]
     harmonic: Option<String>,
+    /// Where it takes its wind from, and how much
+    #[serde(rename = "WindSupply_SourceWindCompartmentID", default)]
+    wind_compartment: Option<String>,
+    #[serde(rename = "WindSupply_MassFlowRateKilogramsPerSecAtReferencePressureDiff", default)]
+    wind_flow: Option<String>,
+    #[serde(rename = "WindSupply_ReferencePressureDifferenceInches", default)]
+    wind_reference: Option<String>,
 }
 
 impl XmlPipe {
@@ -159,6 +166,29 @@ struct XmlLayer {
     /// The control that adds to the level of its overtones
     #[serde(rename = "HarmonicShaping_IncrementingContinuousControlID", default)]
     tone_control: Option<String>,
+    /// What it does while the wind is weak
+    #[serde(rename = "AmpLvl_PctOfReferenceAirFlowRateAtWhichPipeBeginsToSound", default)]
+    wind_sounds_from: Option<String>,
+    #[serde(rename = "PitchLvl_PercentageOfPipeReferenceAirMassFlowRate", default)]
+    wind_pitch_percent: Option<String>,
+    #[serde(rename = "PitchLvl_PitchDecrementPctSemitonesAtThisFlowRate", default)]
+    wind_pitch_cents: Option<String>,
+    #[serde(rename = "PitchLvl_WindModelModDepthAdjustPercent", default)]
+    wind_pitch_depth: Option<String>,
+    #[serde(rename = "HarmonicShaping_PercentageOfPipeReferenceAirMassFlowRate", default)]
+    wind_tone_percent: Option<String>,
+    #[serde(rename = "HarmonicShaping_ThirdAndUpperHarmonicsAttnAtThisFlowRateDecibls", default)]
+    wind_tone_db: Option<String>,
+}
+
+impl XmlLayer {
+    /// What a percent of missing wind does: the cents that the pitch drops
+    /// by and the decibels that the overtones lose.
+    fn per_missing_percent(percent: &Option<String>, amount: &Option<String>) -> f32 {
+        let missing = 100.0 - opt_num::<f32>(percent).unwrap_or(100.0);
+        let amount = opt_num::<f32>(amount).unwrap_or(0.0);
+        if missing > 0.0 && amount.is_finite() { amount / missing } else { 0.0 }
+    }
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -401,6 +431,7 @@ const CONSOLE_OBJECT_TYPES: &[&str] = &[
     "ContinuousControlDoubleLinkage",
     "ContinuousControlStageSwitch",
     "WindCompartment",
+    "WindCompartmentLinkage",
     "TextInstance",
     "TextStyle",
 ];
@@ -1458,6 +1489,9 @@ fn load_hauptwerk_with_cache(
                                         pallet_switch: None,
                                         pitch_hz: None,
                                         harmonic: None,
+                                        wind_compartment: None,
+                                        wind_flow: None,
+                                        wind_reference: None,
                                     }),
                                     "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                         id: obj.a.unwrap_or_default(),
@@ -1466,6 +1500,12 @@ fn load_hauptwerk_with_cache(
                                         pitch_control: None,
                                         pitch_sensitivity: None,
                                         tone_control: None,
+                                        wind_sounds_from: None,
+                                        wind_pitch_percent: None,
+                                        wind_pitch_cents: None,
+                                        wind_pitch_depth: None,
+                                        wind_tone_percent: None,
+                                        wind_tone_db: None,
                                     }),
                                     "Pipe_SoundEngine01_AttackSample" => {
                                         xml_attack_samples.push(XmlAttackSample {
@@ -1582,6 +1622,9 @@ fn load_hauptwerk_with_cache(
                                     pallet_switch: None,
                                         pitch_hz: None,
                                         harmonic: None,
+                                        wind_compartment: None,
+                                        wind_flow: None,
+                                        wind_reference: None,
                                 }),
                                 "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                     id: obj.a.unwrap_or_default(),
@@ -1590,6 +1633,12 @@ fn load_hauptwerk_with_cache(
                                         pitch_control: None,
                                         pitch_sensitivity: None,
                                         tone_control: None,
+                                        wind_sounds_from: None,
+                                        wind_pitch_percent: None,
+                                        wind_pitch_cents: None,
+                                        wind_pitch_depth: None,
+                                        wind_tone_percent: None,
+                                        wind_tone_db: None,
                                 }),
                                 "Pipe_SoundEngine01_AttackSample" => {
                                     xml_attack_samples.push(XmlAttackSample {
@@ -2384,6 +2433,28 @@ fn load_hauptwerk_with_cache(
                 let of_pipe = (pipe.rank_id.as_str(), pipe.midi_note, control, sensitivity / hz);
                 pipe_outputs.pitches.push(of_pipe);
             }
+        }
+        let flow = opt_num::<f32>(&pipe.wind_flow).filter(|f| *f > 0.0);
+        let reference = opt_num::<f32>(&pipe.wind_reference).filter(|r| *r > 0.0);
+        if let (Some(compartment), Some(flow), Some(reference)) =
+            (control_id(&pipe.wind_compartment), flow, reference)
+        {
+            let depth = opt_num::<f32>(&layer.wind_pitch_depth).unwrap_or(100.0) / 100.0;
+            let cents = XmlLayer::per_missing_percent(&layer.wind_pitch_percent, &layer.wind_pitch_cents);
+            let wind = crate::wind::PipeWind {
+                compartment: 0,
+                flow,
+                reference: reference * crate::wind::PASCAL_PER_INCH,
+                rest: 0.0,
+                sounds_from: opt_num::<f32>(&layer.wind_sounds_from).unwrap_or(0.0).clamp(0.0, 99.0),
+                cents_per_percent: cents * depth,
+                tone_db_per_percent: XmlLayer::per_missing_percent(
+                    &layer.wind_tone_percent,
+                    &layer.wind_tone_db,
+                ),
+                overtones_from: hz * 2.0,
+            };
+            pipe_outputs.winds.push((pipe.rank_id.as_str(), pipe.midi_note, compartment, wind));
         }
         if let Some(control) = control_id(&layer.tone_control) {
             // It acts on the third harmonic and those above it

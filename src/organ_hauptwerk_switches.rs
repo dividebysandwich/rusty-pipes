@@ -13,6 +13,9 @@ use crate::switch_network::{
     CONTROL_MAX, Control, ControlLink, ControlOperation, Link, LinkAction, Motion, Moving,
     NetworkCombination, NetworkState, Stage, StoredSwitch, SwitchNetwork,
 };
+use crate::wind::{
+    Bellows, Compartment, PASCAL_PER_INCH, PipeWind, Valve, WindLink, WindModel, WindState,
+};
 
 /// More switches than any console has. A definition that needs more is
 /// played without its network.
@@ -55,6 +58,9 @@ pub(crate) struct PipeOutputs<'a> {
     pub tones: Vec<(&'a str, u8, &'a str, f32)>,
     /// The ID of the switch that opens the pipe
     pub pallets: Vec<(&'a str, u8, &'a str)>,
+    /// The ID of the compartment that the pipe takes its wind from, and what
+    /// it does with it
+    pub winds: Vec<(&'a str, u8, &'a str, PipeWind)>,
 }
 
 /// Where the switches and controls of the definition ended up.
@@ -142,6 +148,14 @@ fn find_needed<'a>(source: &Source<'a>, outputs: &Outputs<'a>) -> Needed<'a> {
     controls.extend(outputs.levels.iter().map(|(id, _)| *id));
     controls.extend(outputs.pipes.pitches.iter().map(|(_, _, id, _)| *id));
     controls.extend(outputs.pipes.tones.iter().map(|(_, _, id, _)| *id));
+    // What opens and closes the valves of the wind
+    for valve in source.list("WindCompartmentLinkage") {
+        switches.extend(field(valve, "ValveControllingSwitchID"));
+        controls.extend(field(valve, "ValveControllingContinuousControlID"));
+    }
+    for bellows in source.list("WindCompartment") {
+        controls.extend(field(bellows, "Bellows_ExtensionOutputContinuousControlID"));
+    }
     let shown = source.list("ContinuousControl").iter();
     let shown = shown.filter(|c| field(c, "ImageSetInstanceID").is_some());
     controls.extend(shown.filter_map(|c| field(c, "ControlID")));
@@ -350,6 +364,159 @@ fn read_control_links(
         });
     }
     links
+}
+
+/// How many heights of a bellows the opening of its valve is known for.
+const VALVE_STEPS: usize = 32;
+
+/// Reads the blower, the bellows and the chests with the openings between
+/// them. Also returns the indices of the compartments by their IDs.
+fn read_wind<'a>(
+    source: &Source<'a>,
+    network: &SwitchNetwork,
+    defaults: &BTreeSet<usize>,
+    switches: &HashMap<String, usize>,
+    index_of_control: &dyn Fn(&str) -> Option<usize>,
+) -> Option<(WindModel, HashMap<&'a str, usize>)> {
+    let number = |row: &Fields, name: &str| {
+        let value = field_num::<f32>(row, name).filter(|v| v.is_finite());
+        value.unwrap_or(0.0).max(0.0)
+    };
+    let mut model = WindModel::default();
+    let mut indices: HashMap<&str, usize> = HashMap::new();
+    // The control that tells how high each bellows is
+    let mut heights: Vec<(usize, usize)> = Vec::new();
+    for row in source.list("WindCompartment") {
+        let Some(id) = field(row, "WindCompartmentID") else {
+            continue;
+        };
+        let index = model.compartments.len();
+        indices.insert(id, index);
+        let has_bellows = is_yes(row, "Bellows_HasBellows");
+        let area = number(row, "Bellows_FrameBaseWidthMetres")
+            * number(row, "Bellows_FrameBaseLengthMetres");
+        let bellows = Bellows {
+            area,
+            max_extension: number(row, "Bellows_MaximumExtensionMetres"),
+            weight: number(row, "Bellows_MassOfMovingBoardActedOnByGravityKg"),
+            inertia: number(row, "Bellows_MassOfMovingBoardGivingRiseToInertiaKg"),
+            damping: number(row, "Bellows_PositiveDampingCoefficient"),
+        };
+        let is_fixed = is_yes(row, "InfiniteVolume");
+        let pressure = number(row, "DefaultAirPressureInches") * PASCAL_PER_INCH;
+        model.compartments.push(Compartment {
+            fixed_pressure: is_fixed.then_some(pressure),
+            volume: number(row, "StandardVolumeMetresCubed"),
+            bellows: (has_bellows && area > 0.0).then_some(bellows),
+        });
+        let height = field(row, "Bellows_ExtensionOutputContinuousControlID");
+        if let Some(control) = height.and_then(index_of_control) {
+            heights.push((index, control));
+        }
+    }
+
+    let at_rest = network.evaluate_controls(defaults, &[]);
+    let mut engaged = defaults.clone();
+    network.start(&mut engaged);
+    for row in source.list("WindCompartmentLinkage") {
+        let compartment = |name: &str| field(row, name).and_then(|id| indices.get(id)).copied();
+        let (Some(from), Some(to)) =
+            (compartment("FirstWindCompartmentID"), compartment("SecondWindCompartmentID"))
+        else {
+            continue;
+        };
+        let (valve, initial_opening) = match field(row, "ValveControlTypeCode") {
+            Some("2") => {
+                let switch = field(row, "ValveControllingSwitchID");
+                let Some(&switch) = switch.and_then(|id| switches.get(id)) else {
+                    continue;
+                };
+                let open_if_on = field(row, "ValveOpenIfControllingSwitchEngaged") != Some("N");
+                let is_open = engaged.contains(&switch) == open_if_on;
+                (Valve::Switch { switch, open_if_on }, is_open as u8 as f32)
+            }
+            Some("3") => {
+                let control = field(row, "ValveControllingContinuousControlID");
+                let Some(control) = control.and_then(index_of_control) else {
+                    continue;
+                };
+                // A valve that follows a bellows is left to the wind itself
+                let opening_at = |height: usize, step: usize| {
+                    let value = step as f32 * CONTROL_MAX / VALVE_STEPS as f32;
+                    let values = network.evaluate_controls(defaults, &[(height, value)]);
+                    values[control] / CONTROL_MAX
+                };
+                let follows = |(_, height): &&(usize, usize)| {
+                    opening_at(*height, 0) != opening_at(*height, VALVE_STEPS)
+                };
+                match heights.iter().find(follows) {
+                    Some(&(compartment, height)) => {
+                        let steps = 0..=VALVE_STEPS;
+                        let openings = steps.map(|step| opening_at(height, step)).collect();
+                        let valve = Valve::Bellows {
+                            compartment,
+                            openings,
+                        };
+                        (valve, 1.0)
+                    }
+                    None => (Valve::Control { control }, at_rest[control] / CONTROL_MAX),
+                }
+            }
+            _ => (Valve::Open, 1.0),
+        };
+        model.links.push(WindLink {
+            from,
+            to,
+            flow: number(row, "MassFlowRateKilogramsPerSecAtReferencePressureDiff"),
+            reference: number(row, "ReferencePressureDifferenceInches") * PASCAL_PER_INCH,
+            valve,
+            initial_opening,
+        });
+    }
+    (!model.links.is_empty()).then_some((model, indices))
+}
+
+/// Tells the pipes what the wind does to them. They were recorded with the
+/// wind at rest, so that is where they sound as they are. Returns nothing if
+/// the wind doesn't reach the pipes even with all valves open: then it isn't
+/// understood, and the organ is played without it.
+fn place_pipes(
+    organ: &mut Organ,
+    model: WindModel,
+    pipes: Vec<(&str, u8, PipeWind)>,
+) -> Option<std::sync::Arc<WindModel>> {
+    let mut open = model.clone();
+    for link in &mut open.links {
+        link.initial_opening = 1.0;
+    }
+    let rest = WindState::new(std::sync::Arc::new(open));
+    let rest = rest.pressures();
+    let is_fixed = |compartment: usize| model.compartments[compartment].fixed_pressure.is_some();
+    // One that stands on a compartment that never runs out always sounds the same
+    let pipes: Vec<(&str, u8, PipeWind)> = pipes
+        .into_iter()
+        .filter(|(_, _, wind)| !is_fixed(wind.compartment))
+        .map(|(rank, note, wind)| {
+            let rest = rest[wind.compartment];
+            (rank, note, PipeWind { rest, ..wind })
+        })
+        .collect();
+    let is_blown = |wind: &PipeWind| (0.5..1.5).contains(&(wind.rest / wind.reference));
+    let blown = pipes.iter().filter(|(_, _, wind)| is_blown(wind)).count();
+    log::debug!("Wind: {} of {} pipes get their wind", blown, pipes.len());
+    if pipes.is_empty() || blown * 10 < pipes.len() * 9 {
+        if !pipes.is_empty() {
+            log::warn!("The wind of the organ is left out: it doesn't reach the pipes");
+        }
+        return None;
+    }
+    for (rank, note, wind) in pipes {
+        let rank = organ.ranks.get_mut(rank);
+        if let Some(pipe) = rank.and_then(|r| r.pipes.get_mut(&note)) {
+            pipe.voicing.wind = Some(wind);
+        }
+    }
+    Some(std::sync::Arc::new(model))
 }
 
 /// The longest that the levels of ranks are watched for after a switch was turned.
@@ -1110,6 +1277,20 @@ pub(crate) fn build_switch_network(
     voicing.tremulant_knobs = tremulant_knobs;
     organ.voicing = voicing;
 
+    // --- The wind ---
+    let index_of_control = |id: &str| control_index.get(id).copied();
+    let wind = read_wind(&source, &network, &defaults, &refs.switches, &index_of_control);
+    if let Some((model, compartments)) = wind {
+        let winds = outputs.pipes.winds.iter();
+        let winds: Vec<(&str, u8, PipeWind)> = winds
+            .filter_map(|(rank, note, id, wind)| {
+                let compartment = *compartments.get(id)?;
+                Some((*rank, *note, PipeWind { compartment, ..*wind }))
+            })
+            .collect();
+        organ.wind = place_pipes(organ, model, winds);
+    }
+
     organ.switch_network = Some(network);
     Some(refs)
 }
@@ -1393,6 +1574,29 @@ mod tests {
                 ]),
             ),
             (
+                "WindCompartment",
+                rows(&[
+                    &[("WindCompartmentID", "1"), ("InfiniteVolume", "Y")],
+                    &[
+                        ("WindCompartmentID", "2"),
+                        ("InfiniteVolume", "Y"),
+                        ("DefaultAirPressureInches", "4"),
+                    ],
+                    &[("WindCompartmentID", "3"), ("StandardVolumeMetresCubed", "0.5")],
+                ]),
+            ),
+            (
+                "WindCompartmentLinkage",
+                rows(&[&[
+                    ("FirstWindCompartmentID", "2"),
+                    ("SecondWindCompartmentID", "3"),
+                    ("ValveControlTypeCode", "2"),
+                    ("ValveControllingSwitchID", "2"),
+                    ("MassFlowRateKilogramsPerSecAtReferencePressureDiff", "0.3"),
+                    ("ReferencePressureDifferenceInches", "1"),
+                ]]),
+            ),
+            (
                 "ContinuousControlStageSwitch",
                 rows(&[
                     &[
@@ -1434,6 +1638,16 @@ mod tests {
                 pitches: vec![("r1", 60, "23", 0.001)],
                 tones: Vec::new(),
                 pallets: vec![("r1", 60, "6"), ("r1", 61, "4")],
+                winds: vec![(
+                    "r1",
+                    60,
+                    "3",
+                    PipeWind {
+                        flow: 0.001,
+                        reference: 4.0 * PASCAL_PER_INCH,
+                        ..Default::default()
+                    },
+                )],
             },
         };
         build_switch_network(&mut organ, &extras, &outputs, &HashSet::new()).unwrap();
@@ -1459,6 +1673,29 @@ mod tests {
         console.move_control(&organ, 0);
         console.follow_controls(&organ);
         assert_eq!(console.pitch_offsets, [64.0]);
+    }
+
+    #[test]
+    fn pipes_stand_on_the_wind_of_their_chest() {
+        // For this test the switch for the delays is the one of the blower
+        let organ = console_with_voiced_pipes();
+        let model = organ.wind.as_ref().unwrap();
+        assert_eq!(model.compartments.len(), 3);
+        let valve = Valve::Switch {
+            switch: 1,
+            open_if_on: true,
+        };
+        assert_eq!((&model.links[0].valve, model.links[0].initial_opening), (&valve, 1.0));
+        // The chest has the pressure of the blower while nothing sounds
+        let wind = organ.ranks["r1"].pipes[&60].voicing.wind.unwrap();
+        assert_eq!(wind.compartment, 2);
+        assert!((wind.rest / PASCAL_PER_INCH - 4.0).abs() < 0.001, "{}", wind.rest);
+        assert_eq!(organ.ranks["r1"].pipes[&61].voicing.wind, None);
+
+        let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        assert_eq!(console.wind_valves(&organ), [(0, 1.0)]);
+        console.set_switch(&organ, 1, false);
+        assert_eq!(console.wind_valves(&organ), [(0, 0.0)]);
     }
 
     #[test]
@@ -1644,6 +1881,43 @@ mod real_organ_tests {
                 releases.fold(0.0, f32::max),
                 voicing.delay_switch.map(|s| organ.switches[s].name.as_str())
             );
+
+            if let Some(model) = &organ.wind {
+                use crate::wind::{PASCAL_PER_INCH, PipeWind, Valve, WindState};
+                let mut wind = WindState::new(std::sync::Arc::clone(model));
+                let inches = |wind: &WindState| -> Vec<String> {
+                    let pressures = wind.pressures().iter();
+                    pressures.map(|p| format!("{:.2}", p / PASCAL_PER_INCH)).collect()
+                };
+                println!("  wind at rest {:?}", inches(&wind));
+                for link in &model.links {
+                    let valve = match &link.valve {
+                        Valve::Bellows { compartment, openings } => {
+                            format!("bellows {} {:.2?}", compartment, &openings[..openings.len().min(40)])
+                        }
+                        other => format!("{:?}", other),
+                    };
+                    println!("    {} -> {} flow {} open {} {}", link.from, link.to, link.flow, link.initial_opening, valve);
+                }
+                // What ten and a hundred pipes of each compartment take
+                let winds: Vec<PipeWind> = pipes.iter().filter_map(|p| p.voicing.wind).collect();
+                for count in [10, 100] {
+                    let mut demand = vec![0.0; model.compartments.len()];
+                    let mut taken = vec![0; model.compartments.len()];
+                    for pipe in &winds {
+                        if taken[pipe.compartment] < count {
+                            taken[pipe.compartment] += 1;
+                            demand[pipe.compartment] += pipe.demand();
+                        }
+                    }
+                    wind.advance(10.0, &demand);
+                    let sound = winds.first().map(|p| p.sound_at(wind.pressures()[p.compartment]));
+                    println!("  wind with {} pipes each {:?}, the first pipe {:?}", count, inches(&wind), sound);
+                }
+                println!("  pipes with wind {}", winds.len());
+            } else {
+                println!("  no wind");
+            }
 
             for panel in organ.console_graphics.iter().flat_map(|g| &g.panels) {
                 use crate::console_graphics::{PanelElement, PanelTarget};

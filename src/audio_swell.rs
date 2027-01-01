@@ -18,27 +18,29 @@ pub struct SwellTone {
 }
 
 impl SwellTone {
-    /// Without a box that changes the tone there is nothing to do, unless a
-    /// slider of the console does: `shaping` is the index of the tone that it
-    /// sets and the frequency where the overtones of the pipe begin.
+    /// Without a box that changes the tone there is nothing to do, unless
+    /// something else does, like a slider of the console or the wind. Then
+    /// `overtones_from` is the frequency where the overtones of the pipe
+    /// begin, and `shaped_by` the index of the tone that a slider sets.
     pub fn new(
         boxes: &Arc<[(usize, SwellFilter)]>,
-        shaping: Option<(usize, f32)>,
+        shaped_by: Option<usize>,
+        overtones_from: Option<f32>,
         sample_rate: u32,
     ) -> Option<Self> {
         // One filter is enough: several boxes only differ in how much they take
         let filters = boxes.iter().map(|(_, filter)| filter);
         let strongest = filters.min_by(|a, b| a.closed_gain.total_cmp(&b.closed_gain));
-        let corner_hz = match (strongest, shaping) {
+        let corner_hz = match (strongest, overtones_from) {
             (Some(strongest), _) => strongest.corner_hz,
-            (None, Some((_, from_hz))) => from_hz,
+            (None, Some(from_hz)) => from_hz,
             (None, None) => return None,
         };
         let corner = (corner_hz / sample_rate as f32).clamp(0.0, 0.49);
         let g = (std::f32::consts::PI * corner).tan();
         Some(Self {
             boxes: Arc::clone(boxes),
-            shaped_by: shaping.map(|(index, _)| index),
+            shaped_by,
             coefficient: g / (1.0 + g),
             state: [0.0; CHANNEL_COUNT],
             is_running: false,
@@ -97,7 +99,7 @@ mod tests {
     const RATE: u32 = 48_000;
 
     fn tone(boxes: &[(usize, SwellFilter)]) -> SwellTone {
-        SwellTone::new(&boxes.into(), None, RATE).unwrap()
+        SwellTone::new(&boxes.into(), None, None, RATE).unwrap()
     }
 
     fn closed_box(max_hz: f32, min_hz: f32) -> SwellTone {
@@ -153,14 +155,14 @@ mod tests {
         let boxes = tone(&[(0, strong), (2, SwellFilter::plain(0.0))]);
         assert_eq!(boxes.treble_at(&[1.0, 0.0, 0.0], &[]), 1.0);
         assert_eq!(boxes.treble_at(&[0.0, 0.0, 1.0], &[]), strong.closed_gain);
-        assert!(SwellTone::new(&Arc::default(), None, RATE).is_none());
+        assert!(SwellTone::new(&Arc::default(), None, None, RATE).is_none());
     }
 
     #[test]
     fn a_slider_makes_the_overtones_stronger_or_weaker() {
         // A pipe of 100 Hz whose overtones get 6 dB
         for (gain, frequency, loss) in [(2.0, 100.0, -2.0..0.0), (2.0, 4000.0, -6.1..-5.7), (0.5, 4000.0, 5.7..6.1)] {
-            let mut tone = SwellTone::new(&Arc::default(), Some((1, 250.0)), RATE).unwrap();
+            let mut tone = SwellTone::new(&Arc::default(), Some(1), Some(250.0), RATE).unwrap();
             let treble = tone.treble_at(&[], &[1.0, gain]);
             let (mut before, mut after) = (0.0, 0.0);
             for i in 0..RATE {

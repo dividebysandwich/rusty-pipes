@@ -138,9 +138,9 @@ pub fn trigger_note_release(
                         voice.fade_level = 0.0;
                         voice.perspective = rank.perspective;
                         voice.enclosures = Arc::clone(&rank.enclosures);
-                        voice.swell_tone =
-                            SwellTone::new(&pipe.swell_filters, pipe.voicing.tone, sample_rate);
+                        voice.swell_tone = pipe_tone(pipe, sample_rate);
                         voice.pitch = pipe.voicing.pitch;
+                        voice.wind = pipe.voicing.wind;
                         voice.delay(release_delay);
                         let release_voice_id = *voice_counter;
                         *voice_counter += 1;
@@ -222,9 +222,21 @@ fn new_pipe_voice(
     )?;
     voice.perspective = rank.perspective;
     voice.enclosures = Arc::clone(&rank.enclosures);
-    voice.swell_tone = SwellTone::new(&pipe.swell_filters, pipe.voicing.tone, sample_rate);
+    voice.swell_tone = pipe_tone(pipe, sample_rate);
     voice.pitch = pipe.voicing.pitch;
+    voice.wind = pipe.voicing.wind;
     Ok(voice)
+}
+
+/// What changes the tone of a pipe while it sounds, if anything does: swell
+/// boxes, a slider of the console or the wind.
+fn pipe_tone(pipe: &Pipe, sample_rate: u32) -> Option<SwellTone> {
+    let wind = pipe.voicing.wind.filter(|wind| wind.tone_db_per_percent != 0.0);
+    let slider = pipe.voicing.tone;
+    let overtones_from = slider.map(|(_, from_hz)| from_hz);
+    let overtones_from = overtones_from.or(wind.map(|wind| wind.overtones_from));
+    let shaped_by = slider.map(|(index, _)| index);
+    SwellTone::new(&pipe.swell_filters, shaped_by, overtones_from, sample_rate)
 }
 
 /// Lets the pipes of the keys that are held change over to the ranks that

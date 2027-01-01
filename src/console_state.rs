@@ -569,6 +569,29 @@ impl ConsoleState {
         }
     }
 
+    /// How far the valves of the wind are open that the console sets, each
+    /// with its index in `WindModel::links`.
+    pub fn wind_valves(&self, organ: &Organ) -> Vec<(usize, f32)> {
+        use crate::wind::Valve;
+        let links = organ.wind.iter().flat_map(|model| model.links.iter().enumerate());
+        links
+            .filter_map(|(index, link)| {
+                let opening = match &link.valve {
+                    Valve::Switch { switch, open_if_on } => {
+                        let is_open = self.engaged_switches.contains(switch) == *open_if_on;
+                        is_open as u8 as f32
+                    }
+                    Valve::Control { control } => {
+                        let value = self.control_values.get(*control).copied();
+                        value.map_or(1.0, |value| value / CONTROL_MAX)
+                    }
+                    Valve::Open | Valve::Bellows { .. } => return None,
+                };
+                Some((index, opening))
+            })
+            .collect()
+    }
+
     /// Whether the pipes wait before they speak, as far as they have delays.
     pub fn delays_pipes(&self, organ: &Organ) -> bool {
         let switch = organ.voicing.delay_switch;

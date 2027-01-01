@@ -72,6 +72,7 @@ mod tui_midi_learn;
 mod tui_organ_manager;
 mod tui_progress;
 mod voice;
+mod wind;
 mod wav;
 mod wav_converter;
 

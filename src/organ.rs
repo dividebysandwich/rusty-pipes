@@ -55,6 +55,8 @@ pub struct Organ {
     pub enclosures: Vec<Enclosure>,
     /// Levels of ranks that sliders of the console set (`Organ::switch_network`).
     pub voicing: Voicing,
+    /// The blower, bellows and chests, if the organ describes them.
+    pub wind: Option<Arc<crate::wind::WindModel>>,
     pub perspectives: Vec<Perspective>,
     pub combinations: Vec<Combination>,
     /// The console as the definition draws it, if it describes one.
@@ -275,6 +277,9 @@ pub struct PipeVoicing {
     pub speech_delay_ms: f32,
     /// How long after its key it stops.
     pub release_delay_ms: f32,
+    /// What the pipe takes from the wind of `Organ::wind`, and what it sounds
+    /// like when that gets weak.
+    pub wind: Option<crate::wind::PipeWind>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

@@ -407,6 +407,7 @@ fn render_note(organ: Organ, setup: &[AppMessage], stop: &str, note: u8) -> Vec<
             AppMessage::SetPipePitch(i, steps) => AppMessage::SetPipePitch(*i, *steps),
             AppMessage::SetPipeTone(i, decibels) => AppMessage::SetPipeTone(*i, *decibels),
             AppMessage::SetPipeDelays(on) => AppMessage::SetPipeDelays(*on),
+            AppMessage::SetWindValve(link, opening) => AppMessage::SetWindValve(*link, *opening),
             _ => unreachable!(),
         });
     }
@@ -719,6 +720,103 @@ fn alternate_rank_is_used_while_its_tremulant_is_on() {
         &render_note(make(), &trem_on, "Stop A", 60),
         &plain("Stop B", 60),
     );
+}
+
+/// The pipes of Stop A stand on a chest (1) that a blower (0) fills through
+/// a valve and that loses a little into the open (2). Each takes `flow`.
+fn organ_with_wind(dir: &std::path::Path, flow: f32) -> Organ {
+    use crate::wind::{Compartment, PASCAL_PER_INCH, PipeWind, Valve, WindLink, WindModel, WindState};
+    let fixed = |inches: f32| Compartment {
+        fixed_pressure: Some(inches * PASCAL_PER_INCH),
+        ..Default::default()
+    };
+    let link = |from, to, flow, valve| WindLink {
+        from,
+        to,
+        flow,
+        reference: PASCAL_PER_INCH,
+        valve,
+        initial_opening: 1.0,
+    };
+    let chest = Compartment {
+        volume: 0.05,
+        ..Default::default()
+    };
+    let model = Arc::new(WindModel {
+        compartments: vec![fixed(4.0), chest, fixed(0.0)],
+        links: vec![
+            link(0, 1, 0.3, Valve::Control { control: 0 }),
+            link(1, 2, 0.01, Valve::Open),
+        ],
+    });
+    let rest = WindState::new(Arc::clone(&model)).pressures()[1];
+    let mut organ = build_fixture_organ(dir, FixtureMode::Precached);
+    for pipe in organ.ranks.get_mut("001").unwrap().pipes.values_mut() {
+        pipe.voicing.wind = Some(PipeWind {
+            compartment: 1,
+            flow,
+            reference: 4.0 * PASCAL_PER_INCH,
+            rest,
+            sounds_from: 50.0,
+            cents_per_percent: 2.0,
+            tone_db_per_percent: 0.0,
+            overtones_from: 0.0,
+        });
+    }
+    organ.wind = Some(model);
+    organ
+}
+
+#[test]
+fn pipes_sound_as_they_are_while_the_wind_is_at_rest() {
+    let dir = TempDir::new("wind");
+    let out = render_note(organ_with_wind(dir.path(), 0.0), &[], "Stop A", 64);
+    assert_same(&out, &plain("Stop A", 64));
+}
+
+#[test]
+fn a_pipe_that_takes_much_wind_gets_softer_and_lower() {
+    let dir = TempDir::new("wind");
+    let render = |flow: f32| {
+        let mut h = Harness::new(organ_with_wind(dir.path(), flow), FIXTURE_RATE, 0.5);
+        h.send(on(64, "Stop A"));
+        h.render(120);
+        // Once the wind has settled
+        let late = &h.out[h.out.len() - 40 * BLOCK * 2..];
+        let left: Vec<f32> = late.iter().step_by(2).copied().collect();
+        (rms(&left), estimate_freq(&left, FIXTURE_RATE))
+    };
+    let (level, frequency) = render(0.0);
+    // What 0.3 * sqrt(4 - p) lets in is what 0.16 * sqrt(p) takes with what
+    // the chest loses, so it has 3.11 inches and the pipe gets 88.3 percent
+    // of its wind: it has 38 of the 50 percent left that it needs above
+    // where it begins to sound, and is 23.4 cents lower.
+    let (weak_level, weak_frequency) = render(0.3);
+    let softer = weak_level / level;
+    assert!((0.75..0.78).contains(&softer), "{}", softer);
+    let cents = 1200.0 * (weak_frequency / frequency).log2();
+    assert!((-24.0..-22.8).contains(&cents), "{}", cents);
+}
+
+#[test]
+fn without_the_blower_the_pipes_fall_silent() {
+    let dir = TempDir::new("wind");
+    let mut h = Harness::new(organ_with_wind(dir.path(), 0.0), FIXTURE_RATE, 0.5);
+    h.send(on(64, "Stop A"));
+    h.render(20);
+    let with_wind = rms(&h.out);
+    h.send(AppMessage::SetWindValve(0, 0.0));
+    h.render(400);
+    assert!(rms(&h.out[h.out.len() - 10 * BLOCK * 2..]) < with_wind * 0.001);
+    // It goes without a click, and comes back with the blower
+    let left: Vec<f32> = h.out.iter().step_by(2).copied().collect();
+    let max_step = left.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    let steady = left[..20 * BLOCK].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    assert!(max_step < steady * 2.5, "{} {}", max_step, steady);
+    h.send(AppMessage::SetWindValve(0, 1.0));
+    h.render(400);
+    let back = rms(&h.out[h.out.len() - 10 * BLOCK * 2..]);
+    assert!((back / with_wind - 1.0).abs() < 0.05, "{} {}", back, with_wind);
 }
 
 #[test]
