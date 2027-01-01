@@ -15,6 +15,12 @@ pub enum WsMessage {
     PresetsChanged,
     TremulantsChanged,
     AudioChanged,
+    /// Files were added to the reverb folder or removed.
+    ReverbsChanged,
+    /// The chosen reverb file can't be used, so there is no reverb.
+    ReverbFailed {
+        reason: String,
+    },
     /// Organ-mode console state changed (stops, couplers, enclosures, mode…).
     ConsoleChanged,
     /// Instructs the web client to reload all state. Pushed by the server
@@ -62,8 +68,8 @@ pub enum AppMessage {
     NoteOff(u8, String),
     /// A command to stop all currently playing notes.
     AllNotesOff,
-    /// Set the reverb impulse response file path.
-    SetReverbIr(PathBuf),
+    /// Set the reverb impulse response file path, or no reverb.
+    SetReverbIr(Option<PathBuf>),
     /// Set the reverb wet/dry mix.
     SetReverbWetDry(f32),
     SetGain(f32),
@@ -95,6 +101,8 @@ pub enum MainLoopAction {
 /// Messages sent from other threads (like MIDI) to the TUI thread.
 #[derive(Debug, Clone)]
 pub enum TuiMessage {
+    /// The chosen reverb file can't be used. (path, reason)
+    ReverbFailed(PathBuf, String),
     /// A formatted string for the MIDI log.
     MidiLog(String),
     /// An error message to display.

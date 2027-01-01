@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
-use crate::audio_convolver::StereoConvolver;
+use crate::audio_convolver::{LoadedReverb, StereoConvolver};
 use crate::audio_loader::LoaderPool;
 use crate::audio_pipes::{HeldPipes, PipeKey, PipeStart};
 use crate::audio_recorder::AudioRecorder;
@@ -316,7 +316,8 @@ pub fn process_message(
     wet_dry_ratio: &mut f32,
     system_gain: &mut f32,
     polyphony: &mut usize,
-    ir_loader_tx: &mpsc::Sender<Result<StereoConvolver, anyhow::Error>>,
+    ir_loader_tx: &mpsc::Sender<(u64, LoadedReverb)>,
+    ir_request: &mut u64,
     sample_rate: u32,
     buffer_size_frames: usize,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
@@ -436,14 +437,21 @@ pub fn process_message(
             }
         }
         AppMessage::SetReverbWetDry(r) => *wet_dry_ratio = r.clamp(0.0, 1.0),
-        AppMessage::SetReverbIr(p) => {
+        AppMessage::SetReverbIr(file) => {
+            // Files take different times to load, so only the last one that was asked for counts
+            *ir_request += 1;
+            let request = *ir_request;
+            let Some(path) = file else {
+                let none = StereoConvolver::new(buffer_size_frames);
+                let _ = ir_loader_tx.send((request, Ok(none)));
+                return;
+            };
             let tx = ir_loader_tx.clone();
             thread::spawn(move || {
-                let _ = tx.send(StereoConvolver::from_file(
-                    &p,
-                    sample_rate,
-                    buffer_size_frames,
-                ));
+                let convolver = StereoConvolver::from_file(&path, sample_rate, buffer_size_frames)
+                    .inspect_err(|e| log::error!("The reverb file can't be used: {:#}", e))
+                    .map_err(|e| (path, format!("{:#}", e)));
+                let _ = tx.send((request, convolver));
             });
         }
         AppMessage::SetGain(g) => *system_gain = g,

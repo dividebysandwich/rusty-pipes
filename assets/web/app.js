@@ -2709,6 +2709,12 @@ function handleWsMessage(msg) {
       break;
     // (No ServerRestarting case — the unified server lives across organ
     // reloads, so the WebSocket no longer drops between modes.)
+    case "ReverbsChanged":
+      loadAudio().catch(() => {});
+      break;
+    case "ReverbFailed":
+      toast(t("err_reverb_fmt", { err: msg.reason }), { error: true });
+      break;
     case "MidiLearn":
       handleLearnUpdate(msg);
       break;

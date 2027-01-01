@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Audio-Einstellungen"
   reverb_label: "Hall (Reverb):"
   no_reverb: "Kein Hall"
+  reverb_empty: "Noch keine Hall-Dateien. Lege Impulsantworten (WAV, FLAC oder MP3) in diesen Ordner:"
   reverb_mix_label: "Hall-Anteil:"
   master_gain_label: "Master Gain:"
   gain_keys_hint: "Tasten: +/-"

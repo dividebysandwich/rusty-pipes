@@ -274,7 +274,7 @@ fn scale_cue_chunk_markers(cue_data: &mut Vec<u8>, ratio: f64) -> Result<()> {
 
 /// Opens a file with Symphonia and returns the reader, the default audio
 /// track's id and its codec parameters.
-fn open_symphonia_reader(
+pub fn open_symphonia_reader(
     path: &Path,
 ) -> Result<(Box<dyn FormatReader>, u32, AudioCodecParameters)> {
     let src = File::open(path)

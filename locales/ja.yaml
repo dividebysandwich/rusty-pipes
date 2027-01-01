@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "オーディオ設定"
   reverb_label: "リバーブ:"
   no_reverb: "リバーブなし"
+  reverb_empty: "リバーブファイルがまだありません。インパルス応答(WAV、FLAC、MP3)をこのフォルダーに入れてください:"
   reverb_mix_label: "リバーブミックス:"
   master_gain_label: "マスターゲイン:"
   gain_keys_hint: "キー: +/-"

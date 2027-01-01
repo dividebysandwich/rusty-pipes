@@ -4,7 +4,10 @@
 //! was before the v2 dependency upgrade. Regenerate with `UPDATE_GOLDEN=1`
 //! only when a change in sound is intended.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use crate::TuiMessage;
 use crate::app::AppMessage;
@@ -18,7 +21,7 @@ const RMS_TOL: f32 = 2e-5;
 
 pub struct Harness {
     pub engine: AudioEngine,
-    _tui_rx: mpsc::Receiver<TuiMessage>,
+    tui_rx: mpsc::Receiver<TuiMessage>,
     pub out: Vec<f32>,
 }
 
@@ -39,7 +42,7 @@ impl Harness {
         engine.set_offline();
         Self {
             engine,
-            _tui_rx: tui_rx,
+            tui_rx,
             out: Vec::new(),
         }
     }
@@ -143,6 +146,51 @@ fn tremulant_on_off() {
     h.send(off(62, "Stop B"));
     h.render(30);
     assert_matches_golden("tremulant_on_off", &h.out, MAX_ABS_TOL, RMS_TOL);
+}
+
+#[test]
+fn reverb_can_be_switched_off_and_reports_files_it_cannot_use() {
+    let (dir, mut h) = fixture(FixtureMode::Precached);
+    let choose = |h: &mut Harness, file: Option<PathBuf>| {
+        h.send(AppMessage::SetReverbIr(file));
+        for _ in 0..200 {
+            h.render(1);
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let good = dir.path().join("good.wav");
+    write_wav(
+        &good,
+        &WavSpec {
+            sample_rate: FIXTURE_RATE,
+            channels: 1,
+            bits: 16,
+            samples: &[0.9, 0.5, 0.2],
+            loop_points: None,
+            cues: &[],
+        },
+    );
+    let broken = dir.path().join("broken.flac");
+    std::fs::write(&broken, "no sound").unwrap();
+
+    h.send(AppMessage::SetReverbWetDry(0.4));
+    choose(&mut h, Some(good.clone()));
+    assert!(h.engine.has_reverb());
+
+    // Also while another file is still loading, and when the mix is moved afterwards
+    h.send(AppMessage::SetReverbIr(Some(good.clone())));
+    choose(&mut h, None);
+    h.send(AppMessage::SetReverbWetDry(0.9));
+    assert!(!h.engine.has_reverb());
+
+    choose(&mut h, Some(good));
+    choose(&mut h, Some(broken.clone()));
+    assert!(!h.engine.has_reverb());
+    let failed = h.tui_rx.try_iter().find_map(|msg| match msg {
+        TuiMessage::ReverbFailed(path, _) => Some(path),
+        _ => None,
+    });
+    assert_eq!(failed, Some(broken));
 }
 
 #[test]

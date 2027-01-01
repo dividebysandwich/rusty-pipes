@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Configuració d'Àudio"
   reverb_label: "Reverberació:"
   no_reverb: "Sense Reverb"
+  reverb_empty: "Encara no hi ha fitxers de reverberació. Posa respostes a l'impuls (WAV, FLAC o MP3) en aquesta carpeta:"
   reverb_mix_label: "Mescla Reverb:"
   master_gain_label: "Guany Mestre:"
   gain_keys_hint: "Tecles: +/-"

@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Налаштування аудіо"
   reverb_label: "Реверберація:"
   no_reverb: "Без реверберації"
+  reverb_empty: "Файлів реверберації ще немає. Покладіть імпульсні характеристики (WAV, FLAC або MP3) у цю теку:"
   reverb_mix_label: "Мікс реверберації:"
   master_gain_label: "Головне підсилення (Gain):"
   gain_keys_hint: "Клавіші: +/-"

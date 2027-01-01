@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 use crate::app::WsMessage;
@@ -330,6 +330,53 @@ pub fn update_settings(change: impl FnOnce(&mut AppSettings)) -> Result<()> {
     change(&mut settings);
     confy::store("rusty-pipes", "settings", &settings)?;
     Ok(())
+}
+
+enum SettingsJob {
+    Change(Box<dyn FnOnce(&mut AppSettings) + Send>),
+    /// Answers when everything before it is saved.
+    Finish(mpsc::Sender<()>),
+}
+
+static SETTINGS_QUEUE: LazyLock<mpsc::Sender<SettingsJob>> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            // A slider makes many changes in a short time, they are saved together
+            let (mut changes, mut waiting) = (Vec::new(), Vec::new());
+            for job in std::iter::once(first).chain(rx.try_iter()) {
+                match job {
+                    SettingsJob::Change(change) => changes.push(change),
+                    SettingsJob::Finish(done) => waiting.push(done),
+                }
+            }
+            if !changes.is_empty()
+                && let Err(e) = update_settings(|settings| {
+                    changes.into_iter().for_each(|change| change(settings))
+                })
+            {
+                log::error!("Failed to persist settings: {:#}", e);
+            }
+            for done in waiting {
+                let _ = done.send(());
+            }
+        }
+    });
+    tx
+});
+
+/// The same without waiting for the disk. The changes are made in the order of the calls.
+pub fn update_settings_later(change: impl FnOnce(&mut AppSettings) + Send + 'static) {
+    let _ = SETTINGS_QUEUE.send(SettingsJob::Change(Box::new(change)));
+}
+
+/// To be called before the program ends, or the last changes could be lost.
+pub fn finish_saving_settings() {
+    let (tx, rx) = mpsc::channel();
+    let _ = SETTINGS_QUEUE.send(SettingsJob::Finish(tx));
+    if rx.recv_timeout(Duration::from_secs(3)).is_err() {
+        log::warn!("The last changes of the settings may not be saved");
+    }
 }
 
 /// Helper to get the Reverb directory, creating it if it doesn't exist.

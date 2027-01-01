@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "오디오 설정"
   reverb_label: "리버브 (Reverb):"
   no_reverb: "리버브 없음"
+  reverb_empty: "아직 리버브 파일이 없습니다. 임펄스 응답(WAV, FLAC 또는 MP3)을 이 폴더에 넣으세요:"
   reverb_mix_label: "리버브 믹스:"
   master_gain_label: "마스터 게인:"
   gain_keys_hint: "키: +/-"

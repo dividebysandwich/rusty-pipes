@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Paramètres Audio"
   reverb_label: "Réverbération:"
   no_reverb: "Sans Réverb"
+  reverb_empty: "Pas encore de fichiers de réverbération. Placez des réponses impulsionnelles (WAV, FLAC ou MP3) dans ce dossier :"
   reverb_mix_label: "Mix Réverb:"
   master_gain_label: "Gain Principal:"
   gain_keys_hint: "Touches: +/-"

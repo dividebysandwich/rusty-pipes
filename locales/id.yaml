@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Pengaturan Audio"
   reverb_label: "Gema (Reverb):"
   no_reverb: "Tanpa Reverb"
+  reverb_empty: "Belum ada file gema. Letakkan respons impuls (WAV, FLAC, atau MP3) di folder ini:"
   reverb_mix_label: "Campuran Reverb:"
   master_gain_label: "Gain Utama:"
   gain_keys_hint: "Tombol: +/-"
