@@ -11,7 +11,11 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use crate::organ::{ConversionTask, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop};
+use crate::organ::{
+    AltRank, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division,
+    Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop,
+    StopRankLink, Tremulant, WindchestGroup, plan_perspectives, rank_base_name,
+};
 use crate::wav_converter;
 
 // XML Helper Definitions
@@ -70,14 +74,26 @@ struct XmlStop {
     name: String,
     #[serde(rename = "DivisionID", default = "default_string")]
     division_id: String,
+    #[serde(rename = "ControllingSwitchID", default)]
+    controlling_switch: Option<String>,
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Deserialize, PartialEq, Default, Clone)]
 struct XmlStopRank {
     #[serde(rename = "StopID")]
     stop_id: String,
     #[serde(rename = "RankID")]
     rank_id: String,
+    #[serde(rename = "MIDINoteNumOfFirstMappedDivisionInputNode", default)]
+    first_note: Option<String>,
+    #[serde(rename = "NumberOfMappedDivisionInputNodes", default)]
+    key_count: Option<String>,
+    #[serde(rename = "MIDINoteNumIncrementFromDivisionToRank", default)]
+    note_increment: Option<String>,
+    #[serde(rename = "AlternateRankID", default)]
+    alternate_rank: Option<String>,
+    #[serde(rename = "SwitchIDToSwitchToAlternateRank", default)]
+    alternate_switch: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -318,6 +334,538 @@ fn read_element_raw<R: BufRead>(
     }
 }
 
+type Fields = HashMap<String, String>;
+
+/// Object lists that describe the console. They are read as plain field
+/// maps, since only a few of their many fields are needed.
+const CONSOLE_OBJECT_TYPES: &[&str] = &[
+    "Keyboard",
+    "KeyAction",
+    "Tremulant",
+    "TremulantWaveform",
+    "TremulantWaveformPipe",
+    "Enclosure",
+    "EnclosurePipe",
+    "Combination",
+    "CombinationElement",
+    "SwitchLinkage",
+];
+
+/// Collects the non-empty child elements of a captured element as text.
+fn parse_fields(raw: &str) -> Fields {
+    let mut fields = Fields::new();
+    let mut reader = Reader::from_str(raw);
+    let mut depth = 0;
+    let mut current: Option<String> = None;
+    let mut value = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                if depth == 2 {
+                    current = Some(e.name().as_ref().to_string());
+                    value.clear();
+                }
+            }
+            Ok(Event::Text(e)) if depth == 2 => value.push_str(&e),
+            Ok(Event::GeneralRef(e)) if depth == 2 => {
+                let name: &str = &e;
+                match e.resolve_char_ref() {
+                    Ok(Some(c)) => value.push(c),
+                    _ => match resolve_predefined_entity(name) {
+                        Some(text) => value.push_str(text),
+                        None => {
+                            value.push('&');
+                            value.push_str(name);
+                            value.push(';');
+                        }
+                    },
+                }
+            }
+            Ok(Event::End(_)) => {
+                if depth == 2 {
+                    if let Some(name) = current.take() {
+                        let text = value.trim();
+                        if !text.is_empty() {
+                            fields.insert(name, text.to_string());
+                        }
+                    }
+                }
+                depth -= 1;
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    fields
+}
+
+fn field<'a>(fields: &'a Fields, name: &str) -> Option<&'a str> {
+    fields.get(name).map(|s| s.as_str())
+}
+
+fn field_num<T: std::str::FromStr>(fields: &Fields, name: &str) -> Option<T> {
+    field(fields, name)?.parse().ok()
+}
+
+fn opt_num<T: std::str::FromStr>(value: &Option<String>) -> Option<T> {
+    value.as_deref()?.trim().parse().ok()
+}
+
+/// Rank links of a stop from its `StopRank` rows. The alternate rank's
+/// tremulant is filled in later (`alt.tremulant_id` holds the switch id).
+fn explicit_links(rows: &[XmlStopRank]) -> Vec<StopRankLink> {
+    rows.iter()
+        .map(|row| {
+            let alt = match (&row.alternate_rank, &row.alternate_switch) {
+                (Some(rank), Some(switch)) if !rank.is_empty() && !switch.is_empty() => {
+                    Some(AltRank {
+                        rank_id: rank.clone(),
+                        tremulant_id: format!("switch:{}", switch),
+                    })
+                }
+                _ => None,
+            };
+            StopRankLink {
+                rank_id: row.rank_id.clone(),
+                note_offset: opt_num::<i16>(&row.note_increment).unwrap_or(0),
+                first_note: opt_num::<u8>(&row.first_note).unwrap_or(0),
+                key_count: opt_num::<u16>(&row.key_count).unwrap_or(0).min(127) as u8,
+                alt,
+            }
+        })
+        .collect()
+}
+
+/// Rank links for a stop in sets without a stop-rank table: the matched rank
+/// plus the ranks of the same name in the other perspectives. Ranks recorded
+/// with the tremulant running become the alternate of their perspective
+/// (`alt.tremulant_id` holds the division id until tremulants are known).
+fn sibling_links(
+    rank_ids: &[String],
+    ranks: &HashMap<String, Rank>,
+    plan: &crate::organ::PerspectivePlan,
+    division_id: &str,
+) -> Vec<StopRankLink> {
+    let Some(primary) = rank_ids.first().and_then(|id| ranks.get(id)) else {
+        return Vec::new();
+    };
+    if plan.perspectives.is_empty() && plan.tremmed_ranks.is_empty() {
+        return Vec::new(); // single rank at pitch
+    }
+    let base = rank_base_name(&primary.name);
+    let mut siblings: Vec<&Rank> = ranks
+        .values()
+        .filter(|r| rank_base_name(&r.name) == base)
+        .collect();
+    siblings.sort_by_key(|r| r.id_str.parse::<u32>().unwrap_or(u32::MAX));
+
+    let mut links: Vec<StopRankLink> = Vec::new();
+    for rank in siblings.iter().filter(|r| !plan.tremmed_ranks.contains(&r.id_str)) {
+        links.push(StopRankLink::simple(&rank.id_str));
+    }
+    for rank in siblings.iter().filter(|r| plan.tremmed_ranks.contains(&r.id_str)) {
+        let normal = links
+            .iter_mut()
+            .find(|l| ranks.get(&l.rank_id).map(|r| r.perspective) == Some(rank.perspective));
+        if let Some(link) = normal {
+            link.alt = Some(AltRank {
+                rank_id: rank.id_str.clone(),
+                tremulant_id: format!("division:{}", division_id),
+            });
+        }
+    }
+    if links.is_empty() {
+        links.push(StopRankLink::simple(&primary.id_str));
+    }
+    links
+}
+
+fn numeric(id: &str) -> u32 {
+    id.parse().unwrap_or(u32::MAX)
+}
+
+/// Builds manuals, divisions, couplers, tremulants, enclosures and
+/// combinations from the high-level console objects. The low-level switch
+/// graph is only followed to find what a combination controls.
+fn build_console(
+    organ: &mut Organ,
+    extras: &HashMap<String, Vec<Fields>>,
+    stop_meta: &HashMap<String, (String, Option<String>)>,
+    division_names: &HashMap<String, String>,
+    pipe_rank: &HashMap<String, String>,
+) {
+    let list = |name: &str| extras.get(name).map(|v| v.as_slice()).unwrap_or(&[]);
+
+    // --- Divisions (only those that have stops) ---
+    let mut division_ids: Vec<&String> = division_names.keys().collect();
+    division_ids.sort_by_key(|id| numeric(id));
+    let mut division_index: HashMap<String, usize> = HashMap::new();
+    for id in division_ids {
+        let stop_indices: Vec<usize> = organ
+            .stops
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| stop_meta.get(&s.id_str).is_some_and(|m| &m.0 == id))
+            .map(|(i, _)| i)
+            .collect();
+        if stop_indices.is_empty() {
+            continue;
+        }
+        division_index.insert(id.clone(), organ.divisions.len());
+        organ.divisions.push(Division {
+            id: id.clone(),
+            name: division_names[id].clone(),
+            stop_indices,
+            tremulant_ids: Vec::new(),
+        });
+    }
+    if organ.divisions.is_empty() {
+        return;
+    }
+
+    // --- Tremulants ---
+    let mut switch_tremulant: HashMap<String, String> = HashMap::new();
+    let mut tremulant_ids: Vec<String> = Vec::new();
+    for t in list("Tremulant") {
+        let Some(id) = field(t, "TremulantID") else {
+            continue;
+        };
+        let hz: f32 = field_num(t, "FrequencyWhenEngagedHz").unwrap_or(5.0);
+        if let Some(switch) = field(t, "ControllingSwitchID") {
+            switch_tremulant.insert(switch.to_string(), id.to_string());
+        }
+        tremulant_ids.push(id.to_string());
+        organ.tremulants.insert(
+            id.to_string(),
+            Tremulant {
+                name: field(t, "Name").unwrap_or("Tremulant").to_string(),
+                id_str: id.to_string(),
+                period: if hz > 0.0 { 1000.0 / hz } else { 200.0 },
+                start_rate: field_num(t, "StartRatePercent").unwrap_or(30.0),
+                stop_rate: field_num(t, "StopRatePercent").unwrap_or(30.0),
+                amp_mod_depth: 8.0,
+                switch_ids: field(t, "ControllingSwitchID")
+                    .map(|s| vec![s.to_string()])
+                    .unwrap_or_default(),
+            },
+        );
+    }
+    tremulant_ids.sort_by_key(|id| numeric(id));
+
+    // Ranks that a synthetic tremulant acts on (pipe -> waveform -> tremulant).
+    let waveform_tremulant: HashMap<&str, &str> = list("TremulantWaveform")
+        .iter()
+        .filter_map(|w| Some((field(w, "TremulantWaveformID")?, field(w, "TremulantID")?)))
+        .collect();
+    for wp in list("TremulantWaveformPipe") {
+        let (Some(pipe), Some(waveform)) = (field(wp, "PipeID"), field(wp, "TremulantWaveformID"))
+        else {
+            continue;
+        };
+        let (Some(rank_id), Some(tremulant)) = (pipe_rank.get(pipe), waveform_tremulant.get(waveform))
+        else {
+            continue;
+        };
+        if let Some(rank) = organ.ranks.get_mut(rank_id) {
+            if rank.windchest_group_id.is_none() {
+                let group_id = format!("T{}", tremulant);
+                rank.windchest_group_id = Some(group_id.clone());
+                organ
+                    .windchest_groups
+                    .entry(group_id.clone())
+                    .or_insert_with(|| WindchestGroup {
+                        name: format!("Tremulant {}", tremulant),
+                        id_str: group_id,
+                        tremulant_ids: vec![tremulant.to_string()],
+                    });
+            }
+        }
+    }
+
+    // Recorded-tremulant ranks: which tremulant switches each of them in.
+    // Explicit rows name a switch; name-matched ones only know their division,
+    // and those divisions are paired with the tremulants in order.
+    let mut alt_divisions: Vec<String> = organ
+        .stops
+        .iter()
+        .flat_map(|s| s.links.iter())
+        .filter_map(|l| l.alt.as_ref()?.tremulant_id.strip_prefix("division:"))
+        .map(|d| d.to_string())
+        .collect();
+    alt_divisions.sort_by_key(|id| numeric(id));
+    alt_divisions.dedup();
+    let division_tremulant = |division: &str| -> Option<String> {
+        if tremulant_ids.len() == 1 {
+            return tremulant_ids.first().cloned();
+        }
+        let position = alt_divisions.iter().position(|d| d == division)?;
+        tremulant_ids.get(position).cloned()
+    };
+    for stop in &mut organ.stops {
+        for link in &mut stop.links {
+            let Some(alt) = &mut link.alt else { continue };
+            let resolved = if let Some(switch) = alt.tremulant_id.strip_prefix("switch:") {
+                switch_tremulant.get(switch).cloned()
+            } else if let Some(division) = alt.tremulant_id.strip_prefix("division:") {
+                division_tremulant(division)
+            } else {
+                Some(alt.tremulant_id.clone())
+            };
+            match resolved {
+                Some(id) => alt.tremulant_id = id,
+                None => link.alt = None,
+            }
+        }
+    }
+    // Tremulants shown with a division: those its ranks respond to.
+    for division in &mut organ.divisions {
+        let mut ids: Vec<String> = Vec::new();
+        for &si in &division.stop_indices {
+            for link in organ.stops[si].effective_links() {
+                if let Some(alt) = &link.alt {
+                    ids.push(alt.tremulant_id.clone());
+                }
+                let group = organ
+                    .ranks
+                    .get(&link.rank_id)
+                    .and_then(|r| r.windchest_group_id.as_ref())
+                    .and_then(|id| organ.windchest_groups.get(id));
+                if let Some(group) = group {
+                    ids.extend(group.tremulant_ids.iter().cloned());
+                }
+            }
+        }
+        ids.sort_by_key(|id| numeric(id));
+        ids.dedup();
+        division.tremulant_ids = ids;
+    }
+
+    // --- Enclosures ---
+    let mut enclosure_index: HashMap<&str, usize> = HashMap::new();
+    for e in list("Enclosure") {
+        let Some(id) = field(e, "EnclosureID") else {
+            continue;
+        };
+        enclosure_index.insert(id, organ.enclosures.len());
+        organ.enclosures.push(Enclosure {
+            id: id.to_string(),
+            name: field(e, "Name").unwrap_or("Enclosure").to_string(),
+            min_level: 1.0,
+        });
+    }
+    for ep in list("EnclosurePipe") {
+        let (Some(pipe), Some(enclosure)) = (field(ep, "PipeID"), field(ep, "EnclosureID")) else {
+            continue;
+        };
+        let (Some(rank_id), Some(&index)) = (pipe_rank.get(pipe), enclosure_index.get(enclosure))
+        else {
+            continue;
+        };
+        if let Some(rank) = organ.ranks.get_mut(rank_id) {
+            rank.enclosure = Some(index);
+        }
+        // Hauptwerk closes a box with a filter; here it is a plain gain, taken
+        // from the attenuation the definition asks for when closed.
+        let closed_db: f32 = field_num::<f32>(ep, "FiltParamWhenClsd_OverallAttnDb").unwrap_or(6.0)
+            + field_num::<f32>(ep, "FiltParamWhenClsd_ExtraAttnAtMinDb").unwrap_or(6.0);
+        let level = 10f32.powf(-closed_db / 20.0).clamp(0.05, 1.0);
+        let enclosure = &mut organ.enclosures[index];
+        enclosure.min_level = enclosure.min_level.min(level);
+    }
+    for enclosure in &mut organ.enclosures {
+        if enclosure.min_level >= 1.0 {
+            enclosure.min_level = 0.25;
+        }
+    }
+
+    // --- Manuals ---
+    let mut keyboards: Vec<&Fields> = list("Keyboard").iter().collect();
+    keyboards.sort_by_key(|k| numeric(field(k, "KeyboardID").unwrap_or("")));
+    let mut manual_index: HashMap<String, usize> = HashMap::new();
+    for k in keyboards {
+        let Some(id) = field(k, "KeyboardID") else {
+            continue;
+        };
+        let name = field(k, "Name").unwrap_or("Manual").to_string();
+        let mut division_indices: Vec<usize> = Vec::new();
+        let mut add_division = |division: Option<&str>| {
+            if let Some(&index) = division.and_then(|d| division_index.get(d)) {
+                if !division_indices.contains(&index) {
+                    division_indices.push(index);
+                }
+            }
+        };
+        for hint in [
+            "Hint_PrimaryAssociatedDivisionID",
+            "Hint_SecondAssociatedDivisionID",
+            "Hint_ThirdAssociatedDivisionID",
+        ] {
+            add_division(field(k, hint));
+        }
+        for action in list("KeyAction") {
+            if field(action, "SourceKeyboardID") == Some(id)
+                && field(action, "ConditionSwitchID").is_none()
+            {
+                add_division(field(action, "DestDivisionID"));
+            }
+        }
+        if division_indices.is_empty() {
+            continue; // a keyboard that plays nothing (e.g. a helper keyboard)
+        }
+        let key_count: u8 = field_num(k, "KeyGen_NumberOfKeys").unwrap_or(61);
+        let code: u8 = field_num(k, "DefaultInputOutputKeyboardAsgnCode").unwrap_or(0);
+        manual_index.insert(id.to_string(), organ.manuals.len());
+        organ.manuals.push(Manual {
+            id: id.to_string(),
+            short_name: field(k, "ShortName").unwrap_or(&name).to_string(),
+            is_pedal: name.to_lowercase().contains("ped"),
+            name,
+            first_midi_note: field_num(k, "KeyGen_MIDINoteNumberOfFirstKey").unwrap_or(36),
+            key_count,
+            division_indices,
+            midi_channel_hint: (1..=16).contains(&code).then(|| code - 1),
+        });
+    }
+    if organ.manuals.is_empty() {
+        // No keyboard objects (e.g. the compact format): one manual per division.
+        for (i, division) in organ.divisions.iter().enumerate() {
+            let lower = division.name.to_lowercase();
+            organ.manuals.push(Manual {
+                id: division.id.clone(),
+                name: division.name.clone(),
+                short_name: division.name.clone(),
+                is_pedal: lower.contains("ped"),
+                first_midi_note: 36,
+                key_count: 61,
+                division_indices: vec![i],
+                midi_channel_hint: None,
+            });
+        }
+    }
+
+    // --- Couplers (key actions with a condition switch) ---
+    let mut switch_coupler: HashMap<String, usize> = HashMap::new();
+    for action in list("KeyAction") {
+        let Some(switch) = field(action, "ConditionSwitchID") else {
+            continue;
+        };
+        let Some(&source) = field(action, "SourceKeyboardID").and_then(|k| manual_index.get(k))
+        else {
+            continue;
+        };
+        let dest_keyboard = field(action, "DestKeyboardID").and_then(|k| manual_index.get(k));
+        let dest_division = match dest_keyboard {
+            Some(&kb) => organ.manuals[kb].division_indices.first().copied(),
+            None => field(action, "DestDivisionID")
+                .and_then(|d| division_index.get(d))
+                .copied(),
+        };
+        let Some(dest_division) = dest_division else {
+            continue;
+        };
+        switch_coupler.insert(switch.to_string(), organ.couplers.len());
+        organ.couplers.push(Coupler {
+            id: switch.to_string(),
+            name: field(action, "Name").unwrap_or("Coupler").to_string(),
+            source_manual: source,
+            dest_division,
+            key_shift: field_num(action, "MIDINoteNumberIncrement").unwrap_or(0),
+            first_note: field_num(action, "MIDINoteNumOfFirstSourceKey").unwrap_or(0),
+            key_count: field_num::<u16>(action, "NumberOfKeys").unwrap_or(0).min(127) as u8,
+            chain_manual: dest_keyboard.copied(),
+            unison_off: false,
+            default_engaged: false,
+        });
+    }
+
+    // --- Combinations ---
+    let mut switch_element: HashMap<String, ConsoleElement> = HashMap::new();
+    for (i, stop) in organ.stops.iter().enumerate() {
+        if let Some((_, Some(switch))) = stop_meta.get(&stop.id_str) {
+            switch_element.insert(switch.clone(), ConsoleElement::Stop(i));
+        }
+    }
+    for (switch, &i) in &switch_coupler {
+        switch_element.insert(switch.clone(), ConsoleElement::Coupler(i));
+    }
+    for (switch, id) in &switch_tremulant {
+        switch_element.insert(switch.clone(), ConsoleElement::Tremulant(id.clone()));
+    }
+    // The switch a combination drives is usually a few linkages away from
+    // the switch that controls the stop, in either direction.
+    let mut forward: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut backward: HashMap<&str, Vec<&str>> = HashMap::new();
+    for l in list("SwitchLinkage") {
+        if let (Some(src), Some(dst)) = (field(l, "SourceSwitchID"), field(l, "DestSwitchID")) {
+            forward.entry(src).or_default().push(dst);
+            backward.entry(dst).or_default().push(src);
+        }
+    }
+    let resolve = |switch: &str| -> Option<ConsoleElement> {
+        for graph in [&forward, &backward] {
+            let mut frontier = vec![switch];
+            let mut seen: HashSet<&str> = HashSet::from([switch]);
+            for _ in 0..5 {
+                if let Some(found) = frontier.iter().find_map(|s| switch_element.get(*s)) {
+                    return Some(found.clone());
+                }
+                let mut next = Vec::new();
+                for s in &frontier {
+                    for n in graph.get(s).map(|v| v.as_slice()).unwrap_or(&[]) {
+                        if seen.insert(n) {
+                            next.push(*n);
+                        }
+                    }
+                }
+                if next.is_empty() || next.len() > 64 {
+                    break;
+                }
+                frontier = next;
+            }
+        }
+        None
+    };
+    let mut elements_by_combination: HashMap<&str, Vec<&Fields>> = HashMap::new();
+    for e in list("CombinationElement") {
+        if let Some(id) = field(e, "CombinationID") {
+            elements_by_combination.entry(id).or_default().push(e);
+        }
+    }
+    for c in list("Combination") {
+        let (Some(id), Some(name)) = (field(c, "CombinationID"), field(c, "Name")) else {
+            continue;
+        };
+        // Crescendo stages and internal helpers are not pistons.
+        let lower = name.to_lowercase();
+        if field(c, "ActivatingSwitchID").is_none()
+            || field(c, "CombinationTypeCode") == Some("4")
+            || name.starts_with("__")
+            || lower.contains("crescendo")
+        {
+            continue;
+        }
+        let mut elements: Vec<(ConsoleElement, bool)> = Vec::new();
+        for e in elements_by_combination.get(id).map(|v| v.as_slice()).unwrap_or(&[]) {
+            let Some(element) = field(e, "ControlledSwitchID").and_then(&resolve) else {
+                continue;
+            };
+            let engaged = field(e, "InitialStoredStateIsEngaged") == Some("Y");
+            if !elements.iter().any(|(el, _)| *el == element) {
+                elements.push((element, engaged));
+            }
+        }
+        if !elements.is_empty() {
+            organ.combinations.push(Combination {
+                id: id.to_string(),
+                name: name.to_string(),
+                kind: CombinationKind::General,
+                elements,
+            });
+        }
+    }
+}
+
 /// Loads and parses a Hauptwerk (.Organ_Hauptwerk_xml) file.
 pub fn load_hauptwerk(
     path: &Path,
@@ -400,6 +948,8 @@ fn load_hauptwerk_with_cache(
     let mut xml_release_samples = Vec::new();
     let mut xml_samples = Vec::new();
     let mut xml_divisions = Vec::new();
+    // Console objects, kept as plain field maps (verbose format only).
+    let mut extras: HashMap<String, Vec<Fields>> = HashMap::new();
     let mut organ_defined_name = String::new();
 
     let mut buf = Vec::new();
@@ -504,6 +1054,17 @@ fn load_hauptwerk_with_cache(
                             }
                         }
                     }
+                    name
+                        if current_object_type.as_bytes() == name
+                            && CONSOLE_OBJECT_TYPES.contains(&current_object_type.as_str()) =>
+                    {
+                        if let Ok(raw) = read_element_raw(&mut reader, e, tag_name) {
+                            extras
+                                .entry(current_object_type.clone())
+                                .or_default()
+                                .push(parse_fields(&raw));
+                        }
+                    }
                     b"General" | b"_General" => {
                         if let Ok(raw) = read_element_raw(&mut reader, e, tag_name) {
                             if let Ok(g) = parse_snippet::<XmlGeneral>(&raw) {
@@ -521,6 +1082,7 @@ fn load_hauptwerk_with_cache(
                                         id: obj.a.unwrap_or_default(),
                                         name: obj.b.unwrap_or_default(),
                                         division_id: obj.c.unwrap_or_default(),
+                                        controlling_switch: None,
                                     }),
                                     "Rank" => xml_ranks.push(XmlRank {
                                         id: obj.a.unwrap_or_default(),
@@ -532,6 +1094,7 @@ fn load_hauptwerk_with_cache(
                                             xml_stop_ranks.push(XmlStopRank {
                                                 stop_id: sid,
                                                 rank_id: rid,
+                                                ..Default::default()
                                             })
                                         }
                                     }
@@ -640,6 +1203,7 @@ fn load_hauptwerk_with_cache(
                                     id: obj.a.unwrap_or_default(),
                                     name: obj.b.unwrap_or_default(),
                                     division_id: obj.c.unwrap_or_default(),
+                                    controlling_switch: None,
                                 }),
                                 "Rank" => xml_ranks.push(XmlRank {
                                     id: obj.a.unwrap_or_default(),
@@ -651,6 +1215,7 @@ fn load_hauptwerk_with_cache(
                                         xml_stop_ranks.push(XmlStopRank {
                                             stop_id: sid,
                                             rank_id: rid,
+                                            ..Default::default()
                                         })
                                     }
                                 }
@@ -762,11 +1327,13 @@ fn load_hauptwerk_with_cache(
     };
 
     let mut stop_to_ranks_map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stop_rank_rows: HashMap<String, Vec<XmlStopRank>> = HashMap::new();
     for sr in xml_stop_ranks {
         stop_to_ranks_map
-            .entry(sr.stop_id)
+            .entry(sr.stop_id.clone())
             .or_default()
-            .push(sr.rank_id);
+            .push(sr.rank_id.clone());
+        stop_rank_rows.entry(sr.stop_id.clone()).or_default().push(sr);
     }
 
     let mut ranks_map: HashMap<String, Rank> = HashMap::new();
@@ -788,6 +1355,18 @@ fn load_hauptwerk_with_cache(
                 enclosure: None,
             },
         );
+    }
+
+    // Sort the ranks into perspectives, so that samples of perspectives the
+    // user has not enabled are neither converted nor loaded.
+    let plan = plan_perspectives(
+        ranks_map
+            .values()
+            .map(|r| (r.id_str.as_str(), r.name.as_str())),
+        perspectives,
+    );
+    for rank in ranks_map.values_mut() {
+        rank.perspective = plan.perspective_of(&rank.id_str);
     }
 
     let pipe_map: HashMap<String, &XmlPipe> = xml_pipes.iter().map(|p| (p.id.clone(), p)).collect();
@@ -815,7 +1394,7 @@ fn load_hauptwerk_with_cache(
         let Some(pipe_info) = pipe_map.get(&layer.pipe_id) else {
             continue;
         };
-        if !ranks_map.contains_key(&pipe_info.rank_id) {
+        if !ranks_map.contains_key(&pipe_info.rank_id) || !plan.is_loaded(&pipe_info.rank_id) {
             continue;
         }
 
@@ -907,7 +1486,7 @@ fn load_hauptwerk_with_cache(
             continue;
         };
 
-        if rank.pipes.contains_key(&pipe_info.midi_note) {
+        if rank.pipes.contains_key(&pipe_info.midi_note) || !plan.is_loaded(&pipe_info.rank_id) {
             continue;
         }
 
@@ -1108,11 +1687,21 @@ fn load_hauptwerk_with_cache(
             .unwrap_or(999999)
     };
 
+    // Per stop id: (division id, controlling switch id), for the console model.
+    let mut stop_meta: HashMap<String, (String, Option<String>)> = HashMap::new();
+
     for xs in xml_stops {
         if xs.name.contains("Key action") || xs.name.contains("noise") || xs.name.is_empty() {
             stops_filtered += 1;
             continue;
         }
+        stop_meta.insert(
+            xs.id.clone(),
+            (
+                xs.division_id.clone(),
+                xs.controlling_switch.clone().filter(|s| !s.is_empty()),
+            ),
+        );
 
         let mut rank_ids = stop_to_ranks_map.get(&xs.id).cloned().unwrap_or_default();
         let mut linkage_method = "Explicit".to_string();
@@ -1226,6 +1815,10 @@ fn load_hauptwerk_with_cache(
                     if n.contains("trem") {
                         score -= 20;
                     }
+                    // A rank of a perspective that is not loaded cannot sound.
+                    if r.pipes.is_empty() {
+                        score -= 1000;
+                    }
 
                     score
                 };
@@ -1278,6 +1871,11 @@ fn load_hauptwerk_with_cache(
             );
         }
 
+        let links = match stop_rank_rows.get(&xs.id) {
+            Some(rows) => explicit_links(rows),
+            None => sibling_links(&rank_ids, &ranks_map, &plan, &xs.division_id),
+        };
+
         stops_map.insert(
             xs.id.clone(),
             Stop {
@@ -1285,6 +1883,7 @@ fn load_hauptwerk_with_cache(
                 id_str: xs.id,
                 rank_ids,
                 division_id: prefix,
+                links,
                 ..Default::default()
             },
         );
@@ -1296,6 +1895,19 @@ fn load_hauptwerk_with_cache(
 
     organ.stops = stops;
     organ.ranks = ranks_map;
+    organ.perspectives = plan.perspectives;
+
+    let pipe_rank: HashMap<String, String> = xml_pipes
+        .iter()
+        .map(|p| (p.id.clone(), p.rank_id.clone()))
+        .collect();
+    build_console(
+        &mut organ,
+        &extras,
+        &stop_meta,
+        &division_name_map,
+        &pipe_rank,
+    );
 
     log::debug!(
         "Final maps: {} stops, {} ranks.",
