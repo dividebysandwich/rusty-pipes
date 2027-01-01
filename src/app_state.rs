@@ -6,6 +6,7 @@ use crate::{
     midi_control::{ControlAction, MidiControlMap},
     midi_recorder::MidiRecorder,
     organ::Organ,
+    organ_state::{OrganState, SavedStop, start_organ_state_writer},
 };
 
 use tokio::sync::broadcast;
@@ -136,6 +137,11 @@ pub struct AppState {
     /// Broadcast channel used to push state-change hints to connected web
     /// clients. None when no API server is running.
     pub ws_broadcaster: Option<broadcast::Sender<WsMessage>>,
+
+    /// ID of the organ in the library
+    pub organ_id: String,
+    /// Saves the registration in the background
+    organ_state_tx: Sender<OrganState>,
 }
 
 /// A learn session driven by the REST API (web UI).
@@ -171,6 +177,12 @@ pub fn get_preset_file_path() -> PathBuf {
     preset_dir.join(PRESET_FILE_NAME)
 }
 
+/// Presets of older versions are saved under the name of the organ. The prefix
+/// makes sure that an ID is never mistaken for a name.
+fn get_preset_key(organ_id: &str) -> String {
+    format!("id:{}", organ_id)
+}
+
 fn format_mm_ss(total_seconds: u32) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
@@ -180,12 +192,14 @@ fn format_mm_ss(total_seconds: u32) -> String {
 impl AppState {
     pub fn new(
         organ: Arc<Organ>,
+        organ_id: &str,
         gain: f32,
         polyphony: usize,
         keyboard_layout: KeyboardLayout,
     ) -> Result<Self> {
-        let presets = Self::load_presets(&organ.name);
-        let midi_control_map = MidiControlMap::load(&organ.name);
+        let presets = Self::load_presets(organ_id, &organ.name);
+        let midi_control_map = MidiControlMap::load(organ_id, &organ.name);
+        let organ_state_tx = start_organ_state_writer(OrganState::get_file_path(organ_id));
         let mut midi_log = VecDeque::with_capacity(MIDI_LOG_CAPACITY);
         // Initialize with empty lines
         for _ in 0..MIDI_LOG_CAPACITY - 1 {
@@ -232,7 +246,51 @@ impl AppState {
             lcd_displays: Vec::new(),
             web_learn_session: None,
             ws_broadcaster: None,
+            organ_id: organ_id.to_string(),
+            organ_state_tx,
         })
+    }
+
+    /// Switches the stops and tremulants on that were on when this organ was last used.
+    pub fn restore_organ_state(&mut self, audio_tx: &Sender<AppMessage>) -> Result<()> {
+        let saved = OrganState::load(&OrganState::get_file_path(&self.organ_id));
+        for stop in &saved.stops {
+            let Some(index) = stop.find_in(&self.organ, saved.stop_count) else {
+                log::warn!("Could not find the saved stop '{}'", stop.name);
+                continue;
+            };
+            for &channel in stop.channels.iter().filter(|&&channel| channel < 16) {
+                self.set_stop_channel_state(index, channel, true, audio_tx)?;
+            }
+        }
+        for id in saved.tremulants {
+            if self.organ.tremulants.contains_key(&id) {
+                self.set_tremulant_active(id, true, audio_tx);
+            }
+        }
+        Ok(())
+    }
+
+    /// Has to be called after every change of the stops or tremulants.
+    fn save_organ_state(&self) {
+        let mut stops: Vec<SavedStop> = self
+            .stop_channels
+            .iter()
+            .filter(|(_, channels)| !channels.is_empty())
+            .filter_map(|(&index, channels)| {
+                Some(SavedStop {
+                    index,
+                    name: self.organ.stops.get(index)?.name.clone(),
+                    channels: channels.clone(),
+                })
+            })
+            .collect();
+        stops.sort_by_key(|stop| stop.index);
+        let _ = self.organ_state_tx.send(OrganState {
+            stop_count: self.organ.stops.len(),
+            stops,
+            tremulants: self.active_tremulants.clone(),
+        });
     }
 
     /// Push a hint to every connected web client. No-op if no broadcaster is
@@ -373,10 +431,12 @@ impl AppState {
         }
         let _ = audio_tx.send(AppMessage::SetTremulantActive(trem_id, active));
         self.ws_broadcast(WsMessage::TremulantsChanged);
+        self.save_organ_state();
     }
 
     /// Loads the MIDI channel mapping preset bank for the specified organ from the JSON file.
-    fn load_presets(organ_name: &str) -> PresetBank {
+    /// Older versions used the name of the organ instead of its ID.
+    fn load_presets(organ_id: &str, organ_name: &str) -> PresetBank {
         let preset_path = get_preset_file_path();
         File::open(preset_path)
             .map_err(anyhow::Error::from) // Convert std::io::Error
@@ -387,7 +447,10 @@ impl AppState {
             .ok() // Convert Result to Option
             .and_then(|config: PresetConfig| {
                 // Find the presets for this organ
-                config.get(organ_name).cloned()
+                config
+                    .get(&get_preset_key(organ_id))
+                    .or_else(|| config.get(organ_name))
+                    .cloned()
             })
             .unwrap_or_else(Default::default) // Return an empty bank [None; 12] if not found
     }
@@ -397,7 +460,7 @@ impl AppState {
     /// block the audio thread, REST handlers, or the UI.
     fn save_all_presets_to_file(&self) -> Result<()> {
         let preset_path = get_preset_file_path();
-        let organ_name = self.organ.name.clone();
+        let preset_key = get_preset_key(&self.organ_id);
         let presets = self.presets.clone();
 
         std::thread::spawn(move || {
@@ -408,7 +471,7 @@ impl AppState {
                 })
                 .unwrap_or_default();
 
-            config.insert(organ_name, presets);
+            config.insert(preset_key, presets);
 
             let result = File::create(&preset_path).and_then(|f| {
                 serde_json::to_writer_pretty(BufWriter::new(f), &config)
@@ -670,6 +733,7 @@ impl AppState {
         }
         self.refresh_lcds();
         self.ws_broadcast(WsMessage::StopsChanged);
+        self.save_organ_state();
 
         Ok(())
     }
@@ -783,6 +847,7 @@ impl AppState {
         }
         self.refresh_lcds();
         self.ws_broadcast(WsMessage::StopsChanged);
+        self.save_organ_state();
 
         Ok(())
     }
@@ -808,6 +873,7 @@ impl AppState {
         }
         self.refresh_lcds();
         self.ws_broadcast(WsMessage::StopsChanged);
+        self.save_organ_state();
 
         Ok(())
     }
@@ -851,6 +917,7 @@ impl AppState {
         }
         self.refresh_lcds();
         self.ws_broadcast(WsMessage::StopsChanged);
+        self.save_organ_state();
 
         Ok(())
     }
@@ -1008,6 +1075,7 @@ impl AppState {
                 self.add_midi_log(format!("Recalled preset F{}", slot + 1));
                 self.ws_broadcast(WsMessage::StopsChanged);
                 self.ws_broadcast(WsMessage::PresetsChanged);
+                self.save_organ_state();
             } else {
                 // This can happen if the organ definition file changed
                 let err_msg = format!(
@@ -1060,10 +1128,13 @@ mod tests {
         let dir = TempDir::new("state");
         let organ = build_fixture_organ(dir.path(), FixtureMode::Streaming);
         let mut state =
-            AppState::new(Arc::new(organ), 0.5, 64, KeyboardLayout::Qwerty).unwrap();
-        // Never inherit bindings from the developer's own config directory.
+            AppState::new(Arc::new(organ), "test-fixture", 0.5, 64, KeyboardLayout::Qwerty)
+                .unwrap();
+        // Never inherit bindings from, or write registrations to, the
+        // developer's own config directory.
         state.midi_control_map = MidiControlMap::new();
         state.presets = Default::default();
+        state.organ_state_tx = mpsc::channel().0;
         let (tx, rx) = mpsc::channel();
         (dir, state, rx, tx)
     }

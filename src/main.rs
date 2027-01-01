@@ -42,6 +42,8 @@ mod midi_recorder;
 mod organ;
 mod organ_grandorgue;
 mod organ_hauptwerk;
+mod organ_library;
+mod organ_state;
 #[cfg(test)]
 mod test_support;
 mod tui;
@@ -700,8 +702,10 @@ fn main() -> Result<()> {
         }
 
         // --- Create thread-safe AppState ---
+        let organ_id = organ_library::register_organ(&config.organ_file);
         let app_state = Arc::new(Mutex::new(AppState::new(
             organ.clone(),
+            &organ_id,
             config.gain,
             config.polyphony,
             active_layout,
@@ -711,6 +715,8 @@ fn main() -> Result<()> {
         // hand a clone to AppState so it can push state-change hints (stops,
         // presets, tremulants, audio) to connected web clients.
         app_state.lock().unwrap().ws_broadcaster = Some(ws_broadcaster.clone());
+
+        app_state.lock().unwrap().restore_organ_state(&audio_tx)?;
 
         // --- Initialize MIDI Output & LCDs ---
         {
@@ -749,9 +755,24 @@ fn main() -> Result<()> {
         let thread_handle = thread::spawn(move || {
             log::info!("MIDI logic thread started.");
             let mut egui_ctx: Option<egui::Context> = None;
+            let mut close_requested = false;
 
             // This is a blocking loop, it waits for messages from either the MIDI callback or the file player.
             while !logic_stop_clone.load(Ordering::Relaxed) {
+                if egui_ctx.is_none() {
+                    if let Ok(ctx) = gui_ctx_rx.try_recv() {
+                        egui_ctx = Some(ctx);
+                    }
+                }
+                if close_requested {
+                    // The window may not exist yet when the request arrives
+                    if let Some(ctx) = &egui_ctx {
+                        // This closes the window, causing run_gui_loop to return in the main thread
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        close_requested = false;
+                    }
+                }
+
                 // Use recv_timeout instead of recv
                 // This wakes up every 250ms to check the while-loop condition (stop_signal)
                 match tui_rx.recv_timeout(std::time::Duration::from_millis(250)) {
@@ -762,19 +783,11 @@ fn main() -> Result<()> {
                         }
 
                         if let TuiMessage::ForceClose = msg {
-                            log::info!("Received ForceClose request. Closing GUI viewport.");
-                            if let Some(ctx) = &egui_ctx {
-                                gui_running_clone.store(false, Ordering::SeqCst);
-                                // This closes the window, causing run_gui_loop to return in the main thread
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
+                            log::info!("Received ForceClose request. Closing the UI.");
+                            // This alone ends the TUI
+                            gui_running_clone.store(false, Ordering::SeqCst);
+                            close_requested = true;
                             continue; // Skip passing this to app_state
-                        }
-
-                        if egui_ctx.is_none() {
-                            if let Ok(ctx) = gui_ctx_rx.try_recv() {
-                                egui_ctx = Some(ctx);
-                            }
                         }
 
                         let mut app_state_locked = logic_app_state.lock().unwrap();
