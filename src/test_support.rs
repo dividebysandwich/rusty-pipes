@@ -250,6 +250,7 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
                     attack_sample_path: attack_path,
                     gain_db: 0.0,
                     pitch_tuning_cents: 0.0,
+                    swell_filters: Arc::default(),
                     releases: vec![ReleaseSample {
                         path: release_path,
                         max_key_press_time_ms: -1,

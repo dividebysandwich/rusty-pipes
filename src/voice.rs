@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::audio_loader::{LoaderPool, StreamJob};
+use crate::audio_swell::SwellTone;
 use crate::organ::PreloadedSample;
 
 // Common Audio Constants
@@ -59,6 +60,8 @@ pub struct Voice {
     pub perspective: usize,
     /// Indices into the engine's enclosure gains, empty if the rank isn't enclosed.
     pub enclosures: Arc<[usize]>,
+    /// Set if closing these enclosures also dulls the tone.
+    pub swell_tone: Option<SwellTone>,
 
     pub input_buffer: Vec<f32>,
     pub buffer_start_idx: usize,
@@ -124,6 +127,7 @@ impl Voice {
             windchest_group_id,
             perspective: 0,
             enclosures: Arc::default(),
+            swell_tone: None,
             input_buffer: Vec::new(),
             buffer_start_idx: 0,
             cursor_pos: 0.0,

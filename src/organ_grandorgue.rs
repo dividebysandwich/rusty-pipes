@@ -991,6 +991,7 @@ where
                         attack_sample_path: final_attack_path,
                         gain_db: 0.0,
                         pitch_tuning_cents: 0.0,
+                        swell_filters: Arc::default(),
                         releases,
                         preloaded_bytes: None,
                     },

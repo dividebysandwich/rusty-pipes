@@ -25,6 +25,7 @@ mod audio_event;
 mod audio_loader;
 mod audio_pipes;
 mod audio_recorder;
+mod audio_swell;
 #[cfg(test)]
 mod audio_tests;
 mod config;

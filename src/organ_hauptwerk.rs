@@ -14,7 +14,7 @@ use std::sync::{Arc, mpsc};
 use crate::organ::{
     AltRank, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division,
     Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop,
-    StopRankLink, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
+    StopRankLink, SwellFilter, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
 };
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
 use crate::organ_pallets::{Link, Pallets, split_by_key};
@@ -685,6 +685,30 @@ fn find_tremmed_rank(
     })
 }
 
+/// Enclosure id -> index into `Organ::enclosures`.
+fn list_enclosure_indices(extras: &HashMap<String, Vec<Fields>>) -> HashMap<&str, usize> {
+    let enclosures = extras.get("Enclosure").into_iter().flatten();
+    let ids = enclosures.filter_map(|e| field(e, "EnclosureID"));
+    ids.enumerate().map(|(index, id)| (id, index)).collect()
+}
+
+/// What the swell box of an EnclosurePipe takes off the pipe in addition to the
+/// level of the box. Usually that is more for the high frequencies.
+fn read_swell_filter(enclosure_pipe: &Fields) -> SwellFilter {
+    let number = |name: &str| field_num::<f32>(enclosure_pipe, name);
+    let closed_db = number("FiltParamWhenClsd_ExtraAttnAtMinDb")
+        .unwrap_or(6.0)
+        .max(0.0);
+    let max_hz = number("FiltParamWhenClsd_MaxFreqHz");
+    let min_hz = number("FiltParamWhenClsd_MinFreqHz");
+    match (max_hz, min_hz) {
+        (Some(max_hz), Some(min_hz)) if max_hz > 0.0 && min_hz > max_hz => {
+            SwellFilter::new(max_hz, min_hz, closed_db)
+        }
+        _ => SwellFilter::plain(closed_db),
+    }
+}
+
 /// Builds manuals, divisions, couplers, tremulants, enclosures and
 /// combinations from the high-level console objects. The low-level switch
 /// graph is only followed to find what a combination controls.
@@ -859,12 +883,11 @@ fn build_console(
     }
 
     // --- Enclosures ---
-    let mut enclosure_index: HashMap<&str, usize> = HashMap::new();
+    let enclosure_index = list_enclosure_indices(extras);
     for e in list("Enclosure") {
         let Some(id) = field(e, "EnclosureID") else {
             continue;
         };
-        enclosure_index.insert(id, organ.enclosures.len());
         organ.enclosures.push(Enclosure {
             id: id.to_string(),
             name: field(e, "Name").unwrap_or("Enclosure").to_string(),
@@ -872,6 +895,7 @@ fn build_console(
         });
     }
     let mut pipe_enclosures: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut closed_levels: HashMap<usize, f32> = HashMap::new();
     for ep in list("EnclosurePipe") {
         let (Some(pipe), Some(enclosure)) = (field(ep, "PipeID"), field(ep, "EnclosureID")) else {
             continue;
@@ -888,18 +912,13 @@ fn build_console(
         if let Some(rank) = organ.ranks.get_mut(rank_id) {
             rank.enclosures = boxes.as_slice().into();
         }
-        // Hauptwerk closes a box with a filter; here it is a plain gain, taken
-        // from the attenuation the definition asks for when closed.
-        let closed_db: f32 = field_num::<f32>(ep, "FiltParamWhenClsd_OverallAttnDb").unwrap_or(6.0)
-            + field_num::<f32>(ep, "FiltParamWhenClsd_ExtraAttnAtMinDb").unwrap_or(6.0);
+        let closed_db: f32 = field_num(ep, "FiltParamWhenClsd_OverallAttnDb").unwrap_or(6.0);
         let level = 10f32.powf(-closed_db / 20.0).clamp(0.05, 1.0);
-        let enclosure = &mut organ.enclosures[index];
-        enclosure.min_level = enclosure.min_level.min(level);
+        let lowest = closed_levels.entry(index).or_insert(level);
+        *lowest = lowest.min(level);
     }
-    for enclosure in &mut organ.enclosures {
-        if enclosure.min_level >= 1.0 {
-            enclosure.min_level = 0.25;
-        }
+    for (index, enclosure) in organ.enclosures.iter_mut().enumerate() {
+        enclosure.min_level = closed_levels.get(&index).copied().unwrap_or(0.25);
     }
 
     // --- Manuals ---
@@ -1756,6 +1775,19 @@ fn load_hauptwerk_with_cache(
         let _ = tx.send((1.0, t!("gui.progress_assemble_organ").to_string()));
     }
 
+    let enclosure_index = list_enclosure_indices(&extras);
+    let mut swell_filters: HashMap<&str, Vec<(usize, SwellFilter)>> = HashMap::new();
+    for ep in extras.get("EnclosurePipe").into_iter().flatten() {
+        let (Some(pipe), Some(enclosure)) = (field(ep, "PipeID"), field(ep, "EnclosureID")) else {
+            continue;
+        };
+        if let Some(&index) = enclosure_index.get(enclosure) {
+            let boxes = swell_filters.entry(pipe).or_default();
+            boxes.retain(|(other, _)| *other != index);
+            boxes.push((index, read_swell_filter(ep)));
+        }
+    }
+
     for layer in &xml_layers {
         let Some(pipe_info) = pipe_map.get(&layer.pipe_id) else {
             log::warn!(
@@ -1933,6 +1965,10 @@ fn load_hauptwerk_with_cache(
                 attack_sample_path: final_attack_path,
                 gain_db: 0.0,
                 pitch_tuning_cents: 0.0,
+                swell_filters: swell_filters
+                    .get(pipe_info.id.as_str())
+                    .map(|boxes| boxes.as_slice().into())
+                    .unwrap_or_default(),
                 releases,
                 preloaded_bytes: None,
             },
@@ -2425,6 +2461,66 @@ mod tests {
              <ObjectList ObjectType=\"SwitchLinkage\">{links}</ObjectList>\n</Hauptwerk>"
         );
         xml.replace("</Hauptwerk>", &lists)
+    }
+
+    #[test]
+    fn a_closed_enclosure_dulls_its_pipes() {
+        let row = |pipe: u32, enclosure: u32, filter: &[(&str, f32)]| {
+            let fields: String = filter
+                .iter()
+                .map(|(name, value)| {
+                    format!("<FiltParamWhenClsd_{name}>{value}</FiltParamWhenClsd_{name}>")
+                })
+                .collect();
+            format!(
+                "<EnclosurePipe><PipeID>{pipe}</PipeID><EnclosureID>{enclosure}</EnclosureID>{fields}</EnclosurePipe>"
+            )
+        };
+        let frequencies = [("MaxFreqHz", 100.0), ("MinFreqHz", 400.0)];
+        let boxes: String = (1..=4)
+            .map(|id| format!("<Enclosure><EnclosureID>{id}</EnclosureID></Enclosure>"))
+            .collect();
+        let pipes = [
+            row(
+                101,
+                1,
+                &[
+                    &frequencies[..],
+                    &[("OverallAttnDb", 8.0), ("ExtraAttnAtMinDb", 6.0)],
+                ]
+                .concat(),
+            ),
+            row(102, 1, &[("OverallAttnDb", 8.0), ("ExtraAttnAtMinDb", 3.0)]),
+            row(
+                201,
+                2,
+                &[
+                    &frequencies[..],
+                    &[("OverallAttnDb", 0.0), ("ExtraAttnAtMinDb", 6.0)],
+                ]
+                .concat(),
+            ),
+            row(201, 3, &[("OverallAttnDb", 0.0), ("ExtraAttnAtMinDb", 0.0)]),
+            row(201, 9, &[]),
+        ]
+        .concat();
+        let lists = format!(
+            "<ObjectList ObjectType=\"Enclosure\">{boxes}</ObjectList>\n\
+             <ObjectList ObjectType=\"EnclosurePipe\">{pipes}</ObjectList>\n</Hauptwerk>"
+        );
+        let (_dir, organ) = setup(&VERBOSE.replace("</Hauptwerk>", &lists));
+
+        let filters = |rank: &str, note: u8| &*organ.ranks[rank].pipes[&note].swell_filters;
+        let dull = SwellFilter::new(100.0, 400.0, 6.0);
+        assert_eq!(*filters("1", 36), [(0, dull)]);
+        // Each pipe has its own, also without frequencies
+        assert_eq!(*filters("1", 37), [(0, SwellFilter::plain(3.0))]);
+        assert_eq!(*filters("2", 60), [(1, dull), (2, SwellFilter::plain(0.0))]);
+
+        let levels: Vec<f32> = organ.enclosures.iter().map(|e| e.min_level).collect();
+        assert!((levels[0] - 10f32.powf(-8.0 / 20.0)).abs() < 1e-6);
+        // Only the tone changes, nothing changes, and nothing is known
+        assert_eq!(levels[1..], [1.0, 1.0, 0.25]);
     }
 
     #[test]

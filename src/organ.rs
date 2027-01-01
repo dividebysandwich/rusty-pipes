@@ -282,6 +282,34 @@ pub struct Tremulant {
     pub switch_ids: Vec<String>, // Switches that activate this tremulant
 }
 
+/// What a closed swell box takes off a pipe in addition to its level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwellFilter {
+    /// Only higher frequencies get weaker.
+    pub corner_hz: f32,
+    /// What is left of them when the box is fully closed.
+    pub closed_gain: f32,
+}
+
+impl SwellFilter {
+    /// For a box that takes nothing extra off at `max_hz` and `closed_db` at
+    /// `min_hz`, so that the slope lies in the middle between them.
+    pub fn new(max_hz: f32, min_hz: f32, closed_db: f32) -> Self {
+        Self {
+            corner_hz: (max_hz * min_hz).sqrt() * 10f32.powf(-closed_db / 40.0),
+            closed_gain: 10f32.powf(-closed_db / 20.0),
+        }
+    }
+
+    /// Takes the same off all frequencies.
+    pub fn plain(closed_db: f32) -> Self {
+        Self {
+            corner_hz: 0.0,
+            closed_gain: 10f32.powf(-closed_db / 20.0),
+        }
+    }
+}
+
 /// Represents a single pipe with its attack and release samples.
 #[allow(dead_code)]
 #[derive(Debug)]
@@ -289,6 +317,9 @@ pub struct Pipe {
     pub attack_sample_path: PathBuf,
     pub gain_db: f32,
     pub pitch_tuning_cents: f32,
+    /// The swell boxes that change the tone of the pipe (indices into
+    /// `Organ::enclosures`).
+    pub swell_filters: Arc<[(usize, SwellFilter)]>,
     pub releases: Vec<ReleaseSample>,
     pub preloaded_bytes: Option<Arc<PreloadedSample>>,
 }

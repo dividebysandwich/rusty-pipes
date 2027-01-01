@@ -588,9 +588,19 @@ impl AppState {
             let _ = audio_tx.send(AppMessage::SetPerspectiveLevel(i, *level));
         }
         for i in 0..self.organ.enclosures.len() {
-            let gain = self.console.enclosure_gain(&self.organ, i);
-            let _ = audio_tx.send(AppMessage::SetEnclosureLevel(i, gain));
+            self.send_enclosure(i, audio_tx);
         }
+    }
+
+    /// Tells the engine how far an enclosure is open.
+    fn send_enclosure(&self, index: usize, audio_tx: &Sender<AppMessage>) {
+        let gain = self.console.enclosure_gain(&self.organ, index);
+        let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
+        let position = self.console.enclosure_positions.get(index).copied();
+        let _ = audio_tx.send(AppMessage::SetEnclosurePosition(
+            index,
+            position.unwrap_or(1.0),
+        ));
     }
 
     /// Switches between organ mode and direct mode. All sounding notes are
@@ -760,8 +770,7 @@ impl AppState {
             ConsoleAction::SetEnclosure { index, position } => {
                 if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
                     *slot = position.clamp(0.0, 1.0);
-                    let gain = self.console.enclosure_gain(&self.organ, index);
-                    let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
+                    self.send_enclosure(index, audio_tx);
                 }
             }
             ConsoleAction::SetPerspectiveLevel { index, level } => {
@@ -948,8 +957,7 @@ impl AppState {
             let position = value as f32 / 127.0;
             if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
                 *slot = position;
-                let gain = self.console.enclosure_gain(&organ, index);
-                let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
+                self.send_enclosure(index, audio_tx);
                 self.ws_broadcast(WsMessage::ConsoleChanged);
             }
         }
@@ -2063,12 +2071,15 @@ mod tests {
         drain(&rx);
 
         state.console_action(ConsoleAction::SetEnclosure { index: 0, position: 0.0 }, &tx);
-        assert_eq!(drain(&rx), ["SetEnclosureLevel(0, 0.5)"]);
+        assert_eq!(drain(&rx), ["SetEnclosureLevel(0, 0.5)", "SetEnclosurePosition(0, 0.0)"]);
         // An expression pedal on the Swell's channel moves its box.
         state
             .handle_tui_message(TuiMessage::MidiControlChange(11, 127, 1), &tx)
             .unwrap();
-        assert_eq!(drain(&rx), ["SetEnclosureLevel(0, 1.0)"]);
+        assert_eq!(
+            drain(&rx),
+            ["SetEnclosureLevel(0, 1.0)", "SetEnclosurePosition(0, 1.0)"]
+        );
         assert_eq!(state.console_view().enclosures[0].position, 1.0);
 
         // Moving a manual to another channel.
@@ -2099,7 +2110,7 @@ mod tests {
         ] {
             let pedal = TuiMessage::MidiControlChange(11, 0, channel);
             state.handle_tui_message(pedal, &tx).unwrap();
-            assert_eq!(drain(&rx), [moved]);
+            assert_eq!(drain(&rx)[0], moved);
         }
     }
 

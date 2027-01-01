@@ -9,6 +9,7 @@ use crate::audio_convolver::StereoConvolver;
 use crate::audio_loader::LoaderPool;
 use crate::audio_pipes::{HeldPipes, PipeKey, PipeStart};
 use crate::audio_recorder::AudioRecorder;
+use crate::audio_swell::SwellTone;
 use crate::midi_recorder::MidiRecorder;
 use crate::organ::{Organ, StopRankLink};
 use crate::voice::{VOICE_STEALING_FADE_TIME, Voice};
@@ -128,6 +129,7 @@ pub fn trigger_note_release(
                         voice.fade_level = 0.0;
                         voice.perspective = rank.perspective;
                         voice.enclosures = Arc::clone(&rank.enclosures);
+                        voice.swell_tone = SwellTone::new(&pipe.swell_filters, sample_rate);
                         let release_voice_id = *voice_counter;
                         *voice_counter += 1;
                         voices.insert(release_voice_id, voice);
@@ -273,6 +275,7 @@ pub fn process_note_on(
                             Ok(mut voice) => {
                                 voice.perspective = rank.perspective;
                                 voice.enclosures = Arc::clone(&rank.enclosures);
+                                voice.swell_tone = SwellTone::new(&pipe.swell_filters, sample_rate);
                                 let voice_id = *voice_counter;
                                 *voice_counter += 1;
                                 voices.insert(voice_id, voice);

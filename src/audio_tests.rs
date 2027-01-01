@@ -203,6 +203,7 @@ fn bench_organ(dir: &std::path::Path) -> Organ {
                     attack_sample_path: p.attack_sample_path.clone(),
                     gain_db: p.gain_db,
                     pitch_tuning_cents: 0.0,
+                    swell_filters: Arc::default(),
                     releases: Vec::new(),
                     preloaded_bytes: None,
                 };
@@ -219,8 +220,24 @@ fn bench_organ(dir: &std::path::Path) -> Organ {
 #[ignore]
 fn bench_engine() {
     let dir = TempDir::new("bench");
-    for (label, tremulant) in [("fast path", false), ("tremulant path", true)] {
-        let mut h = Harness::new(bench_organ(dir.path()), FIXTURE_RATE, 0.1);
+    for (label, tremulant, closed) in [
+        ("fast path", false, false),
+        ("tremulant path", true, false),
+        ("closed swell box", false, true),
+        ("closed swell box and tremulant", true, true),
+    ] {
+        let mut organ = bench_organ(dir.path());
+        organ.enclosures = vec![Enclosure::default()];
+        for rank in organ.ranks.values_mut() {
+            rank.enclosures = [0].into();
+            for pipe in rank.pipes.values_mut() {
+                pipe.swell_filters = [(0, SwellFilter::new(200.0, 1400.0, 6.0))].into();
+            }
+        }
+        let mut h = Harness::new(organ, FIXTURE_RATE, 0.1);
+        if closed {
+            h.send(AppMessage::SetEnclosurePosition(0, 0.0));
+        }
         for n in 0..100u8 {
             h.send(on(n, "Stop A"));
             h.send(on(n, "Stop B"));
@@ -325,7 +342,7 @@ fn real_organ_render() {
 
 // --- Console features: rank links, perspectives, enclosures ---
 
-use crate::organ::{AltRank, Enclosure, Perspective, StopRankLink};
+use crate::organ::{AltRank, Enclosure, Perspective, StopRankLink, SwellFilter};
 
 /// Renders `note` held on `stop` for a while and then released.
 fn render_note(organ: Organ, setup: &[AppMessage], stop: &str, note: u8) -> Vec<f32> {
@@ -334,6 +351,7 @@ fn render_note(organ: Organ, setup: &[AppMessage], stop: &str, note: u8) -> Vec<
         h.send(match msg {
             AppMessage::SetPerspectiveLevel(i, l) => AppMessage::SetPerspectiveLevel(*i, *l),
             AppMessage::SetEnclosureLevel(i, l) => AppMessage::SetEnclosureLevel(*i, *l),
+            AppMessage::SetEnclosurePosition(i, p) => AppMessage::SetEnclosurePosition(*i, *p),
             AppMessage::SetTremulantActive(id, on) => {
                 AppMessage::SetTremulantActive(id.clone(), *on)
             }
@@ -466,6 +484,66 @@ fn a_rank_in_two_enclosures_is_closed_by_both() {
         let expected: Vec<f32> = plain("Stop A", 64).iter().map(|s| s * gain).collect();
         assert_same(&out, &expected);
     }
+}
+
+/// The pipes of Stop A are in a box that halves what is above `corner_hz`.
+fn organ_with_dull_box(dir: &std::path::Path, corner_hz: f32) -> Organ {
+    let mut organ = build_fixture_organ(dir, FixtureMode::Precached);
+    organ.enclosures = vec![Enclosure::default()];
+    let rank = organ.ranks.get_mut("001").unwrap();
+    rank.enclosures = [0].into();
+    for pipe in rank.pipes.values_mut() {
+        let filter = SwellFilter {
+            corner_hz,
+            closed_gain: 0.5,
+        };
+        pipe.swell_filters = [(0, filter)].into();
+    }
+    organ
+}
+
+#[test]
+fn a_closed_enclosure_takes_off_what_is_above_the_corner() {
+    let dir = TempDir::new("encl");
+    let render = |corner_hz: f32, position: f32, trem: bool| {
+        let organ = organ_with_dull_box(dir.path(), corner_hz);
+        let mut setup = vec![AppMessage::SetEnclosurePosition(0, position)];
+        if trem {
+            setup.push(AppMessage::SetTremulantActive("001".to_string(), true));
+        }
+        render_note(organ, &setup, "Stop A", 64)
+    };
+    assert_same(&render(200.0, 1.0, false), &plain("Stop A", 64));
+    // With and without resampling
+    for trem in [false, true] {
+        let open = rms(&render(200.0, 1.0, trem));
+        let far_above = rms(&render(1.0, 0.0, trem)) / open;
+        let half_open = rms(&render(1.0, 0.5, trem)) / open;
+        let far_below = rms(&render(7000.0, 0.0, trem)) / open;
+        assert!((0.49..0.52).contains(&far_above), "{}", far_above);
+        assert!((0.74..0.77).contains(&half_open), "{}", half_open);
+        assert!((0.95..1.01).contains(&far_below), "{}", far_below);
+    }
+}
+
+#[test]
+fn dulling_a_pipe_does_not_click() {
+    let dir = TempDir::new("encl");
+    let mut h = Harness::new(organ_with_dull_box(dir.path(), 100.0), FIXTURE_RATE, 0.5);
+    let max_step = |samples: &[f32]| {
+        let left: Vec<f32> = samples.iter().step_by(2).copied().collect();
+        left.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    h.send(on(60, "Stop A"));
+    h.render(10);
+    let steady = max_step(&h.out);
+    for position in [0.3, 1.0, 0.0, 1.0] {
+        h.send(AppMessage::SetEnclosurePosition(0, position));
+        h.render(4);
+    }
+    assert!(max_step(&h.out) < steady * 1.1);
 }
 
 #[test]
