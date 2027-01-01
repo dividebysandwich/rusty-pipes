@@ -1,0 +1,534 @@
+use ringbuf::traits::{Consumer, Observer};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+
+use crate::TuiMessage;
+use crate::app::{ActiveNote, AppMessage};
+use crate::audio_convolver::StereoConvolver;
+use crate::audio_event::{enforce_voice_limit, process_message, process_note_on};
+use crate::audio_loader::run_loader_job;
+use crate::audio_recorder::AudioRecorder;
+use crate::midi_recorder::MidiRecorder;
+use crate::organ::Organ;
+use crate::voice::{CHANNEL_COUNT, SpawnJob, TREMULANT_AM_BOOST, TremulantLfo, Voice};
+
+/// The sample-mixing engine. Owns all voices and renders one block of
+/// interleaved stereo audio per `process_block` call. It has no knowledge of
+/// the audio device, so it can be driven by the real-time thread or offline.
+pub struct AudioEngine {
+    organ: Arc<Organ>,
+    sample_rate: u32,
+    buffer_size_frames: usize,
+    system_gain: f32,
+    polyphony: usize,
+    max_new_voices_per_block: usize,
+    tui_tx: mpsc::Sender<TuiMessage>,
+    shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
+
+    ir_loader_tx: mpsc::Sender<anyhow::Result<StereoConvolver>>,
+    ir_loader_rx: mpsc::Receiver<anyhow::Result<StereoConvolver>>,
+    spawner_tx: mpsc::Sender<SpawnJob>,
+
+    stop_name_to_index_map: HashMap<String, usize>,
+    active_notes: HashMap<u8, Vec<ActiveNote>>,
+    voices: HashMap<u64, Voice>,
+    voice_counter: u64,
+
+    mix_buffer: Vec<f32>,
+    reverb_dry_l: Vec<f32>,
+    reverb_dry_r: Vec<f32>,
+    wet_buffer_l: Vec<f32>,
+    wet_buffer_r: Vec<f32>,
+    convolver: StereoConvolver,
+    wet_dry_ratio: f32,
+
+    voices_to_remove: Vec<u64>,
+    pending_note_queue: VecDeque<AppMessage>,
+    active_tremulants_ids: HashMap<String, bool>,
+    tremulant_lfos: HashMap<String, TremulantLfo>,
+    prev_windchest_mods: HashMap<String, f32>,
+    scratch_read_buffer: Vec<f32>,
+    audio_recorder: Option<AudioRecorder>,
+}
+
+impl AudioEngine {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        organ: Arc<Organ>,
+        sample_rate: u32,
+        buffer_size_frames: usize,
+        system_gain: f32,
+        polyphony: usize,
+        max_new_voices_per_block: usize,
+        tui_tx: mpsc::Sender<TuiMessage>,
+        shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
+    ) -> Self {
+        let (ir_loader_tx, ir_loader_rx) = mpsc::channel::<anyhow::Result<StereoConvolver>>();
+        let (spawner_tx, spawner_rx) = mpsc::channel::<SpawnJob>();
+
+        // Background Thread: Spawner / Loader
+        thread::spawn(move || {
+            log::info!("[SpawnerThread] Started.");
+            for job in spawner_rx {
+                // Detached thread for each voice load to allow concurrency
+                thread::spawn(move || {
+                    run_loader_job(job);
+                });
+            }
+            log::info!("[SpawnerThread] Shutting down.");
+        });
+
+        let stop_name_to_index_map: HashMap<String, usize> = organ
+            .stops
+            .iter()
+            .enumerate()
+            .map(|(i, stop)| (stop.name.clone(), i))
+            .collect();
+
+        // Worst-case: needed_frames = ceil(buffer_size_frames * pitch_max) + 2, and
+        // to_read = min(available, needed_frames * 2). Sized for pitch_max = 2.0 (well
+        // beyond any realistic tremulant modulation) so resize never fires on the audio thread.
+        let scratch_capacity = (buffer_size_frames * 2 + 2) * 2 * CHANNEL_COUNT;
+
+        Self {
+            organ,
+            sample_rate,
+            buffer_size_frames,
+            system_gain,
+            polyphony,
+            max_new_voices_per_block,
+            tui_tx,
+            shared_midi_recorder,
+            ir_loader_tx,
+            ir_loader_rx,
+            spawner_tx,
+            stop_name_to_index_map,
+            active_notes: HashMap::new(),
+            voices: HashMap::with_capacity(128),
+            voice_counter: 0,
+            mix_buffer: vec![0.0; buffer_size_frames * CHANNEL_COUNT],
+            reverb_dry_l: vec![0.0; buffer_size_frames],
+            reverb_dry_r: vec![0.0; buffer_size_frames],
+            wet_buffer_l: vec![0.0; buffer_size_frames],
+            wet_buffer_r: vec![0.0; buffer_size_frames],
+            convolver: StereoConvolver::new(buffer_size_frames),
+            wet_dry_ratio: 0.0,
+            voices_to_remove: Vec::with_capacity(32),
+            pending_note_queue: VecDeque::with_capacity(64),
+            active_tremulants_ids: HashMap::new(),
+            tremulant_lfos: HashMap::new(),
+            prev_windchest_mods: HashMap::new(),
+            scratch_read_buffer: vec![0.0; scratch_capacity],
+            audio_recorder: None,
+        }
+    }
+
+    pub fn voice_count(&self) -> usize {
+        self.voices.len()
+    }
+
+    /// Feeds one control message into the engine. Note-ons are queued and
+    /// started (throttled) by the next `process_block` calls.
+    pub fn handle_message(&mut self, msg: AppMessage) {
+        match msg {
+            AppMessage::NoteOn(..) => self.pending_note_queue.push_back(msg),
+            _ => process_message(
+                msg,
+                &mut self.wet_dry_ratio,
+                &mut self.system_gain,
+                &mut self.polyphony,
+                &self.ir_loader_tx,
+                self.sample_rate,
+                self.buffer_size_frames,
+                &mut self.active_notes,
+                &self.organ,
+                &mut self.voices,
+                &mut self.voice_counter,
+                &self.stop_name_to_index_map,
+                &self.spawner_tx,
+                &mut self.pending_note_queue,
+                &mut self.active_tremulants_ids,
+                &mut self.audio_recorder,
+                &self.tui_tx,
+                &self.shared_midi_recorder,
+            ),
+        }
+    }
+
+    /// Renders one block and returns it as interleaved stereo.
+    pub fn process_block(&mut self) -> &[f32] {
+        let sample_rate = self.sample_rate;
+        let buffer_size_frames = self.buffer_size_frames;
+        let max_new_voices_per_block = self.max_new_voices_per_block;
+        let polyphony = self.polyphony;
+        let system_gain = self.system_gain;
+        let Self {
+            organ,
+            voices,
+            active_notes,
+            voice_counter,
+            stop_name_to_index_map,
+            spawner_tx,
+            pending_note_queue,
+            ir_loader_rx,
+            convolver,
+            wet_dry_ratio,
+            mix_buffer,
+            reverb_dry_l,
+            reverb_dry_r,
+            wet_buffer_l,
+            wet_buffer_r,
+            voices_to_remove,
+            active_tremulants_ids,
+            tremulant_lfos,
+            prev_windchest_mods,
+            scratch_read_buffer,
+            audio_recorder,
+            ..
+        } = self;
+
+        // Throttle Note Ons
+        let mut new_voice_count = 0;
+        while new_voice_count < max_new_voices_per_block {
+            if let Some(msg) = pending_note_queue.pop_front() {
+                process_note_on(
+                    msg,
+                    active_notes,
+                    organ,
+                    voices,
+                    voice_counter,
+                    stop_name_to_index_map,
+                    sample_rate,
+                    spawner_tx,
+                );
+                new_voice_count += 1;
+            } else {
+                break;
+            }
+        }
+
+        // Receive Reverb IR
+        if let Ok(Ok(conv)) = ir_loader_rx.try_recv() {
+            *convolver = conv;
+            if *wet_dry_ratio == 0.0 {
+                *wet_dry_ratio = 0.3;
+            }
+        }
+
+        mix_buffer.fill(0.0);
+        enforce_voice_limit(voices, sample_rate, polyphony);
+
+        // Update Tremulants
+        let dt = buffer_size_frames as f32 / sample_rate as f32;
+        let mut current_windchest_mods: HashMap<String, f32> = HashMap::new();
+
+        for (trem_id, trem_def) in &organ.tremulants {
+            let is_active = *active_tremulants_ids.get(trem_id).unwrap_or(&false);
+            let target_level = if is_active { 1.0 } else { 0.0 };
+            let lfo = tremulant_lfos
+                .entry(trem_id.clone())
+                .or_insert(TremulantLfo {
+                    phase: 0.0,
+                    current_level: 0.0,
+                });
+
+            if lfo.current_level != target_level {
+                let rate = if is_active {
+                    if trem_def.start_rate > 0.0 {
+                        trem_def.start_rate
+                    } else {
+                        1000.0
+                    }
+                } else {
+                    if trem_def.stop_rate > 0.0 {
+                        trem_def.stop_rate
+                    } else {
+                        1000.0
+                    }
+                };
+                let change = rate * dt;
+                if lfo.current_level < target_level {
+                    lfo.current_level = (lfo.current_level + change).min(target_level);
+                } else {
+                    lfo.current_level = (lfo.current_level - change).max(target_level);
+                }
+            }
+
+            if lfo.current_level <= 0.0 && !is_active {
+                continue;
+            }
+
+            let freq = if trem_def.period > 0.0 {
+                1000.0 / trem_def.period
+            } else {
+                0.0
+            };
+            let phase_inc = (freq * buffer_size_frames as f32) / sample_rate as f32;
+            lfo.phase = (lfo.phase + phase_inc) % 1.0;
+
+            let sine_val = (lfo.phase * std::f32::consts::TAU).sin();
+            let am_swing = trem_def.amp_mod_depth * 0.01 * TREMULANT_AM_BOOST;
+            let active_am = 1.0 + (sine_val * am_swing * 0.5);
+            let final_am = 1.0 + (active_am - 1.0) * lfo.current_level;
+
+            for wc_group in organ.windchest_groups.values() {
+                if wc_group.tremulant_ids.contains(trem_id) {
+                    let existing =
+                        *current_windchest_mods.get(&wc_group.id_str).unwrap_or(&1.0);
+                    let new_mod = existing * final_am;
+                    current_windchest_mods.insert(wc_group.id_str.clone(), new_mod);
+                    // Handle unpadded ID (e.g. "1" vs "01")
+                    let unpadded = wc_group.id_str.trim_start_matches('0');
+                    let key_unpadded = if unpadded.is_empty() { "0" } else { unpadded };
+                    if key_unpadded != wc_group.id_str {
+                        current_windchest_mods.insert(key_unpadded.to_string(), new_mod);
+                    }
+                }
+            }
+        }
+
+        // Crossfade Logic
+        // Checks if any attack voices are waiting for their release samples to be ready
+        let mut crossfades_to_start: Vec<(u64, u64)> = Vec::with_capacity(16);
+        for (attack_id, attack_voice) in voices.iter() {
+            if attack_voice.is_awaiting_release_sample {
+                if let Some(release_id) = attack_voice.release_voice_id {
+                    if let Some(rv) = voices.get(&release_id) {
+                        // Check if the release voice has buffered enough data to start playing
+                        // We need at least one buffer worth of data to be safe
+                        let frames_buffered = rv.input_buffer.len() / CHANNEL_COUNT;
+                        let rb_available = rv.consumer.occupied_len() / CHANNEL_COUNT;
+
+                        // Condition: Either we have data in the input buffer,
+                        // OR the ringbuffer has enough to fill it.
+                        if frames_buffered > 0 || rb_available > buffer_size_frames {
+                            crossfades_to_start.push((*attack_id, release_id));
+                        } else if rv.is_finished.load(Ordering::Relaxed) {
+                            // If the loader finished but gave us no data, abort the wait
+                            crossfades_to_start.push((*attack_id, u64::MAX));
+                        }
+                    } else {
+                        // Release voice died?
+                        crossfades_to_start.push((*attack_id, u64::MAX));
+                    }
+                }
+            }
+        }
+
+        // Apply the crossfade state changes
+        for (aid, rid) in crossfades_to_start {
+            if let Some(av) = voices.get_mut(&aid) {
+                av.is_fading_out = true;
+                av.is_awaiting_release_sample = false;
+                av.release_voice_id = None;
+            }
+            if rid != u64::MAX {
+                if let Some(rv) = voices.get_mut(&rid) {
+                    rv.is_fading_in = true;
+                }
+            }
+        }
+
+        // Voice Processing Loop
+        for (voice_id, voice) in voices.iter_mut() {
+            if voice.is_fading_out && voice.fade_level <= 0.0001 {
+                voices_to_remove.push(*voice_id);
+                continue;
+            }
+
+            // Calculate Tremulant Impact
+            let (trem_start_am, trem_end_am) = if let Some(wc_id) = &voice.windchest_group_id {
+                let start = *prev_windchest_mods.get(wc_id).unwrap_or(&1.0);
+                let end = *current_windchest_mods.get(wc_id).unwrap_or(&1.0);
+                (start, end)
+            } else {
+                (1.0, 1.0)
+            };
+
+            let pitch_start = 1.0 + (trem_start_am - 1.0) * 0.1;
+            let pitch_end = 1.0 + (trem_end_am - 1.0) * 0.1;
+            let avg_pitch = (pitch_start + pitch_end) * 0.5;
+
+            // Buffer Management (Lazy Compaction)
+            let needed_frames_float = buffer_size_frames as f32 * avg_pitch;
+            let needed_frames = needed_frames_float.ceil() as usize + 2; // +2 for interpolation safety
+            let needed_samples = needed_frames * CHANNEL_COUNT;
+
+            // If the buffer is getting too full/fragmented, compact it now.
+            // We keep valid data from buffer_start_idx onwards.
+            if voice.buffer_start_idx + needed_samples > voice.input_buffer.capacity() {
+                let remaining = voice.input_buffer.len() - voice.buffer_start_idx;
+                voice.input_buffer.copy_within(voice.buffer_start_idx.., 0);
+                voice.input_buffer.truncate(remaining);
+                voice.buffer_start_idx = 0;
+            }
+
+            // Fill Buffer
+            let available = voice.consumer.occupied_len() / CHANNEL_COUNT;
+            let to_read = available.min(needed_frames * 2);
+
+            if to_read > 0 {
+                let read_samples = to_read * CHANNEL_COUNT;
+                debug_assert!(read_samples <= scratch_read_buffer.len());
+                let _ = voice
+                    .consumer
+                    .pop_slice(&mut scratch_read_buffer[..read_samples]);
+                voice
+                    .input_buffer
+                    .extend_from_slice(&scratch_read_buffer[..read_samples]);
+            }
+
+            // Check actual available data
+            let total_valid_samples = voice.input_buffer.len() - voice.buffer_start_idx;
+            if total_valid_samples < needed_samples {
+                if voice.is_finished.load(Ordering::Relaxed) {
+                    voices_to_remove.push(*voice_id);
+                }
+                continue;
+            }
+
+            // Create a SAFE slice of the valid data we are about to read.
+            let input_slice = &voice.input_buffer[voice.buffer_start_idx..];
+
+            // Envelope
+            let env_start = voice.fade_level;
+            let mut env_end = env_start;
+            if voice.is_fading_in {
+                env_end =
+                    (env_start + voice.fade_increment * buffer_size_frames as f32).min(1.0);
+                if env_end >= 1.0 {
+                    voice.is_fading_in = false;
+                }
+            } else if voice.is_fading_out {
+                env_end =
+                    (env_start - voice.fade_increment * buffer_size_frames as f32).max(0.0);
+            }
+            voice.fade_level = env_end;
+
+            let gain_delta =
+                (trem_end_am * env_end - trem_start_am * env_start) / buffer_size_frames as f32;
+            let mut current_gain_scalar = trem_start_am * env_start * voice.gain;
+
+            let mix_chunks = mix_buffer.chunks_exact_mut(CHANNEL_COUNT);
+            let is_fast_path = (avg_pitch - 1.0).abs() < 0.00001;
+
+            if is_fast_path {
+                // Safe Fast Path
+                // No resampling. We map input samples 1:1 to output samples.
+                let start_offset = voice.cursor_pos.round() as usize * CHANNEL_COUNT;
+                let end_offset = start_offset + buffer_size_frames * CHANNEL_COUNT;
+
+                // Ensure we don't read past the end (should be covered by needed_samples check, but strict safety requires this)
+                if let Some(valid_chunk) = input_slice.get(start_offset..end_offset) {
+                    // ZIP allows the compiler to remove bounds checks and use SIMD
+                    for (mix, input_frame) in
+                        mix_chunks.zip(valid_chunk.chunks_exact(CHANNEL_COUNT))
+                    {
+                        // input_frame is guaranteed to have 2 elements [L, R]
+                        let l = input_frame[0];
+                        let r = input_frame[1];
+                        mix[0] += l * current_gain_scalar;
+                        mix[1] += r * current_gain_scalar;
+
+                        current_gain_scalar += gain_delta;
+                    }
+                }
+
+                // Advance cursor
+                voice.cursor_pos =
+                    (voice.cursor_pos.round() as usize + buffer_size_frames) as f32;
+            } else {
+                // Safe Slow Path
+                // Linear Interpolation.
+                let pitch_delta = (pitch_end - pitch_start) / buffer_size_frames as f32;
+                let mut current_pitch_rate = pitch_start;
+
+                // We hinted to the compiler earlier that we have 'needed_samples'.
+                // This assert helps the optimizer hoist bounds checks out of the loop.
+                assert!(input_slice.len() >= needed_samples);
+
+                for mix in mix_chunks {
+                    let idx = voice.cursor_pos.floor() as usize;
+                    let frac = voice.cursor_pos - idx as f32;
+                    let idx_stereo = idx * CHANNEL_COUNT;
+
+                    // Standard indexing is safe here.
+                    // Because of the assert above, LLVM knows these indices are valid.
+                    let s0_l = input_slice[idx_stereo];
+                    let s0_r = input_slice[idx_stereo + 1];
+                    let s1_l = input_slice[idx_stereo + 2];
+                    let s1_r = input_slice[idx_stereo + 3];
+
+                    let out_l = s0_l + (s1_l - s0_l) * frac;
+                    let out_r = s0_r + (s1_r - s0_r) * frac;
+
+                    mix[0] += out_l * current_gain_scalar;
+                    mix[1] += out_r * current_gain_scalar;
+
+                    voice.cursor_pos += current_pitch_rate;
+                    current_gain_scalar += gain_delta;
+                    current_pitch_rate += pitch_delta;
+                }
+            }
+
+            // Lazy Cleanup
+            // Instead of draining, just advance the integer start index
+            let samples_consumed_int = voice.cursor_pos.floor() as usize;
+            if samples_consumed_int > 0 {
+                // Move the "virtual" start of the buffer forward
+                voice.buffer_start_idx += samples_consumed_int * CHANNEL_COUNT;
+                // Adjust cursor to be relative to the new start
+                voice.cursor_pos -= samples_consumed_int as f32;
+            }
+
+            if voice.is_fading_out && voice.fade_level == 0.0 {
+                voices_to_remove.push(*voice_id);
+            }
+        }
+
+        *prev_windchest_mods = current_windchest_mods;
+
+        // Remove voices
+        if !voices_to_remove.is_empty() {
+            for vid in voices_to_remove.iter() {
+                voices.remove(vid);
+            }
+            voices_to_remove.clear();
+        }
+
+        // Apply Reverb & Global Gain
+        let wet_dry_ratio = *wet_dry_ratio;
+        let apply_reverb = wet_dry_ratio > 0.0 && convolver.is_loaded;
+        if apply_reverb {
+            for i in 0..buffer_size_frames {
+                reverb_dry_l[i] = mix_buffer[i * 2];
+                reverb_dry_r[i] = mix_buffer[i * 2 + 1];
+            }
+            convolver.process(
+                reverb_dry_l,
+                reverb_dry_r,
+                wet_buffer_l,
+                wet_buffer_r,
+            );
+            let dl = (1.0 - wet_dry_ratio) * system_gain;
+            let wl = wet_dry_ratio * system_gain;
+            for i in 0..buffer_size_frames {
+                mix_buffer[i * 2] = (mix_buffer[i * 2] * dl) + (wet_buffer_l[i] * wl);
+                mix_buffer[i * 2 + 1] = (mix_buffer[i * 2 + 1] * dl) + (wet_buffer_r[i] * wl);
+            }
+        } else {
+            for s in mix_buffer.iter_mut() {
+                *s *= system_gain;
+            }
+        }
+
+        // Recording & Monitoring
+        if let Some(rec) = audio_recorder.as_mut() {
+            rec.push(mix_buffer);
+        }
+
+        &self.mix_buffer
+    }
+}

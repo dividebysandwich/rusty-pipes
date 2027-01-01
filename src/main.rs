@@ -20,6 +20,7 @@ mod app_state;
 mod i18n_web;
 mod audio;
 mod audio_convolver;
+mod audio_engine;
 mod audio_event;
 mod audio_loader;
 mod audio_recorder;
