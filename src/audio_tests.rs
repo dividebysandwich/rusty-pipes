@@ -721,6 +721,72 @@ fn alternate_rank_is_used_while_its_tremulant_is_on() {
     );
 }
 
+#[test]
+fn held_keys_fade_over_to_the_rank_recorded_with_the_tremulant() {
+    let dir = TempDir::new("alt");
+    let mut organ = build_fixture_organ(dir.path(), FixtureMode::Precached);
+    organ.stops[0].links = vec![StopRankLink {
+        alt: Some(AltRank {
+            rank_id: "002".into(),
+            tremulant_id: "001".into(),
+        }),
+        ..StopRankLink::simple("001")
+    }];
+    // The new rank comes within 20 blocks and the old one goes within 40,
+    // and on the way back it is the other way round
+    let blocks = |count: usize| (count * BLOCK) as f32 * 1000.0 / FIXTURE_RATE as f32;
+    organ.tremulants.get_mut("001").unwrap().fades = Some(crate::organ::TremulantFades {
+        on: (blocks(20), blocks(40)),
+        off: (blocks(40), blocks(20)),
+    });
+    let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+    let tremulant = |on: bool| AppMessage::SetTremulantActive("001".to_string(), on);
+    h.send(on(60, "Stop A"));
+    h.render(10);
+    let plain_rank = h.out.clone();
+    h.send(tremulant(true));
+    h.render(30);
+    assert_eq!(h.engine.voice_count(), 2);
+    h.render(12);
+    assert_eq!(h.engine.voice_count(), 1);
+    let start = h.out.len();
+    h.render(10);
+    let tremmed_rank = h.out[start..].to_vec();
+    // Each is as loud as it is without the other
+    let held = |stop: &str| rms(&plain(stop, 60)[12 * BLOCK * 2..30 * BLOCK * 2]);
+    let (louder, expected) = (rms(&tremmed_rank) / rms(&plain_rank), held("Stop B") / held("Stop A"));
+    assert!((louder / expected - 1.0).abs() < 0.05, "{} {}", louder, expected);
+    let frequency = |samples: &[f32]| {
+        let left: Vec<f32> = samples.iter().step_by(2).copied().collect();
+        estimate_freq(&left, FIXTURE_RATE)
+    };
+    let (low, high) = (frequency(&plain_rank), frequency(&tremmed_rank));
+    assert!(high > low * 1.2, "{} {}", low, high);
+
+    // Nothing clicks on the way there or back
+    h.send(tremulant(false));
+    h.render(42);
+    assert_eq!(h.engine.voice_count(), 1);
+    let max_step = |samples: &[f32]| {
+        let left: Vec<f32> = samples.iter().step_by(2).copied().collect();
+        left.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+    };
+    // (the samples of the test themselves click a little where they begin again)
+    let both = max_step(&plain_rank) + max_step(&tremmed_rank);
+    for blocks in [10..40, 62..100] {
+        let fade = &h.out[blocks.start * BLOCK * 2..blocks.end * BLOCK * 2];
+        assert!(max_step(fade) < both * 2.0, "{} {}", max_step(fade), both);
+    }
+    let start = h.out.len();
+    h.render(10);
+    assert!((frequency(&h.out[start..]) / low - 1.0).abs() < 0.01);
+
+    // The key ends the pipe that is heard now
+    h.send(off(60, "Stop A"));
+    h.render(60);
+    assert_eq!(h.engine.voice_count(), 0);
+}
+
 /// Stop B plays the pipes of Stop A, a fifth higher than its keys.
 fn organ_with_borrowed_pipes(dir: &std::path::Path) -> Organ {
     let mut organ = build_fixture_organ(dir, FixtureMode::Precached);

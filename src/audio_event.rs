@@ -11,7 +11,7 @@ use crate::audio_pipes::{HeldPipes, PipeKey, PipeStart};
 use crate::audio_recorder::AudioRecorder;
 use crate::audio_swell::SwellTone;
 use crate::midi_recorder::MidiRecorder;
-use crate::organ::{Organ, StopRankLink};
+use crate::organ::{Organ, Pipe, Rank, StopRankLink};
 use crate::voice::{VOICE_STEALING_FADE_TIME, Voice};
 
 /// If voice limit is exceeded, this finds the oldest *release* samples
@@ -198,6 +198,140 @@ pub fn handle_note_off(
     }
 }
 
+/// The voice of a pipe whose key is held.
+fn new_pipe_voice(
+    rank: &Rank,
+    pipe: &Pipe,
+    is_alt: bool,
+    note_on_time: Instant,
+    sample_rate: u32,
+    loader_pool: &LoaderPool,
+) -> anyhow::Result<Voice> {
+    // A rank that was recorded with its tremulant needs no calculated one
+    let windchest = rank.windchest_group_id.clone().filter(|_| !is_alt);
+    let mut voice = Voice::new(
+        &pipe.attack_sample_path,
+        sample_rate,
+        rank.gain_db + pipe.gain_db,
+        false,
+        true,
+        note_on_time,
+        pipe.preloaded_bytes.clone(),
+        loader_pool,
+        windchest,
+    )?;
+    voice.perspective = rank.perspective;
+    voice.enclosures = Arc::clone(&rank.enclosures);
+    voice.swell_tone = SwellTone::new(&pipe.swell_filters, pipe.voicing.tone, sample_rate);
+    voice.pitch = pipe.voicing.pitch;
+    Ok(voice)
+}
+
+/// Lets the pipes of the keys that are held change over to the ranks that
+/// were recorded with a tremulant when it is turned on, and back when it is
+/// turned off. Both are heard for a while, as long as the organ says.
+#[allow(clippy::too_many_arguments)]
+pub fn fade_tremmed_pipes(
+    tremulant_id: &str,
+    is_on: bool,
+    clock: EngineClock,
+    active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
+    held_pipes: &mut HeldPipes,
+    organ: &Arc<Organ>,
+    voices: &mut HashMap<u64, Voice>,
+    voice_counter: &mut u64,
+    stop_links: &[Vec<StopRankLink>],
+    sample_rate: u32,
+    loader_pool: &LoaderPool,
+) {
+    let Some(fades) = organ.tremulants.get(tremulant_id).and_then(|t| t.fades) else {
+        return;
+    };
+    let (fade_in_ms, fade_out_ms) = if is_on { fades.on } else { fades.off };
+    let per_frame = |ms: f32| 1.0 / (ms.clamp(1.0, 60_000.0) * sample_rate as f32 / 1000.0);
+    for active in active_notes.values_mut().flatten() {
+        if active.is_alt == is_on {
+            continue;
+        }
+        let links = stop_links.get(active.stop_index).into_iter().flatten();
+        let other_rank = links.filter_map(|link| {
+            let alt = link.alt.as_ref().filter(|alt| alt.tremulant_id == tremulant_id)?;
+            let (current, other) = if is_on {
+                (&link.rank_id, &alt.rank_id)
+            } else {
+                (&alt.rank_id, &link.rank_id)
+            };
+            let plays = link.pipe_for_key(active.note) == Some(active.pipe_note);
+            (plays && *current == active.rank_id).then_some(other)
+        });
+        let Some(rank_id) = other_rank.into_iter().next() else {
+            continue;
+        };
+        let Some(rank) = organ.ranks.get(rank_id) else {
+            continue;
+        };
+        let Some(pipe) = rank.pipes.get(&active.pipe_note) else {
+            continue;
+        };
+
+        // The pipe that was heard until now goes, unless another key holds it
+        let old_key = PipeKey {
+            rank_id: active.rank_id.clone(),
+            note: active.pipe_note,
+            is_alt: active.is_alt,
+        };
+        if held_pipes.let_go(&old_key, active.voice_id) {
+            if let Some(voice) = voices.get_mut(&active.voice_id) {
+                voice.is_fading_out = true;
+                voice.is_fading_in = false;
+                voice.fade_increment = per_frame(fade_out_ms);
+            }
+        }
+
+        let new_key = PipeKey {
+            rank_id: rank_id.clone(),
+            note: active.pipe_note,
+            is_alt: is_on,
+        };
+        let is_looping = pipe
+            .preloaded_bytes
+            .as_ref()
+            .is_some_and(|sample| sample.loop_range().is_some());
+        let can_share = is_looping && !rank.is_percussive;
+        let is_playing = |voice_id| voices.contains_key(&voice_id);
+        let joined = held_pipes.join(&new_key, is_playing).filter(|_| can_share);
+        let voice_id = match joined {
+            Some(start) => start.voice_id,
+            None => {
+                let now = Instant::now();
+                let voice = new_pipe_voice(rank, pipe, is_on, now, sample_rate, loader_pool);
+                let Ok(mut voice) = voice.inspect_err(|e| log::error!("Error creating voice: {}", e))
+                else {
+                    continue;
+                };
+                voice.fade_level = 0.0;
+                voice.is_fading_in = true;
+                voice.fade_increment = per_frame(fade_in_ms);
+                let voice_id = *voice_counter;
+                *voice_counter += 1;
+                voices.insert(voice_id, voice);
+                if can_share {
+                    let start = PipeStart {
+                        voice_id,
+                        time: now,
+                        frame: clock.frame(),
+                    };
+                    held_pipes.start(new_key, start);
+                }
+                voice_id
+            }
+        };
+        active.rank_id = rank_id.clone();
+        active.is_alt = is_on;
+        active.voice_id = voice_id;
+    }
+}
+
 /// Starts the voices for one key of one stop. `stop_links` holds, per stop
 /// index, the rank links to sound (see `Stop::effective_links`).
 #[allow(clippy::too_many_arguments)]
@@ -270,31 +404,8 @@ pub fn process_note_on(
                             });
                             continue;
                         }
-                        let total_gain = rank.gain_db + pipe.gain_db;
-                        match Voice::new(
-                            &pipe.attack_sample_path,
-                            sample_rate,
-                            total_gain,
-                            false,
-                            true,
-                            note_on_time,
-                            pipe.preloaded_bytes.clone(),
-                            loader_pool,
-                            if is_alt {
-                                None
-                            } else {
-                                rank.windchest_group_id.clone()
-                            },
-                        ) {
+                        match new_pipe_voice(rank, pipe, is_alt, note_on_time, sample_rate, loader_pool) {
                             Ok(mut voice) => {
-                                voice.perspective = rank.perspective;
-                                voice.enclosures = Arc::clone(&rank.enclosures);
-                                voice.swell_tone = SwellTone::new(
-                                    &pipe.swell_filters,
-                                    pipe.voicing.tone,
-                                    sample_rate,
-                                );
-                                voice.pitch = pipe.voicing.pitch;
                                 if delays_pipes {
                                     voice.delay(frames(pipe.voicing.speech_delay_ms));
                                     voice.release_delay_frames =

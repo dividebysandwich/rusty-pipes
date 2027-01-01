@@ -429,6 +429,39 @@ impl SwitchNetwork {
         values
     }
 
+    /// The same, but each control has the higher of its values with and
+    /// without the switches `turned` on. The level of a rank that is only heard
+    /// while a tremulant is on is found that way.
+    pub fn evaluate_levels(
+        &self,
+        defaults: &BTreeSet<usize>,
+        turned: &[usize],
+        set: &[(usize, f32)],
+    ) -> Vec<f32> {
+        let mut values = self.evaluate_controls(defaults, set);
+        if turned.is_empty() {
+            return values;
+        }
+        let mut engaged = defaults.clone();
+        let mut others = self.start(&mut engaged);
+        let mut state = NetworkState {
+            engaged: &mut engaged,
+            values: &mut others,
+            moving: &mut Moving::default(),
+        };
+        for switch in turned {
+            self.set_switch(&mut state, *switch, true);
+        }
+        for (control, value) in set {
+            self.set_control(&mut state, *control, *value);
+        }
+        self.settle(&mut state);
+        for (value, other) in values.iter_mut().zip(others) {
+            *value = value.max(other);
+        }
+        values
+    }
+
     /// Brings the switches that only follow others up to date, after the states
     /// of the other switches were set without acting on anything.
     pub fn derive(&self, engaged: &mut BTreeSet<usize>) {

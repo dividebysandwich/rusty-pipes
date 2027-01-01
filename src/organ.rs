@@ -247,6 +247,9 @@ pub struct Voicing {
     pub sliders: Vec<usize>,
     /// The controls of the network that retune pipes, each with its value
     /// while no slider has been touched. See `PipeVoicing::pitch`.
+    /// The knobs of the tremulants. A rank that was recorded with one has its
+    /// level while that knob is drawn.
+    pub tremulant_knobs: Vec<usize>,
     pub pitches: Vec<(usize, f32)>,
     /// The same for those that make the overtones of pipes stronger or weaker.
     pub tones: Vec<(usize, f32)>,
@@ -395,6 +398,18 @@ pub struct Tremulant {
     pub follows: Option<SwitchLogic>,
     /// The switch (index into `Organ::switches`) that the player uses for it.
     pub knob: Option<usize>,
+    /// How held keys change over to the ranks that were recorded with it.
+    /// Without this they only do so when they are pressed again.
+    pub fades: Option<TremulantFades>,
+}
+
+/// How long the ranks that are recorded with and without a tremulant take to
+/// come and go when it is switched: the milliseconds that the new one fades
+/// in for, and those that the old one fades out for.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TremulantFades {
+    pub on: (f32, f32),
+    pub off: (f32, f32),
 }
 
 /// What a closed swell box takes off a pipe in addition to its level.

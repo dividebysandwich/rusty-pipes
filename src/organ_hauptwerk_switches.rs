@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::organ::{Enclosure, Organ, PipeVoicing, VoicedLevel, Voicing};
+use crate::organ::{Enclosure, Organ, PipeVoicing, TremulantFades, VoicedLevel, Voicing};
 use crate::organ_hauptwerk::{Fields, field, field_num, numeric};
 use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
 use crate::switch_network::{
@@ -340,6 +340,55 @@ fn read_control_links(
         });
     }
     links
+}
+
+/// The longest that the levels of ranks are watched for after a switch was turned.
+const MAX_FADE_MS: f32 = 20_000.0;
+
+/// Turns a tremulant on and off again, and sees how long the levels of the
+/// ranks take to rise and to fall after each. Nothing if they don't take time.
+fn measure_fades(
+    network: &SwitchNetwork,
+    defaults: &BTreeSet<usize>,
+    knob: usize,
+    watched: &[usize],
+) -> Option<TremulantFades> {
+    const STEP_MS: f32 = 10.0;
+    let mut engaged = defaults.clone();
+    let mut values = network.start(&mut engaged);
+    let mut state = NetworkState {
+        engaged: &mut engaged,
+        values: &mut values,
+        moving: &mut Moving::default(),
+    };
+    let mut turn = |on: bool| -> (f32, f32) {
+        network.set_switch(&mut state, knob, on);
+        let (mut risen, mut fallen) = (0.0, 0.0);
+        let mut ms = 0.0;
+        while ms < MAX_FADE_MS {
+            let before: Vec<f32> = watched.iter().map(|c| state.values[*c]).collect();
+            let is_moving = network.advance(&mut state, STEP_MS);
+            ms += STEP_MS;
+            for (control, old) in watched.iter().zip(before) {
+                let new = state.values[*control];
+                if new > old {
+                    risen = ms;
+                } else if new < old {
+                    fallen = ms;
+                }
+            }
+            if !is_moving {
+                break;
+            }
+        }
+        network.settle(&mut state);
+        (risen, fallen)
+    };
+    let fades = TremulantFades {
+        on: turn(true),
+        off: turn(false),
+    };
+    (fades != TremulantFades::default()).then_some(fades)
 }
 
 /// How long a pipe waits after its key, and the ID of the switch that has to
@@ -898,7 +947,9 @@ pub(crate) fn build_switch_network(
         let value = |c: usize| if Some(c) == except { 0.0 } else { CONTROL_MAX };
         sliders.iter().map(|(_, c)| (*c, value(*c))).collect()
     };
-    let full = network.evaluate_controls(&defaults, &all_up(None));
+    let mut tremulant_knobs: Vec<usize> = organ.tremulants.values().filter_map(|t| t.knob).collect();
+    tremulant_knobs.sort_unstable();
+    let full = network.evaluate_levels(&defaults, &tremulant_knobs, &all_up(None));
     let rest = network.evaluate_controls(&defaults, &[]);
     // The controls that retune pipes or change their tone, in the order of their IDs
     let list_controls = |of_pipes: &[(&str, u8, &str, f32)]| -> Vec<usize> {
@@ -926,7 +977,7 @@ pub(crate) fn build_switch_network(
     let mut voicing = Voicing::default();
     let mut dependent: HashSet<usize> = HashSet::new();
     for (index, control) in &sliders {
-        let without = network.evaluate_controls(&defaults, &all_up(Some(*control)));
+        let without = network.evaluate_levels(&defaults, &tremulant_knobs, &all_up(Some(*control)));
         let changed = level_controls.iter().filter(|(_, c)| without[*c] != full[*c]);
         let changed: Vec<usize> = changed.map(|(_, c)| *c).collect();
         let mut others = pitch_controls.iter().chain(&tone_controls);
@@ -963,7 +1014,7 @@ pub(crate) fn build_switch_network(
     // Pipes whose control never moves are left alone
     let moves = |control: &usize| voicing.sliders.iter().any(|slider| {
         let control_of_slider = organ.enclosures[*slider].control;
-        let without = network.evaluate_controls(&defaults, &all_up(control_of_slider));
+        let without = network.evaluate_levels(&defaults, &tremulant_knobs, &all_up(control_of_slider));
         without[*control] != full[*control]
     });
     let pitch_controls: Vec<usize> = pitch_controls.into_iter().filter(moves).collect();
@@ -1026,6 +1077,19 @@ pub(crate) fn build_switch_network(
             pipe.voicing = of_pipe;
         }
     }
+    // --- Ranks that were recorded with a tremulant, and how they come and go ---
+    let watched: BTreeSet<usize> = outputs
+        .levels
+        .iter()
+        .filter_map(|(id, _)| control_index.get(id).copied())
+        .collect();
+    let watched: Vec<usize> = watched.into_iter().collect();
+    for tremulant in organ.tremulants.values_mut() {
+        if let Some(knob) = tremulant.knob {
+            tremulant.fades = measure_fades(&network, &defaults, knob, &watched);
+        }
+    }
+    voicing.tremulant_knobs = tremulant_knobs;
     organ.voicing = voicing;
 
     organ.switch_network = Some(network);
@@ -1523,7 +1587,7 @@ mod real_organ_tests {
                 println!("  coupler {} knob {:?}", coupler.name, name(coupler.knob));
             }
             for tremulant in organ.tremulants.values() {
-                println!("  tremulant {} knob {:?}", tremulant.name, name(tremulant.knob));
+                println!("  tremulant {} knob {:?} fades {:?}", tremulant.name, name(tremulant.knob), tremulant.fades);
             }
             let shared = organ.shared_switches.iter();
             let shared: Vec<&str> = shared.map(|&i| organ.switches[i].name.as_str()).collect();

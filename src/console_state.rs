@@ -615,14 +615,16 @@ impl ConsoleState {
             .collect();
         let switches = organ.switches.iter().enumerate();
         let defaults = switches.filter(|(_, s)| s.default_engaged).map(|(i, _)| i);
-        let values = network.evaluate_controls(&defaults.collect(), &controls);
+        let defaults: BTreeSet<usize> = defaults.collect();
+        let levels = network.evaluate_levels(&defaults, &voicing.tremulant_knobs, &controls);
         self.voiced_positions = positions;
+        let values = network.evaluate_controls(&defaults, &controls);
         let offset = |(control, rest): &(usize, f32)| values.get(*control).map_or(0.0, |v| v - rest);
         self.pitch_offsets = voicing.pitches.iter().map(offset).collect();
         self.tone_offsets = voicing.tones.iter().map(offset).collect();
         let mut changed = Vec::new();
         for level in &voicing.levels {
-            let value = values.get(level.control).copied().unwrap_or(level.full);
+            let value = levels.get(level.control).copied().unwrap_or(level.full);
             let wanted = (value / level.full).clamp(0.0, 1.0);
             if let Some(position) = self.enclosure_positions.get_mut(level.enclosure) {
                 if *position != wanted {

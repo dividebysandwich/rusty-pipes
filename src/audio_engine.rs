@@ -5,7 +5,9 @@ use std::thread;
 use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::{LoadedReverb, StereoConvolver};
-use crate::audio_event::{EngineClock, enforce_voice_limit, process_message, process_note_on};
+use crate::audio_event::{
+    EngineClock, enforce_voice_limit, fade_tremmed_pipes, process_message, process_note_on,
+};
 use crate::audio_loader::LoaderPool;
 use crate::audio_pipes::HeldPipes;
 use crate::audio_recorder::AudioRecorder;
@@ -216,6 +218,24 @@ impl AudioEngine {
                 }
             }
             AppMessage::SetPipeDelays(on) => self.delays_pipes = on,
+            AppMessage::SetTremulantActive(id, is_on) => {
+                let was_on = self.active_tremulants_ids.insert(id.clone(), is_on);
+                if was_on.unwrap_or(false) != is_on {
+                    fade_tremmed_pipes(
+                        &id,
+                        is_on,
+                        clock,
+                        &mut self.active_notes,
+                        &mut self.held_pipes,
+                        &self.organ,
+                        &mut self.voices,
+                        &mut self.voice_counter,
+                        &self.stop_links,
+                        self.sample_rate,
+                        &self.loader_pool,
+                    );
+                }
+            }
             _ => process_message(
                 msg,
                 clock,
