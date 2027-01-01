@@ -1,6 +1,6 @@
 use crate::{
     app::{AppMessage, TuiMessage, WsMessage},
-    config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, load_settings, save_settings},
+    config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings},
     input::KeyboardLayout,
     midi,
     midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
@@ -380,11 +380,12 @@ impl AppState {
         let lcd_displays = self.lcd_displays.clone();
 
         std::thread::spawn(move || {
-            let mut settings = load_settings().unwrap_or_default();
-            settings.gain = gain;
-            settings.polyphony = polyphony;
-            settings.lcd_displays = lcd_displays;
-            if let Err(e) = save_settings(&settings) {
+            let result = update_settings(|settings| {
+                settings.gain = gain;
+                settings.polyphony = polyphony;
+                settings.lcd_displays = lcd_displays;
+            });
+            if let Err(e) = result {
                 log::error!("Failed to persist settings: {}", e);
             }
         });
