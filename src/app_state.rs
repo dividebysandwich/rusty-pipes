@@ -2316,7 +2316,7 @@ mod tests {
             (0, "SetEnclosureLevel(0, 0.5)"),
             (1, "SetEnclosureLevel(1, 0.5)"),
         ] {
-            let pedal = TuiMessage::MidiControlChange(11, 0, channel);
+            let pedal = TuiMessage::MidiControlChange(11, 0, channel.into());
             state.handle_tui_message(pedal, &tx).unwrap();
             assert_eq!(drain(&rx)[0], moved);
         }
