@@ -319,6 +319,21 @@ impl SwitchNetwork {
         values
     }
 
+    /// The values of all controls while the given ones are set and nothing else
+    /// has been touched. `defaults` are the switches that are on at first.
+    pub fn evaluate_controls(&self, defaults: &BTreeSet<usize>, set: &[(usize, f32)]) -> Vec<f32> {
+        let mut engaged = defaults.clone();
+        let mut values = self.start(&mut engaged);
+        let mut state = NetworkState {
+            engaged: &mut engaged,
+            values: &mut values,
+        };
+        for (control, value) in set {
+            self.set_control(&mut state, *control, *value);
+        }
+        values
+    }
+
     /// Brings the switches that only follow others up to date, after the states
     /// of the other switches were set without acting on anything.
     pub fn derive(&self, engaged: &mut BTreeSet<usize>) {

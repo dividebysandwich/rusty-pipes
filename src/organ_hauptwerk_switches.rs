@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::organ::{Enclosure, Organ};
+use crate::organ::{Enclosure, Organ, VoicedLevel, Voicing};
 use crate::organ_hauptwerk::{Fields, field, field_num, numeric};
 use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
 use crate::switch_network::{
@@ -32,6 +32,8 @@ pub(crate) struct Outputs<'a> {
     pub tremulants: Vec<(&'a str, &'a str)>,
     /// ID of the control of the shutters -> index of the enclosure
     pub enclosures: Vec<(&'a str, usize)>,
+    /// ID of the control that scales the volume of a rank, and the ID of the rank
+    pub levels: Vec<(&'a str, &'a str)>,
 }
 
 /// Where the switches and controls of the definition ended up.
@@ -109,6 +111,7 @@ fn find_needed<'a>(source: &Source<'a>, outputs: &Outputs<'a>) -> Needed<'a> {
     let shown = shown.filter(|s| field(s, "Disp_ImageSetInstanceID").is_some());
     switches.extend(shown.filter_map(|s| field(s, "SwitchID")));
     controls.extend(outputs.enclosures.iter().map(|(id, _)| *id));
+    controls.extend(outputs.levels.iter().map(|(id, _)| *id));
     let shown = source.list("ContinuousControl").iter();
     let shown = shown.filter(|c| field(c, "ImageSetInstanceID").is_some());
     controls.extend(shown.filter_map(|c| field(c, "ControlID")));
@@ -394,6 +397,7 @@ pub(crate) fn build_switch_network(
         couplers: outputs.couplers.clone(),
         tremulants: outputs.tremulants.clone(),
         enclosures: outputs.enclosures.clone(),
+        levels: outputs.levels.clone(),
     };
     let needed = find_needed(&source, outputs);
     if needed.switches.is_empty() || needed.switches.len() > MAX_SWITCHES {
@@ -656,6 +660,73 @@ pub(crate) fn build_switch_network(
         });
     }
 
+    // --- Levels of ranks that sliders set ---
+    let sliders = organ.enclosures.iter().enumerate();
+    let sliders: Vec<(usize, usize)> = sliders
+        .filter(|(_, e)| !e.is_fixed)
+        .filter_map(|(index, e)| Some((index, e.control?)))
+        .collect();
+    let switches = organ.switches.iter().enumerate();
+    let defaults = switches.filter(|(_, s)| s.default_engaged).map(|(i, _)| i);
+    let defaults: BTreeSet<usize> = defaults.collect();
+    let all_up = |except: Option<usize>| -> Vec<(usize, f32)> {
+        let value = |c: usize| if Some(c) == except { 0.0 } else { CONTROL_MAX };
+        sliders.iter().map(|(_, c)| (*c, value(*c))).collect()
+    };
+    let full = network.evaluate_controls(&defaults, &all_up(None));
+    let mut level_controls: Vec<&str> = outputs.levels.iter().map(|(id, _)| *id).collect();
+    level_controls.sort_by_key(|id| numeric(id));
+    level_controls.dedup();
+    let level_controls: Vec<(&str, usize)> = level_controls
+        .into_iter()
+        .filter_map(|id| Some((id, *control_index.get(id)?)))
+        .filter(|(_, control)| full[*control] > 0.0)
+        .collect();
+    log::debug!(
+        "Levels: {} ranks, {} controls, {} sliders",
+        outputs.levels.len(),
+        level_controls.len(),
+        sliders.len()
+    );
+    // Only the sliders that change a level are watched
+    let mut voicing = Voicing::default();
+    let mut dependent: HashSet<usize> = HashSet::new();
+    for (index, control) in &sliders {
+        let without = network.evaluate_controls(&defaults, &all_up(Some(*control)));
+        let changed = level_controls.iter().filter(|(_, c)| without[*c] != full[*c]);
+        let changed: Vec<usize> = changed.map(|(_, c)| *c).collect();
+        if !changed.is_empty() {
+            voicing.sliders.push(*index);
+            dependent.extend(changed);
+        }
+    }
+    for (id, control) in level_controls {
+        if !dependent.contains(&control) {
+            continue;
+        }
+        let enclosure = organ.enclosures.len();
+        organ.enclosures.push(Enclosure {
+            id: format!("level {}", id),
+            name: network.controls[control].name.clone(),
+            min_level: 0.0,
+            control: None,
+            is_unlisted: true,
+            is_fixed: true,
+        });
+        voicing.levels.push(VoicedLevel {
+            control,
+            full: full[control],
+            enclosure,
+        });
+        for (_, rank) in outputs.levels.iter().filter(|(level, _)| *level == id) {
+            if let Some(rank) = organ.ranks.get_mut(*rank) {
+                let boxes = rank.enclosures.iter().copied().chain([enclosure]);
+                rank.enclosures = boxes.collect();
+            }
+        }
+    }
+    organ.voicing = voicing;
+
     organ.switch_network = Some(network);
     Some(refs)
 }
@@ -764,12 +835,25 @@ mod tests {
             ),
             (
                 "ContinuousControl",
-                rows(&[&[
-                    ("ControlID", "20"),
-                    ("Name", "Crescendo"),
-                    ("ImageSetInstanceID", "30"),
-                    ("AccessibleForInput", "Y"),
-                ]]),
+                rows(&[
+                    &[
+                        ("ControlID", "20"),
+                        ("Name", "Crescendo"),
+                        ("ImageSetInstanceID", "30"),
+                        ("AccessibleForInput", "Y"),
+                    ],
+                    &[
+                        ("ControlID", "21"),
+                        ("Name", "Noise"),
+                        ("ImageSetInstanceID", "31"),
+                        ("DefaultValue", "64"),
+                    ],
+                    &[("ControlID", "22"), ("Name", "Level of the noise")],
+                ]),
+            ),
+            (
+                "ContinuousControlLinkage",
+                rows(&[&[("SourceControlID", "21"), ("DestControlID", "22")]]),
             ),
             (
                 "ContinuousControlStageSwitch",
@@ -789,6 +873,7 @@ mod tests {
                 name: "Great Flute 8".to_string(),
                 ..Default::default()
             }],
+            ranks: [("r1".to_string(), Default::default())].into(),
             ..Default::default()
         };
         let outputs = Outputs {
@@ -796,6 +881,7 @@ mod tests {
             couplers: Vec::new(),
             tremulants: Vec::new(),
             enclosures: Vec::new(),
+            levels: vec![("22", "r1")],
         };
         let refs = build_switch_network(&mut organ, &extras, &outputs, &HashSet::new());
         assert_eq!(refs.unwrap().enclosures["20"], 0);
@@ -819,6 +905,26 @@ mod tests {
         let pedal = &organ.enclosures[0];
         assert_eq!((pedal.name.as_str(), pedal.control), ("Crescendo", Some(0)));
         assert!(!pedal.is_unlisted && !pedal.is_fixed);
+    }
+
+    #[test]
+    fn sliders_set_the_levels_of_ranks() {
+        let organ = console();
+        // The slider of the page and the level, which is kept as an enclosure
+        let names: Vec<&str> = organ.enclosures.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Crescendo", "Noise", "Level of the noise"]);
+        assert!(organ.enclosures[1].is_unlisted && organ.enclosures[2].is_fixed);
+        assert_eq!(organ.voicing.sliders, [1]);
+        assert_eq!(*organ.ranks["r1"].enclosures, [2]);
+        assert!(organ.list_swell_boxes().is_empty());
+
+        let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        assert_eq!(console.enclosure_positions[2], 64.0 / 127.0);
+        assert_eq!(console.enclosure_gain(&organ, 2), 64.0 / 127.0);
+        console.enclosure_positions[1] = 1.0;
+        console.move_control(&organ, 1);
+        assert_eq!(console.follow_controls(&organ), [2]);
+        assert_eq!(console.enclosure_positions[2], 1.0);
     }
 
     #[test]
@@ -846,7 +952,7 @@ mod tests {
         assert!(!turn(&mut console, 3, false));
 
         // The crescendo only acts while it is enabled
-        assert_eq!(console.enclosure_positions, [0.0]);
+        assert_eq!(console.enclosure_positions[0], 0.0);
         console.enclosure_positions[0] = 1.0;
         console.move_control(&organ, 0);
         console.follow_switches(&organ);
@@ -935,9 +1041,23 @@ mod real_organ_tests {
             let shared = organ.shared_switches.iter();
             let shared: Vec<&str> = shared.map(|&i| organ.switches[i].name.as_str()).collect();
             println!("  buttons {:?}", shared);
-            for enclosure in &organ.enclosures {
+            for enclosure in organ.enclosures.iter().filter(|e| !e.is_unlisted) {
                 println!("  pedal {:?}", enclosure);
             }
+            let voicing = &organ.voicing;
+            let sliders = voicing.sliders.iter();
+            let sliders: Vec<&str> = sliders.map(|&i| organ.enclosures[i].name.as_str()).collect();
+            let is_voiced = |r: &&crate::organ::Rank| {
+                let mut levels = voicing.levels.iter();
+                levels.any(|l| r.enclosures.contains(&l.enclosure))
+            };
+            println!(
+                "  levels {} of {} of {} ranks, set by {:?}",
+                voicing.levels.len(),
+                organ.ranks.values().filter(is_voiced).count(),
+                organ.ranks.len(),
+                sliders
+            );
 
             for panel in organ.console_graphics.iter().flat_map(|g| &g.panels) {
                 use crate::console_graphics::{PanelElement, PanelTarget};
@@ -961,6 +1081,19 @@ mod real_organ_tests {
             }
 
             let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+            let mut voiced: Vec<String> = organ
+                .ranks
+                .values()
+                .filter(is_voiced)
+                .map(|r| {
+                    let level = voicing.levels.iter().find(|l| r.enclosures.contains(&l.enclosure));
+                    let position = console.enclosure_positions[level.unwrap().enclosure];
+                    format!("{} {:.2}", r.name, position)
+                })
+                .collect();
+            voiced.sort();
+            voiced.truncate(40);
+            println!("  voiced ranks {:?}", voiced);
             println!("  at first {:?}", stops(&console, &organ));
             let defaults = organ.switches.iter().filter(|s| s.default_engaged).count();
             println!("  on by default {} on {}", defaults, console.engaged_switches.len());
@@ -993,6 +1126,11 @@ mod real_organ_tests {
                         press(&mut console, &organ, step);
                     }
                     println!("  {} -> {:?}", step, stops(&console, &organ));
+                    let levels = organ.voicing.levels.iter();
+                    let levels: Vec<String> = levels
+                        .map(|l| format!("{:.2}", console.enclosure_positions[l.enclosure]))
+                        .collect();
+                    println!("     levels {}", levels.join(" "));
                     if let Ok(filter) = std::env::var("RUSTY_PIPES_TEST_SHOW") {
                         let on = console.engaged_switches.iter();
                         let on = on.map(|&i| organ.switches[i].name.as_str());

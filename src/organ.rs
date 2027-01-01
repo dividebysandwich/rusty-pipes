@@ -47,6 +47,8 @@ pub struct Organ {
     pub unstored_in_generals: HashSet<ConsoleElement>,
     pub unstored_in_divisionals: HashSet<ConsoleElement>,
     pub enclosures: Vec<Enclosure>,
+    /// Levels of ranks that sliders of the console set (`Organ::switch_network`).
+    pub voicing: Voicing,
     pub perspectives: Vec<Perspective>,
     pub combinations: Vec<Combination>,
     /// The console as the definition draws it, if it describes one.
@@ -232,6 +234,26 @@ pub struct Enclosure {
     pub is_fixed: bool,
 }
 
+/// How sliders of the console set the levels of ranks, e.g. the volume of the
+/// noises on a page with settings. Each level is kept as a box of its own that
+/// the ranks stand in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Voicing {
+    pub levels: Vec<VoicedLevel>,
+    /// Indices of the enclosures that are the sliders.
+    pub sliders: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VoicedLevel {
+    /// The control of the network that gives the level.
+    pub control: usize,
+    /// Its value while all sliders are fully up.
+    pub full: f32,
+    /// Index of the enclosure that is the level.
+    pub enclosure: usize,
+}
+
 /// A recording position (e.g. close, front, rear) that a sample set offers
 /// as separate ranks.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -302,7 +324,7 @@ impl PerspectiveSelection {
 
 /// Represents a rank (a set of pipes).
 #[allow(dead_code)]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Rank {
     pub name: String,
     pub id_str: String,      // e.g., "013"
@@ -588,6 +610,16 @@ impl Organ {
             Some(id) => ConsoleElement::Tremulant(id.clone()),
             None => ConsoleElement::Switch(index),
         }
+    }
+
+    /// The swell boxes that pedals move, apart from the other pedals and the
+    /// levels that are kept as enclosures.
+    pub fn list_swell_boxes(&self) -> Vec<usize> {
+        let is_box = |index: &usize| {
+            let has_ranks = self.ranks.values().any(|r| r.enclosures.contains(index));
+            has_ranks && !self.enclosures[*index].is_fixed
+        };
+        (0..self.enclosures.len()).filter(is_box).collect()
     }
 
     /// True when the definition carried enough information to play the

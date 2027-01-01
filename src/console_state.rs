@@ -227,6 +227,8 @@ pub struct ConsoleState {
     pub engaged_switches: BTreeSet<usize>,
     /// The values of the controls of `Organ::switch_network`.
     pub control_values: Vec<f32>,
+    /// The positions of the sliders that the levels of the ranks were last set for.
+    voiced_positions: Vec<f32>,
     /// 0.0 = closed, 1.0 = open, per enclosure.
     pub enclosure_positions: Vec<f32>,
     /// The real pedals assigned to the enclosures.
@@ -509,7 +511,45 @@ impl ConsoleState {
                 moved.push(index);
             }
         }
+        moved.extend(self.voice(organ));
         moved
+    }
+
+    /// Sets the levels of the ranks that sliders of the console set, if a slider
+    /// has moved. Returns the indices of the enclosures that the levels are kept as.
+    fn voice(&mut self, organ: &Organ) -> Vec<usize> {
+        let voicing = &organ.voicing;
+        let position = |index: &usize| self.enclosure_positions.get(*index).copied();
+        let positions: Vec<f32> = voicing.sliders.iter().filter_map(position).collect();
+        let Some(network) = organ.switch_network.as_ref().filter(|_| {
+            !voicing.levels.is_empty() && positions != self.voiced_positions
+        }) else {
+            return Vec::new();
+        };
+        // The levels only follow the sliders: what else acts on them while the
+        // organ is played, like a tremulant, is taken care of elsewhere
+        let controls = voicing.sliders.iter().zip(&positions);
+        let controls: Vec<(usize, f32)> = controls
+            .filter_map(|(index, position)| {
+                Some((organ.enclosures[*index].control?, (position * CONTROL_MAX).round()))
+            })
+            .collect();
+        let switches = organ.switches.iter().enumerate();
+        let defaults = switches.filter(|(_, s)| s.default_engaged).map(|(i, _)| i);
+        let values = network.evaluate_controls(&defaults.collect(), &controls);
+        self.voiced_positions = positions;
+        let mut changed = Vec::new();
+        for level in &voicing.levels {
+            let value = values.get(level.control).copied().unwrap_or(level.full);
+            let wanted = (value / level.full).clamp(0.0, 1.0);
+            if let Some(position) = self.enclosure_positions.get_mut(level.enclosure) {
+                if *position != wanted {
+                    *position = wanted;
+                    changed.push(level.enclosure);
+                }
+            }
+        }
+        changed
     }
 
     /// Brings everything that follows switches up to date.

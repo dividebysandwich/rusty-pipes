@@ -130,6 +130,9 @@ struct XmlLayer {
     id: String,
     #[serde(rename = "PipeID")]
     pipe_id: String,
+    /// The control that scales its volume
+    #[serde(rename = "AmpLvl_ScalingContinuousControlID", default)]
+    level_control: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -722,6 +725,7 @@ fn build_console(
     stop_meta: &HashMap<String, (String, Option<String>)>,
     division_names: &HashMap<String, String>,
     pipe_rank: &HashMap<String, String>,
+    rank_levels: &HashMap<&str, &str>,
 ) {
     let list = |name: &str| extras.get(name).map(|v| v.as_slice()).unwrap_or(&[]);
 
@@ -1062,6 +1066,7 @@ fn build_console(
                 Some((field(e, "ShutterPositionContinuousControlID")?, *index))
             })
             .collect(),
+        levels: rank_levels.iter().map(|(rank, control)| (*control, *rank)).collect(),
     };
     let network = build_switch_network(organ, extras, &outputs, &captured);
 
@@ -1419,6 +1424,7 @@ fn load_hauptwerk_with_cache(
                                     "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                         id: obj.a.unwrap_or_default(),
                                         pipe_id: obj.b.unwrap_or_default(),
+                                        level_control: None,
                                     }),
                                     "Pipe_SoundEngine01_AttackSample" => {
                                         xml_attack_samples.push(XmlAttackSample {
@@ -1537,6 +1543,7 @@ fn load_hauptwerk_with_cache(
                                 "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                     id: obj.a.unwrap_or_default(),
                                     pipe_id: obj.b.unwrap_or_default(),
+                                    level_control: None,
                                 }),
                                 "Pipe_SoundEngine01_AttackSample" => {
                                     xml_attack_samples.push(XmlAttackSample {
@@ -2290,12 +2297,24 @@ fn load_hauptwerk_with_cache(
         .iter()
         .map(|p| (p.id.clone(), p.rank_id.clone()))
         .collect();
+    // The control that sets the level of most pipes of a rank
+    let mut level_counts: HashMap<(&str, &str), usize> = HashMap::new();
+    for layer in &xml_layers {
+        let control = layer.level_control.as_deref().filter(|c| !c.is_empty());
+        if let (Some(control), Some(rank)) = (control, pipe_rank.get(&layer.pipe_id)) {
+            *level_counts.entry((rank, control)).or_default() += 1;
+        }
+    }
+    let mut level_controls: Vec<((&str, &str), usize)> = level_counts.into_iter().collect();
+    level_controls.sort_by_key(|((rank, control), count)| (*rank, *count, numeric(control)));
+    let rank_levels: HashMap<&str, &str> = level_controls.iter().map(|(pair, _)| *pair).collect();
     build_console(
         &mut organ,
         &extras,
         &stop_meta,
         &division_name_map,
         &pipe_rank,
+        &rank_levels,
     );
 
     log::debug!(

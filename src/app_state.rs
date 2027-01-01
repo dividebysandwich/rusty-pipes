@@ -1228,8 +1228,12 @@ impl AppState {
                 .flat_map(|d| &d.stop_indices)
                 .flat_map(|&s| organ.stops[s].effective_links())
                 .filter_map(|l| Some(&organ.ranks.get(&l.rank_id)?.enclosures))
+                .map(|enclosures| {
+                    // Levels that sliders set are kept as enclosures as well
+                    let is_box = |e: &&usize| !organ.enclosures[**e].is_fixed;
+                    enclosures.iter().filter(is_box).copied().collect::<Arc<[usize]>>()
+                })
                 .find(|enclosures| !enclosures.is_empty())
-                .cloned()
                 .unwrap_or_default()
         };
         // A box that several manuals share isn't the one of this manual
@@ -1247,7 +1251,10 @@ impl AppState {
             .manuals_for(source)
             .into_iter()
             .find_map(enclosure_of_manual)
-            .or((organ.enclosures.len() == 1).then_some(0));
+            .or_else(|| match organ.list_swell_boxes().as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            });
         if let Some(index) = target {
             self.move_enclosure(index, position, audio_tx);
         }
