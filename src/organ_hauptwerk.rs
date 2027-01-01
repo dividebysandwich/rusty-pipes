@@ -14,7 +14,7 @@ use std::sync::mpsc;
 use crate::organ::{
     AltRank, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division,
     Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop,
-    StopRankLink, Tremulant, WindchestGroup, plan_perspectives, rank_base_name,
+    StopRankLink, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
 };
 use crate::wav_converter;
 
@@ -586,19 +586,24 @@ fn build_console(
     // Recorded-tremulant ranks: which tremulant switches each of them in.
     // Explicit rows name a switch; name-matched ones only know their division,
     // and those divisions are paired with the tremulants in order.
-    let mut alt_divisions: Vec<String> = organ
-        .stops
-        .iter()
-        .flat_map(|s| s.links.iter())
-        .filter_map(|l| l.alt.as_ref()?.tremulant_id.strip_prefix("division:"))
-        .map(|d| d.to_string())
-        .collect();
-    alt_divisions.sort_by_key(|id| numeric(id));
-    alt_divisions.dedup();
-    let division_tremulant = |division: &str| -> Option<String> {
-        if tremulant_ids.len() == 1 {
-            return tremulant_ids.first().cloned();
+    let mut alt_counts: HashMap<String, usize> = HashMap::new();
+    for link in organ.stops.iter().flat_map(|s| s.links.iter()) {
+        if let Some(division) = link
+            .alt
+            .as_ref()
+            .and_then(|a| a.tremulant_id.strip_prefix("division:"))
+        {
+            *alt_counts.entry(division.to_string()).or_default() += 1;
         }
+    }
+    // A stop matched to the wrong rank by name can put a stray entry into a
+    // division without tremulant, so only the divisions with the most
+    // recorded-tremulant ranks are paired, one per tremulant.
+    let mut alt_divisions: Vec<String> = alt_counts.keys().cloned().collect();
+    alt_divisions.sort_by_key(|id| (std::cmp::Reverse(alt_counts[id]), numeric(id)));
+    alt_divisions.truncate(tremulant_ids.len().max(1));
+    alt_divisions.sort_by_key(|id| numeric(id));
+    let division_tremulant = |division: &str| -> Option<String> {
         let position = alt_divisions.iter().position(|d| d == division)?;
         tremulant_ids.get(position).cloned()
     };
@@ -618,10 +623,12 @@ fn build_console(
             }
         }
     }
-    // Tremulants shown with a division: those its ranks respond to.
+    // Tremulants shown with a division: those a good part of its stops
+    // respond to (a single name-matched stray does not count).
     for division in &mut organ.divisions {
-        let mut ids: Vec<String> = Vec::new();
+        let mut counts: HashMap<String, usize> = HashMap::new();
         for &si in &division.stop_indices {
+            let mut ids: Vec<String> = Vec::new();
             for link in organ.stops[si].effective_links() {
                 if let Some(alt) = &link.alt {
                     ids.push(alt.tremulant_id.clone());
@@ -635,9 +642,19 @@ fn build_console(
                     ids.extend(group.tremulant_ids.iter().cloned());
                 }
             }
+            ids.sort();
+            ids.dedup();
+            for id in ids {
+                *counts.entry(id).or_default() += 1;
+            }
         }
+        let stop_count = division.stop_indices.len();
+        let mut ids: Vec<String> = counts
+            .into_iter()
+            .filter(|(_, count)| count * 4 >= stop_count)
+            .map(|(id, _)| id)
+            .collect();
         ids.sort_by_key(|id| numeric(id));
-        ids.dedup();
         division.tremulant_ids = ids;
     }
 
@@ -1359,11 +1376,56 @@ fn load_hauptwerk_with_cache(
 
     // Sort the ranks into perspectives, so that samples of perspectives the
     // user has not enabled are neither converted nor loaded.
-    let plan = plan_perspectives(
+    // Ranks that have pipes in the definition, whether or not their samples
+    // get loaded. Matching stops to ranks must not depend on what is loaded.
+    let ranks_with_pipes: HashSet<&str> = xml_pipes.iter().map(|p| p.rank_id.as_str()).collect();
+
+    // Until now a stop played the rank its table entry (or, without one, its
+    // own id) points to. The perspective most stops get that way stays the
+    // default one.
+    let mut legacy_tags: HashMap<String, usize> = HashMap::new();
+    for xs in &xml_stops {
+        // Same preference as the choice among several ranks further down.
+        let legacy_score = |id: &&String| -> i32 {
+            let n = ranks_map
+                .get(*id)
+                .map(|r| r.name.to_lowercase())
+                .unwrap_or_default();
+            let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+            let mut score = 0;
+            if has(&["front", "direct", "main", "dry"]) {
+                score += 100;
+            }
+            if has(&["rear", "diffuse", "surround", "wet"]) {
+                score -= 100;
+            }
+            if n.contains("trem") {
+                score -= 20;
+            }
+            score
+        };
+        let rank = stop_to_ranks_map
+            .get(&xs.id)
+            .and_then(|ids| {
+                // `max_by_key` keeps the last of equals; the old sort kept the first.
+                ids.iter().rev().max_by_key(legacy_score)
+            })
+            .or(Some(&xs.id))
+            .and_then(|id| ranks_map.get(id));
+        if let Some((Some(tag), _)) = rank.map(|r| perspective_tag(&r.name)) {
+            *legacy_tags.entry(tag).or_default() += 1;
+        }
+    }
+    let legacy_primary = legacy_tags
+        .iter()
+        .max_by_key(|(tag, count)| (**count, std::cmp::Reverse(tag.to_string())))
+        .map(|(tag, _)| tag.clone());
+    let plan = plan_perspectives_preferring(
         ranks_map
             .values()
             .map(|r| (r.id_str.as_str(), r.name.as_str())),
         perspectives,
+        legacy_primary.as_deref(),
     );
     for rank in ranks_map.values_mut() {
         rank.perspective = plan.perspective_of(&rank.id_str);
@@ -1712,10 +1774,7 @@ fn load_hauptwerk_with_cache(
         }
 
         let has_pipes = rank_ids.iter().any(|rid| {
-            ranks_map
-                .get(rid)
-                .map(|r| !r.pipes.is_empty())
-                .unwrap_or(false)
+            ranks_with_pipes.contains(rid.as_str())
         });
 
         if rank_ids.is_empty() || !has_pipes {
@@ -1727,7 +1786,7 @@ fn load_hauptwerk_with_cache(
             let mut min_distance = i32::MAX;
 
             for rank in ranks_map.values() {
-                if rank.pipes.is_empty() {
+                if !ranks_with_pipes.contains(rank.id_str.as_str()) {
                     continue;
                 }
 
@@ -1815,9 +1874,9 @@ fn load_hauptwerk_with_cache(
                     if n.contains("trem") {
                         score -= 20;
                     }
-                    // A rank of a perspective that is not loaded cannot sound.
-                    if r.pipes.is_empty() {
-                        score -= 1000;
+                    // Among otherwise equal ranks, take the default perspective.
+                    if plan.perspective_of(id) != 0 {
+                        score -= 10;
                     }
 
                     score

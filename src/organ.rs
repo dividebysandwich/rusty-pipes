@@ -1335,6 +1335,17 @@ pub fn plan_perspectives<'a>(
     ranks: impl Iterator<Item = (&'a str, &'a str)>,
     selection: &PerspectiveSelection,
 ) -> PerspectivePlan {
+    plan_perspectives_preferring(ranks, selection, None)
+}
+
+/// Like [`plan_perspectives`], but `preferred_primary` (a perspective tag)
+/// becomes the primary perspective when the organ has it. Loaders use this
+/// to keep the perspective an organ has always been played with.
+pub fn plan_perspectives_preferring<'a>(
+    ranks: impl Iterator<Item = (&'a str, &'a str)>,
+    selection: &PerspectiveSelection,
+    preferred_primary: Option<&str>,
+) -> PerspectivePlan {
     let mut tags: Vec<String> = Vec::new();
     let mut tagged: Vec<(String, Option<String>)> = Vec::new();
     let mut tremmed_ranks = HashSet::new();
@@ -1357,11 +1368,14 @@ pub fn plan_perspectives<'a>(
         };
     }
     // Primary first, then by name for a stable order.
-    tags.sort_by(|a, b| {
-        perspective_priority(b)
-            .cmp(&perspective_priority(a))
-            .then(a.cmp(b))
-    });
+    let priority = |tag: &str| {
+        if preferred_primary == Some(tag) {
+            i32::MAX
+        } else {
+            perspective_priority(tag)
+        }
+    };
+    tags.sort_by(|a, b| priority(b).cmp(&priority(a)).then(a.cmp(b)));
     let enabled = selection.resolve(&tags, 0);
     let mut rank_perspective = HashMap::new();
     for (id, tag) in tagged {
@@ -1454,6 +1468,16 @@ mod console_model_tests {
         let sel = PerspectiveSelection::Named(vec!["nowhere".into()]);
         let plan = plan_perspectives(ranks.iter().copied(), &sel);
         assert!(plan.perspectives[0].loaded);
+
+        // A loader can name the perspective that must stay the default.
+        let plan = plan_perspectives_preferring(
+            ranks.iter().copied(),
+            &PerspectiveSelection::Primary,
+            Some("close"),
+        );
+        let names: Vec<&str> = plan.perspectives.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["close", "front", "rear"]);
+        assert!(plan.is_loaded("1") && !plan.is_loaded("2"));
 
         // One tag only: no perspectives at all.
         let plan = plan_perspectives(
