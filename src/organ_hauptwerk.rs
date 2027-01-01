@@ -5,7 +5,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use rust_i18n::t;
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, canonicalize};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use crate::organ::{
     StopRankLink, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
 };
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
+use crate::organ_pallets::{Link, Pallets, split_by_key};
 use crate::wav_converter;
 
 // XML Helper Definitions
@@ -77,6 +78,8 @@ struct XmlStop {
     division_id: String,
     #[serde(rename = "ControllingSwitchID", default)]
     controlling_switch: Option<String>,
+    #[serde(rename = "Hint_PrimaryAssociatedRankID", default)]
+    main_rank: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Default, Clone)]
@@ -115,6 +118,9 @@ struct XmlPipe {
     rank_id: String,
     #[serde(rename = "NormalMIDINoteNumber", default = "default_u8")]
     midi_note: u8,
+    /// Opens the pipe
+    #[serde(rename = "ControllingPalletSwitchID", default)]
+    pallet_switch: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -350,6 +356,7 @@ const CONSOLE_OBJECT_TYPES: &[&str] = &[
     "Combination",
     "CombinationElement",
     "SwitchLinkage",
+    "DivisionInput",
     // The graphical console
     "Switch",
     "DisplayPage",
@@ -497,6 +504,185 @@ fn sibling_links(
 
 pub(crate) fn numeric(id: &str) -> u32 {
     id.parse().unwrap_or(u32::MAX)
+}
+
+/// Stops that only make the sound of the action, or have no name.
+fn is_noise_stop(name: &str) -> bool {
+    name.contains("Key action") || name.contains("noise") || name.is_empty()
+}
+
+/// Finds the pipes of each stop through the switches that open them. Some sets
+/// have no stop-rank table, so their stops, keys and pipes are only connected
+/// by switches. Returns nothing if no pipe is reached that way.
+fn trace_links(
+    stops: &[XmlStop],
+    pipes: &[XmlPipe],
+    extras: &HashMap<String, Vec<Fields>>,
+    ranks: &HashMap<String, Rank>,
+    plan: &crate::organ::PerspectivePlan,
+) -> HashMap<String, Vec<StopRankLink>> {
+    let list = |name: &str| extras.get(name).map(Vec::as_slice).unwrap_or_default();
+    let is_off = |fields: &Fields, name: &str| field(fields, name) == Some("N");
+
+    let always_on: HashSet<&str> = list("Switch")
+        .iter()
+        .filter(|s| field(s, "DefaultToEngaged") == Some("Y"))
+        .filter_map(|s| field(s, "SwitchID"))
+        .collect();
+    let mut pallets = Pallets::default();
+    for l in list("SwitchLinkage") {
+        let (Some(source), Some(dest)) = (field(l, "SourceSwitchID"), field(l, "DestSwitchID"))
+        else {
+            continue;
+        };
+        if !matches!(field(l, "EngageLinkActionCode"), None | Some("1")) {
+            continue;
+        }
+        let condition = field(l, "ConditionSwitchID");
+        let source_is_off = is_off(l, "SourceSwitchLinkIfEngaged");
+        let condition_is_off = is_off(l, "ConditionSwitchLinkIfEngaged");
+        // A source that has to be off is off, unless it is on by default
+        if source_is_off && always_on.contains(source) {
+            continue;
+        }
+        // A condition that has to be off always counts as met. Some pipes are
+        // only reached that way, for example while "pipe delays" are off.
+        pallets.links.entry(dest).or_default().push(Link {
+            source: (!source_is_off).then_some(source),
+            condition: condition.filter(|_| !condition_is_off),
+        });
+    }
+    for stop in stops.iter().filter(|stop| !is_noise_stop(&stop.name)) {
+        if let Some(switch) = stop.controlling_switch.as_deref().filter(|s| !s.is_empty()) {
+            let of_switch = pallets.stops.entry(switch).or_default();
+            of_switch.push((&stop.id, &stop.division_id));
+        }
+    }
+    for input in list("DivisionInput") {
+        if let (Some(switch), Some(division), Some(note)) = (
+            field(input, "SwitchID"),
+            field(input, "DivisionID"),
+            field_num::<u8>(input, "NormalMIDINoteNumber"),
+        ) {
+            pallets
+                .keys
+                .entry(switch)
+                .or_default()
+                .push((division, note));
+        }
+    }
+    pallets.always_on = always_on;
+
+    // (key, pipe) notes per stop and rank
+    let mut search = pallets.search();
+    let mut played: HashMap<&str, HashMap<&str, Vec<(u8, u8)>>> = HashMap::new();
+    for pipe in pipes {
+        let Some(pallet) = pipe.pallet_switch.as_deref().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        for (stop, key) in search.find_players(pallet) {
+            let of_stop = played.entry(stop).or_default();
+            let notes = of_stop.entry(&pipe.rank_id).or_default();
+            notes.push((key, pipe.midi_note));
+        }
+    }
+    if played.is_empty() {
+        return HashMap::new();
+    }
+
+    // Stops can borrow pipes, so a rank belongs to the division that plays most of it
+    let mut home_of_rank: HashMap<&str, (usize, &str)> = HashMap::new();
+    for stop in stops {
+        for (rank, notes) in played.get(stop.id.as_str()).into_iter().flatten() {
+            let home = home_of_rank.entry(rank).or_default();
+            if notes.len() > home.0 {
+                *home = (notes.len(), &stop.division_id);
+            }
+        }
+    }
+
+    let mut links_of_stop = HashMap::new();
+    for stop in stops {
+        let Some(of_stop) = played.get(stop.id.as_str()) else {
+            continue;
+        };
+        let main_rank = stop.main_rank.as_deref().unwrap_or("");
+        let mut rank_ids: Vec<&str> = of_stop.keys().copied().collect();
+        rank_ids.retain(|id| ranks.contains_key(*id));
+        // Ranks recorded with the tremulant are alternates, unless there is nothing else
+        if rank_ids.iter().any(|id| !plan.tremmed_ranks.contains(*id)) {
+            rank_ids.retain(|id| !plan.tremmed_ranks.contains(*id));
+        }
+        rank_ids.sort_by_key(|id| (*id != main_rank, numeric(id)));
+        // Ranks of the same name and perspective are other recordings of the
+        // same pipes, so they only fill in for keys that have none yet.
+        let mut covered: HashMap<(usize, String), HashSet<u8>> = HashMap::new();
+        let mut links = Vec::new();
+        for id in rank_ids {
+            let recorded = (plan.perspective_of(id), rank_base_name(&ranks[id].name));
+            let covered = covered.entry(recorded).or_default();
+            let mut notes = of_stop[id].clone();
+            notes.retain(|(key, _)| !covered.contains(key));
+            covered.extend(notes.iter().map(|(key, _)| *key));
+            for of_key in split_by_key(&notes) {
+                links.extend(links_to_rank(id, &of_key));
+            }
+        }
+        for link in &mut links {
+            let (_, division_id) = home_of_rank[link.rank_id.as_str()];
+            link.alt = find_tremmed_rank(&link.rank_id, ranks, plan, division_id);
+        }
+        links_of_stop.insert(stop.id.clone(), links);
+    }
+    links_of_stop
+}
+
+/// One link for each run of keys that play the rank with the same offset.
+fn links_to_rank(rank_id: &str, pipe_of_key: &BTreeMap<u8, u8>) -> Vec<StopRankLink> {
+    let mut links: Vec<StopRankLink> = Vec::new();
+    for (&key, &pipe) in pipe_of_key {
+        let note_offset = pipe as i16 - key as i16;
+        match links.last_mut() {
+            Some(last)
+                if last.note_offset == note_offset && last.first_note + last.key_count == key =>
+            {
+                last.key_count += 1;
+            }
+            _ => links.push(StopRankLink {
+                note_offset,
+                first_note: key,
+                key_count: 1,
+                ..StopRankLink::simple(rank_id)
+            }),
+        }
+    }
+    links
+}
+
+/// The rank of the same name and perspective that was recorded with the
+/// tremulant running. One of the same division comes first.
+fn find_tremmed_rank(
+    rank_id: &str,
+    ranks: &HashMap<String, Rank>,
+    plan: &crate::organ::PerspectivePlan,
+    division_id: &str,
+) -> Option<AltRank> {
+    let normal = ranks.get(rank_id)?;
+    let base = rank_base_name(&normal.name);
+    let tremmed = plan.tremmed_ranks.iter().filter_map(|id| ranks.get(id));
+    let same = tremmed.filter(|rank| {
+        rank.id_str != rank_id
+            && plan.perspective_of(&rank.id_str) == plan.perspective_of(rank_id)
+            && rank_base_name(&rank.name) == base
+    });
+    let best = same.min_by_key(|rank| {
+        let other_division = rank.division_id != normal.division_id;
+        (other_division, numeric(&rank.id_str))
+    })?;
+    Some(AltRank {
+        rank_id: best.id_str.clone(),
+        tremulant_id: format!("division:{}", division_id),
+    })
 }
 
 /// Builds manuals, divisions, couplers, tremulants, enclosures and
@@ -1131,6 +1317,7 @@ fn load_hauptwerk_with_cache(
                                         name: obj.b.unwrap_or_default(),
                                         division_id: obj.c.unwrap_or_default(),
                                         controlling_switch: None,
+                                        main_rank: None,
                                     }),
                                     "Rank" => xml_ranks.push(XmlRank {
                                         id: obj.a.unwrap_or_default(),
@@ -1155,6 +1342,7 @@ fn load_hauptwerk_with_cache(
                                             .unwrap_or("0")
                                             .parse()
                                             .unwrap_or(0),
+                                        pallet_switch: None,
                                     }),
                                     "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                         id: obj.a.unwrap_or_default(),
@@ -1252,6 +1440,7 @@ fn load_hauptwerk_with_cache(
                                     name: obj.b.unwrap_or_default(),
                                     division_id: obj.c.unwrap_or_default(),
                                     controlling_switch: None,
+                                    main_rank: None,
                                 }),
                                 "Rank" => xml_ranks.push(XmlRank {
                                     id: obj.a.unwrap_or_default(),
@@ -1271,6 +1460,7 @@ fn load_hauptwerk_with_cache(
                                     id: obj.a.unwrap_or_default(),
                                     rank_id: obj.b.unwrap_or_default(),
                                     midi_note: obj.d.as_deref().unwrap_or("0").parse().unwrap_or(0),
+                                    pallet_switch: None,
                                 }),
                                 "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                     id: obj.a.unwrap_or_default(),
@@ -1780,11 +1970,19 @@ fn load_hauptwerk_with_cache(
             .unwrap_or(999999)
     };
 
+    // A stop can still be silent then, but nothing has to be guessed.
+    let traced_links = if stop_to_ranks_map.is_empty() {
+        trace_links(&xml_stops, &xml_pipes, &extras, &ranks_map, &plan)
+    } else {
+        HashMap::new()
+    };
+    let is_traced = !traced_links.is_empty();
+
     // Per stop id: (division id, controlling switch id), for the console model.
     let mut stop_meta: HashMap<String, (String, Option<String>)> = HashMap::new();
 
     for xs in xml_stops {
-        if xs.name.contains("Key action") || xs.name.contains("noise") || xs.name.is_empty() {
+        if is_noise_stop(&xs.name) {
             stops_filtered += 1;
             continue;
         }
@@ -1799,7 +1997,18 @@ fn load_hauptwerk_with_cache(
         let mut rank_ids = stop_to_ranks_map.get(&xs.id).cloned().unwrap_or_default();
         let mut linkage_method = "Explicit".to_string();
 
-        if rank_ids.is_empty() && ranks_map.contains_key(&xs.id) {
+        if is_traced {
+            let links = traced_links
+                .get(&xs.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            for link in links {
+                if plan.perspective_of(&link.rank_id) == 0 && !rank_ids.contains(&link.rank_id) {
+                    rank_ids.push(link.rank_id.clone());
+                }
+            }
+            linkage_method = "Switches".to_string();
+        } else if rank_ids.is_empty() && ranks_map.contains_key(&xs.id) {
             rank_ids.push(xs.id.clone());
             linkage_method = "ID Match".to_string();
         }
@@ -1808,7 +2017,7 @@ fn load_hauptwerk_with_cache(
             ranks_with_pipes.contains(rid.as_str())
         });
 
-        if rank_ids.is_empty() || !has_pipes {
+        if !is_traced && (rank_ids.is_empty() || !has_pipes) {
             let (stop_words, stop_pitches) = tokenize(&xs.name);
             let stop_id_num = parse_id(&xs.id);
 
@@ -1879,7 +2088,7 @@ fn load_hauptwerk_with_cache(
             }
         }
 
-        if rank_ids.len() > 1 {
+        if !is_traced && rank_ids.len() > 1 {
             rank_ids.sort_by(|a_id, b_id| {
                 let get_score = |id: &str| -> i32 {
                     let Some(r) = ranks_map.get(id) else {
@@ -1963,6 +2172,7 @@ fn load_hauptwerk_with_cache(
 
         let links = match stop_rank_rows.get(&xs.id) {
             Some(rows) => explicit_links(rows),
+            None if is_traced => traced_links.get(&xs.id).cloned().unwrap_or_default(),
             None => sibling_links(&rank_ids, &ranks_map, &plan, &xs.division_id),
         };
 
@@ -2163,6 +2373,67 @@ mod tests {
             organ.ranks["2"].pipes[&60].attack_sample_path,
             pkg.join("hw/front.wav")
         );
+    }
+
+    /// Without a stop-rank table, and with names that point to the wrong ranks.
+    fn without_stop_ranks() -> String {
+        let cut = |xml: &str, from: &str| {
+            let start = xml.find(from).unwrap();
+            let end = start + xml[start..].find("</ObjectList>").unwrap() + "</ObjectList>\n".len();
+            format!("{}{}", &xml[..start], &xml[end..])
+        };
+        let mut xml = cut(VERBOSE, "<ObjectList ObjectType=\"StopRank\">");
+        for (id, switch) in [(1, "s1"), (2, "s2")] {
+            let id = format!("<StopID>{id}</StopID>");
+            let with_switch = format!("{id}<ControllingSwitchID>{switch}</ControllingSwitchID>");
+            xml = xml.replacen(&id, &with_switch, 1);
+        }
+        for pipe in [101, 102, 201, 301] {
+            let id = format!("<Pipe_SoundEngine01><PipeID>{pipe}</PipeID>");
+            let pallet = format!("<ControllingPalletSwitchID>p{pipe}</ControllingPalletSwitchID>");
+            xml = xml.replacen(&id, &format!("{id}{pallet}"), 1);
+        }
+        let key = |division: u8, note: u8| {
+            format!(
+                "<DivisionInput><DivisionID>{division}</DivisionID><SwitchID>k{division}-{note}</SwitchID>\
+                 <NormalMIDINoteNumber>{note}</NormalMIDINoteNumber></DivisionInput>"
+            )
+        };
+        let link = |key: &str, stop: &str, pipe: u16| {
+            format!(
+                "<SwitchLinkage><SourceSwitchID>{key}</SourceSwitchID><DestSwitchID>p{pipe}</DestSwitchID>\
+                 <ConditionSwitchID>{stop}</ConditionSwitchID></SwitchLinkage>"
+            )
+        };
+        let keys = [key(1, 36), key(1, 37), key(2, 60), key(2, 48)].concat();
+        let links = [
+            // The pedal stop plays the pipe of the other rank an octave up
+            link("k1-36", "s1", 201),
+            link("k1-37", "s1", 102),
+            link("k2-60", "s2", 201),
+            link("k2-60", "s2", 301),
+        ]
+        .concat();
+        let lists = format!(
+            "<ObjectList ObjectType=\"DivisionInput\">{keys}</ObjectList>\n\
+             <ObjectList ObjectType=\"SwitchLinkage\">{links}</ObjectList>\n</Hauptwerk>"
+        );
+        xml.replace("</Hauptwerk>", &lists)
+    }
+
+    #[test]
+    fn follows_switches_without_a_stop_rank_table() {
+        let (_dir, organ) = setup(&without_stop_ranks());
+        let links = |stop: usize| -> Vec<(&str, u8, u8, i16)> {
+            let links = organ.stops[stop].links.iter();
+            links
+                .map(|l| (&*l.rank_id, l.first_note, l.key_count, l.note_offset))
+                .collect()
+        };
+        assert_eq!(links(0), [("1", 37, 1, 0), ("2", 36, 1, 24)]);
+        // Both perspectives
+        assert_eq!(links(1), [("2", 60, 1, 0), ("3", 60, 1, 0)]);
+        assert_eq!(organ.stops[1].rank_ids, ["2"]);
     }
 
     #[test]
