@@ -340,8 +340,13 @@ impl ConsoleState {
                 switches: settings.switches.clone(),
             };
             let switches = saved.find_switches(organ, &state.engaged_switches);
-            state.restore_switches(organ, switches);
-            if !state.has_saved_switches {
+            if organ.switch_network.is_some() && !state.has_saved_switches {
+                // An older version saved what was drawn: the knobs are turned again
+                state.turn_switches(organ, &switches);
+            } else {
+                state.restore_switches(organ, switches);
+            }
+            if !state.has_saved_switches && organ.switch_network.is_none() {
                 // What was on also needs the switches that older versions ignored
                 let stops = organ
                     .stops

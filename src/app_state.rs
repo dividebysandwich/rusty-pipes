@@ -1980,7 +1980,8 @@ impl AppState {
                 return Ok(());
             };
             let registration = self.registration_from_saved(&saved);
-            self.apply_registration(&registration, true, audio_tx);
+            // One from an older version only tells which knobs were drawn
+            self.apply_registration(&registration, saved.switches.is_some(), audio_tx);
             self.last_recalled_preset_name = format!("F{}: {}", slot + 1, preset.name);
             self.last_recalled_preset_slot = Some(slot + 1);
             self.add_midi_log(format!("Recalled preset F{}", slot + 1));

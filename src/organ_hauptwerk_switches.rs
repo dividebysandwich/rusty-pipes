@@ -996,6 +996,15 @@ mod tests {
         let restored = ConsoleState::new(&organ, &settings);
         assert_eq!(restored.engaged_switches, console.engaged_switches);
         assert!(restored.engaged_stops.contains(&0));
+
+        // An older version only saved the stops that were drawn
+        let old = ConsoleSettings {
+            engaged_stops: vec![organ.stops[0].id_str.clone()],
+            ..Default::default()
+        };
+        let restored = ConsoleState::new(&organ, &old);
+        assert!(restored.engaged_stops.contains(&0));
+        assert!(restored.engaged_switches.is_superset(&BTreeSet::from([0, 1, 2])));
     }
 }
 
