@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Načteno z diskové cache"
   progress_load_transients: "Přednačtení tranzientů"
   progress_load_ram: "Načítání samplů do RAM"
+  progress_compress: "Komprese samplů"
   progress_parse_ini: "Parsování GrandOrgue INI"
   progress_parse_xml: "Parsování XML"
   progress_assemble_organ: "Sestavování varhan"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Počet audio snímků na buffer. Vyšší hodnoty snižují výpadky, ale zvyšují latenci."
   tooltip_preload: "Maximální RAM pro přednačítání vzorků (v GB). Vyšší hodnoty poskytují disku více času na streamování zbývajících dat, ale spotřebují více RAM. Tuto hodnotu zvyšte, pokud máte pomalejší SSD."
   tooltip_precache: "Povolte toto pro kompletní načtení všech samplů do RAM místo streamování z disku."
+  tooltip_compress: "Uchovává přednačtené samply v RAM komprimované. Potřebuje mnohem méně paměti a zvuk se nezmění. První spuštění trvá déle, protože se samply musí zkomprimovat."
   tooltip_convert: "Povolte toto pro konverzi všech samplů na 16 bitů (úspora RAM)."
   tooltip_tuning: "Použít původní ladění samplů."
   
   chk_precache: "Přednačíst samply do RAM"
+  chk_compress: "Bezeztrátová komprese"
   chk_convert: "Konvertovat na 16 bitů"
   chk_tuning: "Použít původní ladění"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Audio buffer:     %{val} snímků"
   fmt_preload:     "Max. RAM vzorků:  %{val} GB"
   fmt_precache:    "RAM Cache:        %{val}"
+  fmt_compress:    "Komprese:         %{val}"
   fmt_convert:     "Konv. na 16-bit:  %{val}"
   fmt_tuning:      "Původní ladění:   %{val}"
   fmt_lcd_config:  "Konfigurace LCD: %{count} displejů"

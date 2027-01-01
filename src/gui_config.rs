@@ -607,6 +607,17 @@ impl App for ConfigApp {
                                     t!("config.chk_precache"),
                                 )
                                 .on_hover_text(t!("config.tooltip_precache"));
+                                ui.indent("compress_precache", |ui| {
+                                    ui.add_enabled(
+                                        state.settings.precache,
+                                        egui::Checkbox::new(
+                                            &mut state.settings.compress_precache,
+                                            t!("config.chk_compress"),
+                                        ),
+                                    )
+                                    .on_hover_text(t!("config.tooltip_compress"))
+                                    .on_disabled_hover_text(t!("config.tooltip_compress"));
+                                });
                                 ui.checkbox(
                                     &mut state.settings.convert_to_16bit,
                                     t!("config.chk_convert"),
@@ -710,6 +721,7 @@ pub fn build_runtime_config(state: &ConfigState) -> RuntimeConfig {
         audio_buffer_frames: state.settings.audio_buffer_frames,
         max_ram_gb: state.settings.max_ram_gb,
         precache: state.settings.precache,
+        compress_precache: state.settings.compress_precache,
         convert_to_16bit: state.settings.convert_to_16bit,
         original_tuning: state.settings.original_tuning,
         midi_file: state.midi_file.clone(),

@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Ŝarĝita de diska kaŝmemoro"
   progress_load_transients: "Antaŭŝarĝante transirojn"
   progress_load_ram: "Ŝarĝante specimenojn al RAM"
+  progress_compress: "Densigante specimenojn"
   progress_parse_ini: "Analizante GrandOrgue INI"
   progress_parse_xml: "Analizante XML"
   progress_assemble_organ: "Muntante orgenon"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Nombro de aŭd-kadroj por bufro. Pli altaj valoroj reduktas problemojn sed pliigas latentecon."
   tooltip_preload: "Maksimuma RAM por antaŭŝargi specimenojn (en GB). Pli altaj valoroj donas al via disko pli da tempo por elsendi la ceterajn specimenajn datumojn, sed tio ankaŭ uzas pli da RAM. Pliigu ĉi tiun valoron se vi havas pli malrapidan SSD."
   tooltip_precache: "Ebligu ĉi tion por plene ŝarĝi ĉiujn specimenojn en RAM anstataŭ elsendi ilin de disko."
+  tooltip_compress: "Tenas la antaŭkaŝmemoritajn specimenojn densigitaj en RAM. Tio bezonas multe malpli da memoro kaj ne ŝanĝas la sonon. La unua lanĉo daŭras pli longe, ĉar la specimenoj devas esti densigitaj."
   tooltip_convert: "Ebligu ĉi tion por konverti ĉiujn specimenojn al 16-bita (ŝparas RAM)."
   tooltip_tuning: "Uzu la originalan agordon de la specimenoj."
   
   chk_precache: "Antaŭ-kaŝmemori Specimenojn"
+  chk_compress: "Senperda densigo"
   chk_convert: "Konverti al 16-bita"
   chk_tuning: "Uzi Originalan Agordon"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Aŭd-Bufro:        %{val} kadroj"
   fmt_preload:     "Maks. spec. RAM:  %{val} GB"
   fmt_precache:    "Antaŭ-kaŝmemoro:  %{val}"
+  fmt_compress:    "Densigo:          %{val}"
   fmt_convert:     "Konv. al 16-bita: %{val}"
   fmt_tuning:      "Orig. Agordo:     %{val}"
   fmt_lcd_config:  "Agordo de LCD: %{count} ekranoj"

@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Ladattu levyvälimuistista"
   progress_load_transients: "Transienttien esilataus"
   progress_load_ram: "Ladataan sampleja RAM-muistiin"
+  progress_compress: "Pakataan sampleja"
   progress_parse_ini: "Jäsennellään GrandOrgue INI"
   progress_parse_xml: "Jäsennellään XML"
   progress_assemble_organ: "Kootaan urkuja"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Äänikehysten määrä puskuria kohden. Korkeammat arvot vähentävät pätkimistä mutta lisäävät viivettä."
   tooltip_preload: "RAM-muistin enimmäismäärä näytteiden esilataukseen (GB). Suuremmat arvot antavat levylle enemmän aikaa suoratoistaa loput näytetiedot, mutta tämä vie myös enemmän RAM-muistia. Suurenna arvoa, jos sinulla on hitaampi SSD."
   tooltip_precache: "Ota tämä käyttöön ladataksesi kaikki samplet kokonaan RAM-muistiin levyltä suoratoiston sijaan."
+  tooltip_compress: "Pitää välimuistiin ladatut samplet pakattuina RAM-muistissa. Tämä vaatii paljon vähemmän muistia eikä muuta ääntä. Ensimmäinen käynnistys kestää kauemmin, koska samplet täytyy pakata."
   tooltip_convert: "Ota tämä käyttöön muuntaaksesi kaikki samplet 16-bittisiksi (säästää RAM-muistia)."
   tooltip_tuning: "Käytä samplejen alkuperäistä viritystä."
   
   chk_precache: "Välimuistita samplet RAMiin"
+  chk_compress: "Häviötön pakkaus"
   chk_convert: "Muunna 16-bittiseksi"
   chk_tuning: "Käytä alkuperäistä viritystä"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Äänipuskuri:      %{val} kehystä"
   fmt_preload:     "Näytteiden RAM:   %{val} GB"
   fmt_precache:    "Välimuisti RAM:   %{val}"
+  fmt_compress:    "Pakkaus:          %{val}"
   fmt_convert:     "Muunna 16-bit:    %{val}"
   fmt_tuning:      "Orig. viritys:    %{val}"
   fmt_lcd_config:  "LCD-asetukset: %{count} näyttöä"

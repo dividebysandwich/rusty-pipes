@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Oneratum ex celis disci"
   progress_load_transients: "Prae-oneratio transientium"
   progress_load_ram: "Oneratio exemplorum in RAM"
+  progress_compress: "Compressio exemplorum"
   progress_parse_ini: "Analysis GrandOrgue INI"
   progress_parse_xml: "Analysis XML"
   progress_assemble_organ: "Compaginatio organi"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Numerus frameorum auditionis per buffer. Altiores valores singultus minuunt sed latentiam augent."
   tooltip_preload: "RAM maxima ad exempla praeponenda (in GB). Pretia altiora disco tuo plus temporis dant ad cetera data exemplorum fluenda, sed hoc etiam plus RAM utitur. Auge hoc pretium si SSD tardiorem habes."
   tooltip_precache: "Habilita hoc ad omnia exempla plene in RAM oneranda, non de disco fluminea."
+  tooltip_compress: "Exempla praeonerata in RAM compressa tenet. Multo minus memoriae requirit neque sonum mutat. Primum initium diutius durat, quia exempla comprimenda sunt."
   tooltip_convert: "Habilita hoc ad omnia exempla in 16-bit convertenda (parcimonia RAM)."
   tooltip_tuning: "Utere temperatura originali exemplorum."
   
   chk_precache: "Prae-cache Exempla"
+  chk_compress: "Compressio sine iactura"
   chk_convert: "Convertere ad 16-bit"
   chk_tuning: "Utere Temperatura Originali"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Buffer Audit:     %{val} framea"
   fmt_preload:     "RAM Max. Exemplis:%{val} GB"
   fmt_precache:    "Prae-cache:       %{val}"
+  fmt_compress:    "Compressio:       %{val}"
   fmt_convert:     "Conv. ad 16-bit:  %{val}"
   fmt_tuning:      "Temp. Originalis: %{val}"
   fmt_lcd_config:  "Configuratio LCD: %{count} ostenta"

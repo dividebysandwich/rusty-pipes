@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Caricato da cache disco"
   progress_load_transients: "Precaricamento transitori"
   progress_load_ram: "Caricamento campioni in RAM"
+  progress_compress: "Compressione campioni"
   progress_parse_ini: "Analisi GrandOrgue INI"
   progress_parse_xml: "Analisi XML"
   progress_assemble_organ: "Assemblaggio organo"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Numero di frame audio per buffer. Valori più alti riducono i glitch ma aumentano la latenza."
   tooltip_preload: "RAM massima per il pre-caricamento dei campioni (in GB). Valori più alti danno al disco più tempo per lo streaming dei dati rimanenti, ma usano anche più RAM. Aumenta questo valore se hai un SSD più lento."
   tooltip_precache: "Abilita per caricare completamente tutti i campioni nella RAM."
+  tooltip_compress: "Mantiene compressi nella RAM i campioni precaricati. Richiede molta meno memoria e non cambia il suono. Il primo avvio richiede più tempo perché i campioni devono essere compressi."
   tooltip_convert: "Abilita per convertire tutti i campioni a 16-bit (risparmio RAM)."
   tooltip_tuning: "Usa l'accordatura originale dei campioni."
   
   chk_precache: "Pre-cache Campioni"
+  chk_compress: "Compressione senza perdita"
   chk_convert: "Converti a 16-bit"
   chk_tuning: "Usa Accordatura Originale"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Buffer Audio:     %{val} frame"
   fmt_preload:     "RAM max campioni: %{val} GB"
   fmt_precache:    "Pre-cache:        %{val}"
+  fmt_compress:    "Compressione:     %{val}"
   fmt_convert:     "Conv. 16-bit:     %{val}"
   fmt_tuning:      "Accordo Orig.:    %{val}"
   fmt_lcd_config:  "Configurazione LCD: %{count} display"

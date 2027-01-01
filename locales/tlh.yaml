@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "polwI'vo' lI'"
   progress_load_transients: "nom wab lI'"
   progress_load_ram: "RAMDaq lI'"
+  progress_compress: "wabmey machchoHmoHtaH"
   progress_parse_ini: "GrandOrgue INI yaj"
   progress_parse_xml: "XML yaj"
   progress_assemble_organ: "'o'rghan chen"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Buffer wa'."
   tooltip_preload: "wabmey nI'be' lu'meH DeS 'a' (GB). tInchugh mI'vam, 'epIl naQ Data'e' ngeD, 'ach DeS lo'bej. nombe'chugh SSD, mI'vam yItInmoH."
   tooltip_precache: "RAMDaq lI' Hoch."
+  tooltip_compress: "RAMDaq wabmey machchoHmoH. Qoylu'DI' choHbe' wab."
   tooltip_convert: "16-bit choH."
   tooltip_tuning: "'o'rghan prm."
   
   chk_precache: "RAMDaq lI'"
+  chk_compress: "wabmey machchoHmoH"
   chk_convert: "16-bit choH"
   chk_tuning: "prm lo'"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Buffer:          %{val} frames"
   fmt_preload:     "wabmey DeS 'a':  %{val} GB"
   fmt_precache:    "RAM lI':         %{val}"
+  fmt_compress:    "machchoHmoH:     %{val}"
   fmt_convert:     "16-bit choH:     %{val}"
   fmt_tuning:      "prm lo':         %{val}"
   fmt_lcd_config:  "LCD cher: %{count} HaStamey"

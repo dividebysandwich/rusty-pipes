@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Carregat de la memòria cau del disc"
   progress_load_transients: "Precarregant transitoris"
   progress_load_ram: "Carregant mostres a la RAM"
+  progress_compress: "Comprimint mostres"
   progress_parse_ini: "Analitzant GrandOrgue INI"
   progress_parse_xml: "Analitzant XML"
   progress_assemble_organ: "Muntant orgue"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Nombre de marcs d'àudio per búfer. Valors més alts redueixen talls però augmenten la latència."
   tooltip_preload: "RAM màxima per precarregar mostres (en GB). Valors més alts donen al disc més temps per transmetre la resta de dades, però això també utilitza més RAM. Augmenta aquest valor si tens un SSD més lent."
   tooltip_precache: "Activa això per carregar completament totes les mostres a la RAM en lloc de reproduir-les des del disc."
+  tooltip_compress: "Manté comprimides a la RAM les mostres precarregades. Necessita molta menys memòria i el so no canvia. El primer inici triga més perquè cal comprimir les mostres."
   tooltip_convert: "Activa això per convertir totes les mostres a 16 bits (estalvi de RAM)."
   tooltip_tuning: "Utilitza l'afinació original de les mostres."
   
   chk_precache: "Pre-caché de Mostres"
+  chk_compress: "Compressió sense pèrdua"
   chk_convert: "Convertir a 16-bit"
   chk_tuning: "Utilitzar Afinació Original"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Búfer Àudio:      %{val} marcs"
   fmt_preload:     "RAM màx. mostres: %{val} GB"
   fmt_precache:    "Pre-caché:        %{val}"
+  fmt_compress:    "Compressió:       %{val}"
   fmt_convert:     "Conv. 16-bit:     %{val}"
   fmt_tuning:      "Afinació Orig.:   %{val}"
   fmt_lcd_config:  "Configuració LCD: %{count} pantalles"

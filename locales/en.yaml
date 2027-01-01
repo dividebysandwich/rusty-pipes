@@ -76,6 +76,7 @@ gui:
   progress_cache_done: "Loaded from disk cache"
   progress_load_transients: "Pre-loading transients"
   progress_load_ram: "Loading samples into RAM"
+  progress_compress: "Compressing samples"
   progress_parse_ini: "Parsing GrandOrgue INI"
   progress_parse_xml: "Parsing XML"
   progress_assemble_organ: "Assembling organ"
@@ -159,11 +160,13 @@ config:
   tooltip_buffer: "Number of audio frames per buffer. Higher values can reduce audio glitches on slower systems, but also increase audio latency."
   tooltip_preload: "Maximum RAM to use for pre-loading samples (in GB). Higher values give your disk more time to stream the remaining sample data, but this also uses more RAM. Increase this value if you have a slower SSD."
   tooltip_precache: "Enable this to completely load all samples into RAM instead of streaming them from disk."
+  tooltip_compress: "Keeps pre-cached samples compressed in RAM. This needs much less memory and doesn't change the sound. The first start takes longer, because the samples have to be compressed."
   tooltip_convert: "Enable this to convert all samples to 16-bit depth for lower RAM usage and potentially better performance."
   tooltip_tuning: "Enable this to use the original tuning of the organ samples, as long as they are not off by more than 20 cents. Can help to preserve the original character of some organs."
   
   # Checkbox Labels
   chk_precache: "Pre-cache Samples"
+  chk_compress: "Lossless compression"
   chk_convert: "Convert to 16-bit"
   chk_tuning: "Use Original Tuning"
   
@@ -237,6 +240,7 @@ tui_config:
   fmt_buffer:      "Audio Buffer:     %{val} frames"
   fmt_preload:     "Max Sample RAM:   %{val} GB"
   fmt_precache:    "Pre-cache:        %{val}"
+  fmt_compress:    "Compression:      %{val}"
   fmt_convert:     "Convert to 16-bit:%{val}"
   fmt_tuning:      "Original Tuning:  %{val}"
   fmt_lcd_config:  "LCD Configuration: %{count} displays"

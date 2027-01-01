@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Załadowano z pamięci podręcznej"
   progress_load_transients: "Wstępne ładowanie transjentów"
   progress_load_ram: "Ładowanie próbek do RAM"
+  progress_compress: "Kompresowanie próbek"
   progress_parse_ini: "Analiza GrandOrgue INI"
   progress_parse_xml: "Analiza XML"
   progress_assemble_organ: "Składanie organów"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Liczba ramek audio na bufor. Większe wartości redukują zakłócenia, ale zwiększają opóźnienie."
   tooltip_preload: "Maksymalna ilość RAM do wstępnego ładowania próbek (w GB). Wyższe wartości dają dyskowi więcej czasu na strumieniowanie pozostałych danych, ale zużywają też więcej pamięci RAM. Zwiększ tę wartość, jeśli masz wolniejszy dysk SSD."
   tooltip_precache: "Włącz, aby całkowicie załadować wszystkie próbki do RAM zamiast strumieniowania z dysku."
+  tooltip_compress: "Przechowuje wstępnie załadowane próbki w RAM w postaci skompresowanej. Wymaga to znacznie mniej pamięci i nie zmienia dźwięku. Pierwsze uruchomienie trwa dłużej, ponieważ próbki trzeba skompresować."
   tooltip_convert: "Włącz, aby przekonwertować wszystkie próbki na 16-bit (oszczędność RAM)."
   tooltip_tuning: "Użyj oryginalnego strojenia próbek."
   
   chk_precache: "Pre-cache Próbek (RAM)"
+  chk_compress: "Kompresja bezstratna"
   chk_convert: "Konwertuj na 16-bit"
   chk_tuning: "Oryginalne Strojenie"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Bufor Audio:      %{val} ramek"
   fmt_preload:     "Maks. RAM próbek: %{val} GB"
   fmt_precache:    "Pre-cache RAM:    %{val}"
+  fmt_compress:    "Kompresja:        %{val}"
   fmt_convert:     "Konw. 16-bit:     %{val}"
   fmt_tuning:      "Oryg. Strojenie:  %{val}"
   fmt_lcd_config:  "Konfiguracja LCD: %{count} wyświetlaczy"

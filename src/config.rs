@@ -139,6 +139,9 @@ pub struct AppSettings {
     pub audio_buffer_frames: usize,
     pub max_ram_gb: f32,
     pub precache: bool,
+    /// Keep pre-cached samples in RAM as FLAC
+    #[serde(default)]
+    pub compress_precache: bool,
     pub convert_to_16bit: bool,
     pub original_tuning: bool,
     pub tui_mode: bool,
@@ -259,6 +262,7 @@ impl Default for AppSettings {
             audio_buffer_frames: 256,
             max_ram_gb: 8.0,
             precache: false,
+            compress_precache: false,
             convert_to_16bit: false,
             original_tuning: false,
             tui_mode: false, // Default to GUI
@@ -286,6 +290,7 @@ pub struct RuntimeConfig {
     pub audio_buffer_frames: usize,
     pub max_ram_gb: f32,
     pub precache: bool,
+    pub compress_precache: bool,
     pub convert_to_16bit: bool,
     pub original_tuning: bool,
     pub gain: f32,

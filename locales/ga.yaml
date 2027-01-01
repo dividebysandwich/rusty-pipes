@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Luchtaithe ó thaisce diosca"
   progress_load_transients: "Neamhbhuain á réamh-luchtú"
   progress_load_ram: "Samplaí á luchtú isteach sa RAM"
+  progress_compress: "Samplaí á gcomhbhrú"
   progress_parse_ini: "Parsáil GrandOrgue INI"
   progress_parse_xml: "Parsáil XML"
   progress_assemble_organ: "Orgán á chur le chéile"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Líon na bhfrámaí fuaime in aghaidh an mhaoláin. Laghdaíonn luachanna níos airde glitches ach méadaíonn siad aga moille."
   tooltip_preload: "An méid uasta RAM le húsáid chun samplaí a réamhlódáil (i GB). Tugann luachanna níos airde níos mó ama do do dhiosca chun na sonraí samplacha atá fágtha a shruthú, ach úsáideann sé seo níos mó RAM freisin. Méadaigh an luach seo má tá SSD níos moille agat."
   tooltip_precache: "Cumasaigh é seo chun gach sampla a luchtú go hiomlán isteach sa RAM in áit iad a shruthú ón diosca."
+  tooltip_compress: "Coinníonn sé seo na samplaí réamhthaiscthe comhbhrúite sa RAM. Teastaíonn i bhfad níos lú cuimhne agus ní athraítear an fhuaim. Tógann an chéad tosú níos faide mar ní mór na samplaí a chomhbhrú."
   tooltip_convert: "Cumasaigh é seo chun gach sampla a thiontú go 16-giotán (spárálann RAM)."
   tooltip_tuning: "Bain úsáid as tiúnadh bunaidh na samplaí."
   
   chk_precache: "Réamh-thaisce Samplaí"
+  chk_compress: "Comhbhrú gan chaillteanas"
   chk_convert: "Tiontaigh go 16-giotán"
   chk_tuning: "Bain Úsáid as Tiúnadh Bunaidh"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Maolán Fuaime:    %{val} fráma"
   fmt_preload:     "Uas-RAM Samplaí:  %{val} GB"
   fmt_precache:    "Réamh-thaisce:    %{val}"
+  fmt_compress:    "Comhbhrú:         %{val}"
   fmt_convert:     "Tiont. go 16-giot:%{val}"
   fmt_tuning:      "Tiúnadh Bunaidh:  %{val}"
   fmt_lcd_config:  "Cumraíocht LCD: %{count} taispeántas"

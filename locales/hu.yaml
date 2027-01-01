@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Betöltve lemez-gyorsítótárból"
   progress_load_transients: "Tranziensek előtöltése"
   progress_load_ram: "Minták betöltése RAM-ba"
+  progress_compress: "Minták tömörítése"
   progress_parse_ini: "GrandOrgue INI elemzése"
   progress_parse_xml: "XML elemzése"
   progress_assemble_organ: "Orgona összeállítása"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Audio képkockák száma pufferenként. A magasabb értékek csökkentik a hibákat, de növelik a késleltetést."
   tooltip_preload: "A minták előtöltéséhez használt maximális RAM (GB-ban). A magasabb értékek több időt hagynak a lemeznek a maradék mintaadatok streamelésére, de ez több RAM-ot is használ. Növelje ezt az értéket, ha lassabb SSD-je van."
   tooltip_precache: "Engedélyezze ezt az összes minta teljes betöltéséhez a RAM-ba (lemezről olvasás helyett)."
+  tooltip_compress: "A gyorsítótárazott mintákat tömörítve tartja a RAM-ban. Ez sokkal kevesebb memóriát igényel, és nem változtatja meg a hangzást. Az első indítás tovább tart, mert a mintákat tömöríteni kell."
   tooltip_convert: "Engedélyezze ezt az összes minta 16 bitesre konvertálásához (RAM megtakarítás)."
   tooltip_tuning: "A minták eredeti hangolásának használata."
   
   chk_precache: "Minták Gyorsítótárazása"
+  chk_compress: "Veszteségmentes tömörítés"
   chk_convert: "Konvertálás 16 bitre"
   chk_tuning: "Eredeti Hangolás Használata"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Audio Puffer:     %{val} képkocka"
   fmt_preload:     "Max. minta RAM:   %{val} GB"
   fmt_precache:    "Gyorsítótár:      %{val}"
+  fmt_compress:    "Tömörítés:        %{val}"
   fmt_convert:     "16 bitre konv.:   %{val}"
   fmt_tuning:      "Eredeti Hangolás: %{val}"
   fmt_lcd_config:  "LCD Konfiguráció: %{count} kijelző"

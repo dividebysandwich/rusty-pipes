@@ -289,6 +289,11 @@ pub fn web_translations() -> Value {
         t!("web.config_options_heading").into(),
     );
     s.insert("config_chk_precache".into(), t!("config.chk_precache").into());
+    s.insert("config_chk_compress".into(), t!("config.chk_compress").into());
+    s.insert(
+        "config_tooltip_compress".into(),
+        t!("config.tooltip_compress").into(),
+    );
     s.insert("config_chk_convert".into(), t!("config.chk_convert").into());
     s.insert("config_chk_tuning".into(), t!("config.chk_tuning").into());
 

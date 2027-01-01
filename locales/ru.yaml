@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Загружено из дискового кэша"
   progress_load_transients: "Предзагрузка транзиентов"
   progress_load_ram: "Загрузка семплів в RAM"
+  progress_compress: "Сжатие семплов"
   progress_parse_ini: "Парсинг GrandOrgue INI"
   progress_parse_xml: "Парсинг XML"
   progress_assemble_organ: "Сборка органа"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Размер буфера. Больше = меньше сбоев, но больше задержка."
   tooltip_preload: "Максимальный объем ОЗУ для предзагрузки семплов (в ГБ). Более высокие значения дают диску больше времени на потоковую передачу данных, но это также использует больше ОЗУ. Увеличьте это значение, если у вас медленный SSD."
   tooltip_precache: "Включите, чтобы полностью загрузить все семплы в RAM."
+  tooltip_compress: "Хранит кэшированные семплы в RAM в сжатом виде. Требует намного меньше памяти и не меняет звук. Первый запуск длится дольше, так как семплы нужно сжать."
   tooltip_convert: "Включите для конвертации всех семплов в 16-бит (экономия RAM)."
   tooltip_tuning: "Использовать оригинальный строй семплов."
   
   chk_precache: "Кэшировать семплы в RAM"
+  chk_compress: "Сжатие без потерь"
   chk_convert: "Конвертировать в 16-бит"
   chk_tuning: "Оригинальный строй"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Аудиобуфер:       %{val} фр."
   fmt_preload:     "Макс. ОЗУ семплов:%{val} ГБ"
   fmt_precache:    "Кэширование RAM:  %{val}"
+  fmt_compress:    "Сжатие:           %{val}"
   fmt_convert:     "Конв. в 16-бит:   %{val}"
   fmt_tuning:      "Ориг. строй:      %{val}"
   fmt_lcd_config:  "Настройка LCD: %{count} диспл."

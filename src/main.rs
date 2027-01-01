@@ -40,6 +40,7 @@ mod midi_control;
 mod midi_devices;
 mod midi_recorder;
 mod organ;
+mod organ_flac;
 mod organ_grandorgue;
 mod organ_hauptwerk;
 mod organ_library;
@@ -91,6 +92,10 @@ struct Args {
     /// Pre-cache all samples on startup (uses more memory, reduces latency)
     #[arg(long)]
     precache: Option<bool>,
+
+    /// Keep pre-cached samples compressed in memory, without loss (only used with --precache)
+    #[arg(long)]
+    compress_precache: Option<bool>,
 
     /// Convert all samples to 16-bit PCM on load (saves memory, may reduce quality)
     #[arg(long)]
@@ -277,6 +282,9 @@ fn main() -> Result<()> {
     if let Some(p) = args.precache {
         settings.precache = p;
     }
+    if let Some(c) = args.compress_precache {
+        settings.compress_precache = c;
+    }
     if let Some(c) = args.convert_to_16bit {
         settings.convert_to_16bit = c;
     }
@@ -352,6 +360,7 @@ fn main() -> Result<()> {
             audio_buffer_frames: settings.audio_buffer_frames,
             max_ram_gb: settings.max_ram_gb,
             precache: settings.precache,
+            compress_precache: settings.compress_precache,
             convert_to_16bit: settings.convert_to_16bit,
             original_tuning: settings.original_tuning,
             midi_devices: settings.midi_devices.clone(),
@@ -445,6 +454,7 @@ fn main() -> Result<()> {
         audio_buffer_frames: config.audio_buffer_frames,
         max_ram_gb: config.max_ram_gb,
         precache: config.precache,
+        compress_precache: config.compress_precache,
         convert_to_16bit: config.convert_to_16bit,
         original_tuning: config.original_tuning,
         // Includes devices that aren't connected right now, so they aren't forgotten
@@ -540,6 +550,7 @@ fn main() -> Result<()> {
                     &load_config.organ_file,
                     load_config.convert_to_16bit,
                     load_config.precache,
+                    load_config.compress_precache,
                     load_config.original_tuning,
                     load_config.sample_rate,
                     Some(organ_progress_tx),
@@ -618,6 +629,7 @@ fn main() -> Result<()> {
                     &load_config.organ_file,
                     load_config.convert_to_16bit,
                     load_config.precache,
+                    load_config.compress_precache,
                     load_config.original_tuning,
                     load_config.sample_rate,
                     Some(organ_progress_tx),

@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Chargé depuis le cache disque"
   progress_load_transients: "Préchargement des transitoires"
   progress_load_ram: "Chargement des échantillons en RAM"
+  progress_compress: "Compression des échantillons"
   progress_parse_ini: "Analyse GrandOrgue INI"
   progress_parse_xml: "Analyse XML"
   progress_assemble_organ: "Assemblage de l'orgue"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Nombre de frames audio par tampon. Des valeurs élevées augmentent la latence."
   tooltip_preload: "RAM maximale pour le préchargement des échantillons (en Go). Des valeurs plus élevées donnent plus de temps au disque pour lire le reste des données, mais cela utilise aussi plus de RAM. Augmentez cette valeur si vous avez un SSD plus lent."
   tooltip_precache: "Activez ceci pour charger complètement tous les échantillons en RAM."
+  tooltip_compress: "Garde les échantillons préchargés compressés en RAM. Cela demande beaucoup moins de mémoire et ne change pas le son. Le premier démarrage est plus long, car les échantillons doivent être compressés."
   tooltip_convert: "Activez ceci pour convertir tous les échantillons en 16 bits."
   tooltip_tuning: "Utiliser l'accordage original des échantillons."
   
   chk_precache: "Pré-cache des Échantillons"
+  chk_compress: "Compression sans perte"
   chk_convert: "Convertir en 16-bit"
   chk_tuning: "Utiliser l'Accordage Original"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Tampon Audio:        %{val} frames"
   fmt_preload:     "RAM max échantillons:%{val} Go"
   fmt_precache:    "Pré-cache:           %{val}"
+  fmt_compress:    "Compression :        %{val}"
   fmt_convert:     "Conv. en 16-bit:     %{val}"
   fmt_tuning:      "Accordage Orig.:     %{val}"
   fmt_lcd_config:  "Configuration LCD : %{count} écrans"

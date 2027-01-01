@@ -77,6 +77,7 @@ gui:
   progress_cache_done: "Indlæst fra disk-cache"
   progress_load_transients: "Forindlæser transienter"
   progress_load_ram: "Indlæser samples i RAM"
+  progress_compress: "Komprimerer samples"
   progress_parse_ini: "Parser GrandOrgue INI"
   progress_parse_xml: "Parser XML"
   progress_assemble_organ: "Samler orgel"
@@ -158,10 +159,12 @@ config:
   tooltip_buffer: "Antal lydframes per buffer. Højere værdier mindsker risiko for udfald men øger latenstid."
   tooltip_preload: "Maksimal RAM til forindlæsning af samples (i GB). Højere værdier giver din disk mere tid til at streame de resterende sampledata, men dette bruger også mere RAM. Øg denne værdi, hvis du har en langsommere SSD."
   tooltip_precache: "Aktiver dette for at indlæse alle samples helt i RAM i stedet for at streame fra disk."
+  tooltip_compress: "Holder forudindlæste samples komprimeret i RAM. Det kræver meget mindre hukommelse, og lyden ændres ikke. Første start tager længere tid, fordi samples skal komprimeres."
   tooltip_convert: "Aktiver dette for at konvertere alle samples til 16-bit."
   tooltip_tuning: "Brug original stemning fra samples."
   
   chk_precache: "Pre-cache Samples"
+  chk_compress: "Tabsfri komprimering"
   chk_convert: "Konverter til 16-bit"
   chk_tuning: "Brug Original Stemning"
   
@@ -226,6 +229,7 @@ tui_config:
   fmt_buffer:      "Lydbuffer:        %{val} frames"
   fmt_preload:     "Maks. sample-RAM: %{val} GB"
   fmt_precache:    "Pre-cache:        %{val}"
+  fmt_compress:    "Komprimering:     %{val}"
   fmt_convert:     "Konv. til 16-bit: %{val}"
   fmt_tuning:      "Orig. Stemming:   %{val}"
   fmt_lcd_config:  "LCD-konfiguration: %{count} displays"
