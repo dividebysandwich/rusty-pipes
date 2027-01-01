@@ -913,7 +913,9 @@ fn build_console(
         if let Some(rank) = organ.ranks.get_mut(rank_id) {
             rank.enclosures = boxes.as_slice().into();
         }
-        let closed_db: f32 = field_num(ep, "FiltParamWhenClsd_OverallAttnDb").unwrap_or(6.0);
+        let closed_db = field_num(ep, "FiltParamWhenClsd_OverallAttnDb")
+            .filter(|db: &f32| db.is_finite())
+            .unwrap_or(6.0);
         let level = 10f32.powf(-closed_db / 20.0).clamp(0.05, 1.0);
         let lowest = closed_levels.entry(index).or_insert(level);
         *lowest = lowest.min(level);

@@ -504,6 +504,11 @@ impl AudioEngine {
             let treble_end = treble_at(enclosure_position);
             let treble_delta = (treble_end - treble) / buffer_size_frames as f32;
             let is_box_open = treble >= 1.0 && treble_end >= 1.0;
+            if is_box_open {
+                if let Some(tone) = voice.swell_tone.as_mut() {
+                    tone.pause();
+                }
+            }
             let mut swell_tone = voice.swell_tone.as_mut().filter(|_| !is_box_open);
 
             let gain_delta = (trem_end_am * env_end * dyn_end

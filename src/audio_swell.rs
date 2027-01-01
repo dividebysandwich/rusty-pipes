@@ -11,6 +11,8 @@ pub struct SwellTone {
     boxes: Arc<[(usize, SwellFilter)]>,
     coefficient: f32,
     state: [f32; CHANNEL_COUNT],
+    /// False while the box is open and the filter is left out
+    is_running: bool,
 }
 
 impl SwellTone {
@@ -25,6 +27,7 @@ impl SwellTone {
             boxes: Arc::clone(boxes),
             coefficient: g / (1.0 + g),
             state: [0.0; CHANNEL_COUNT],
+            is_running: false,
         })
     }
 
@@ -41,6 +44,11 @@ impl SwellTone {
     /// then without a click.
     #[inline]
     pub fn process(&mut self, left: f32, right: f32, treble: f32) -> (f32, f32) {
+        if !self.is_running {
+            // It starts from the sound as it is, not from what it was long ago
+            self.state = [left, right];
+            self.is_running = true;
+        }
         let mut shape = |channel: usize, sample: f32| {
             let step = (sample - self.state[channel]) * self.coefficient;
             let low = self.state[channel] + step;
@@ -52,6 +60,11 @@ impl SwellTone {
 
     /// To be called once per block: in silence the state would end up as tiny
     /// numbers that are slow to calculate with.
+    /// To be called for a block that is left out.
+    pub fn pause(&mut self) {
+        self.is_running = false;
+    }
+
     pub fn settle(&mut self) {
         for state in &mut self.state {
             if state.abs() < 1e-15 {
