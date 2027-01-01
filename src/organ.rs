@@ -324,6 +324,7 @@ impl Organ {
         target_sample_rate: u32,
         progress_tx: Option<mpsc::Sender<(f32, String)>>,
         max_preload_ram_mb: usize,
+        perspectives: &PerspectiveSelection,
     ) -> Result<Self> {
         let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
         let loader_tx = progress_tx.clone();
@@ -336,6 +337,7 @@ impl Organ {
                 original_tuning,
                 target_sample_rate,
                 &loader_tx,
+                perspectives,
             )?
         } else if extension == "orgue" {
             organ_grandorgue::load_grandorgue_zip(
@@ -344,6 +346,7 @@ impl Organ {
                 original_tuning,
                 target_sample_rate,
                 &loader_tx,
+                perspectives,
             )?
         } else if extension == "Organ_Hauptwerk_xml" || extension == "xml" {
             organ_hauptwerk::load_hauptwerk(
@@ -353,6 +356,7 @@ impl Organ {
                 original_tuning,
                 target_sample_rate,
                 &loader_tx,
+                perspectives,
             )?
         } else {
             return Err(anyhow!("Unsupported organ file format: {:?}", path));
@@ -943,6 +947,7 @@ impl Organ {
 /// be compared. `RUSTY_PIPES_TEST_ORGANS=a.organ:b.Organ_Hauptwerk_xml`
 #[cfg(test)]
 mod real_parse_tests {
+    use crate::organ::PerspectiveSelection;
     #[test]
     #[ignore]
     fn real_organ_summaries() {
@@ -953,9 +958,24 @@ mod real_parse_tests {
             let p = std::path::Path::new(path);
             let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
             let organ = if ext == "organ" {
-                crate::organ_grandorgue::load_grandorgue_dir(p, false, true, 48000, &None)
+                crate::organ_grandorgue::load_grandorgue_dir(
+                    p,
+                    false,
+                    true,
+                    48000,
+                    &None,
+                    &PerspectiveSelection::Primary,
+                )
             } else {
-                crate::organ_hauptwerk::load_hauptwerk(p, false, false, true, 48000, &None)
+                crate::organ_hauptwerk::load_hauptwerk(
+                    p,
+                    false,
+                    false,
+                    true,
+                    48000,
+                    &None,
+                    &PerspectiveSelection::Primary,
+                )
             }
             .unwrap();
             println!("SUMMARY organ {} stops {} ranks {}", organ.name, organ.stops.len(), organ.ranks.len());
@@ -979,6 +999,250 @@ mod real_parse_tests {
             let mut w: Vec<_> = organ.windchest_groups.values().map(|w| format!("{} {} {:?}", w.id_str, w.name, w.tremulant_ids)).collect();
             w.sort();
             println!("SUMMARY wc {:?}", w);
+            println!("CONSOLE has_console {}", organ.has_console());
+            for (i, m) in organ.manuals.iter().enumerate() {
+                println!("CONSOLE manual {} {:?}", i, m);
+            }
+            for (i, d) in organ.divisions.iter().enumerate() {
+                let names: Vec<&str> = d.stop_indices.iter().map(|&s| organ.stops[s].name.as_str()).collect();
+                println!("CONSOLE division {} {} trem {:?} stops {} {:?}", i, d.name, d.tremulant_ids, names.len(), &names[..names.len().min(4)]);
+            }
+            for c in &organ.couplers {
+                println!("CONSOLE coupler {:?}", c);
+            }
+            println!("CONSOLE enclosures {:?}", organ.enclosures);
+            let enclosed: Vec<&str> = organ.ranks.values().filter(|r| r.enclosure.is_some()).map(|r| r.name.as_str()).take(3).collect();
+            println!("CONSOLE enclosed ranks {} e.g. {:?}", organ.ranks.values().filter(|r| r.enclosure.is_some()).count(), enclosed);
+            println!("CONSOLE perspectives {:?}", organ.perspectives);
+            for c in &organ.combinations {
+                let on = c.elements.iter().filter(|e| e.1).count();
+                println!("CONSOLE combination {} {:?} {:?} elements {} on {} first {:?}", c.id, c.name, c.kind, c.elements.len(), on, c.elements.iter().find(|e| e.1));
+            }
+            let odd: Vec<String> = organ.stops.iter().filter(|s| s.links.iter().any(|l| l.note_offset != 0 || l.alt.is_some()) || s.links.len() > 1).map(|s| format!("{} {:?}", s.name, s.links)).take(6).collect();
+            println!("CONSOLE non-trivial links {:?}", odd);
+            println!("CONSOLE sample links {:?} default-on {:?}", organ.stops.first().map(|s| &s.links), organ.stops.iter().filter(|s| s.default_engaged).map(|s| s.name.as_str()).collect::<Vec<_>>());
         }
+    }
+}
+
+/// Result of sorting an organ's ranks into perspectives.
+#[derive(Debug, Default)]
+pub struct PerspectivePlan {
+    pub perspectives: Vec<Perspective>,
+    /// Perspective index per rank id. Ranks that carry no perspective tag
+    /// belong to every perspective and are mapped to the primary one.
+    pub rank_perspective: HashMap<String, usize>,
+    /// Rank ids recorded with the tremulant running ("tremmed" ranks).
+    pub tremmed_ranks: HashSet<String>,
+}
+
+impl PerspectivePlan {
+    /// True when the rank's samples should be loaded.
+    pub fn is_loaded(&self, rank_id: &str) -> bool {
+        match self.rank_perspective.get(rank_id) {
+            Some(&p) => self.perspectives.get(p).is_none_or(|p| p.loaded),
+            None => true,
+        }
+    }
+
+    pub fn perspective_of(&self, rank_id: &str) -> usize {
+        self.rank_perspective.get(rank_id).copied().unwrap_or(0)
+    }
+}
+
+/// Words that sample-set authors use to label recording positions.
+const PERSPECTIVE_WORDS: &[&str] = &[
+    "front", "rear", "close", "direct", "diffuse", "surround", "distant", "far", "near", "wet",
+    "dry", "main", "ambient",
+];
+
+/// Extracts (perspective tag, is recorded-tremulant rank) from a rank name
+/// such as "012. SW Oboe 8' (rear, tremmed)" or "Principal 8 Rear".
+pub fn perspective_tag(rank_name: &str) -> (Option<String>, bool) {
+    let lower = rank_name.to_lowercase();
+    let tremmed = lower.contains("tremmed") || lower.contains("tremulated");
+    // Prefer an explicit "(tag, ...)" suffix.
+    if let (Some(open), Some(close)) = (lower.rfind('('), lower.rfind(')')) {
+        if open < close {
+            for part in lower[open + 1..close].split(',') {
+                let part = part.trim();
+                if PERSPECTIVE_WORDS.contains(&part) {
+                    return (Some(part.to_string()), tremmed);
+                }
+            }
+        }
+    }
+    for word in lower.split(|c: char| !c.is_alphanumeric()) {
+        if PERSPECTIVE_WORDS.contains(&word) {
+            return (Some(word.to_string()), tremmed);
+        }
+    }
+    (None, tremmed)
+}
+
+/// A rank name with its numbering, perspective tag and tremulant marker
+/// removed, for matching the same stop across perspectives.
+pub fn rank_base_name(rank_name: &str) -> String {
+    let mut name = rank_name.trim();
+    // Leading "012." style numbering.
+    if let Some(dot) = name.find('.') {
+        if dot <= 4 && name[..dot].chars().all(|c| c.is_ascii_digit()) {
+            name = name[dot + 1..].trim();
+        }
+    }
+    let mut out = name.to_string();
+    if let (Some(open), Some(close)) = (out.rfind('('), out.rfind(')')) {
+        if open < close && close == out.trim_end().len() - 1 {
+            out.truncate(open);
+        }
+    }
+    out.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn perspective_priority(tag: &str) -> i32 {
+    match tag {
+        "front" | "direct" | "main" | "dry" => 100,
+        "rear" | "diffuse" | "surround" | "wet" | "distant" | "far" | "ambient" => -100,
+        _ => 0,
+    }
+}
+
+/// Groups ranks into perspectives by their names and applies the user's
+/// selection. Organs whose ranks carry fewer than two distinct tags get an
+/// empty plan (a single implicit perspective).
+pub fn plan_perspectives<'a>(
+    ranks: impl Iterator<Item = (&'a str, &'a str)>,
+    selection: &PerspectiveSelection,
+) -> PerspectivePlan {
+    let mut tags: Vec<String> = Vec::new();
+    let mut tagged: Vec<(String, Option<String>)> = Vec::new();
+    let mut tremmed_ranks = HashSet::new();
+    for (id, name) in ranks {
+        let (tag, tremmed) = perspective_tag(name);
+        if tremmed {
+            tremmed_ranks.insert(id.to_string());
+        }
+        if let Some(t) = &tag {
+            if !tags.contains(t) {
+                tags.push(t.clone());
+            }
+        }
+        tagged.push((id.to_string(), tag));
+    }
+    if tags.len() < 2 {
+        return PerspectivePlan {
+            tremmed_ranks,
+            ..Default::default()
+        };
+    }
+    // Primary first, then by name for a stable order.
+    tags.sort_by(|a, b| {
+        perspective_priority(b)
+            .cmp(&perspective_priority(a))
+            .then(a.cmp(b))
+    });
+    let enabled = selection.resolve(&tags, 0);
+    let mut rank_perspective = HashMap::new();
+    for (id, tag) in tagged {
+        if let Some(tag) = tag {
+            let index = tags.iter().position(|t| *t == tag).unwrap_or(0);
+            rank_perspective.insert(id, index);
+        }
+    }
+    PerspectivePlan {
+        perspectives: tags
+            .into_iter()
+            .zip(enabled)
+            .map(|(name, loaded)| Perspective { name, loaded })
+            .collect(),
+        rank_perspective,
+        tremmed_ranks,
+    }
+}
+
+#[cfg(test)]
+mod console_model_tests {
+    use super::*;
+
+    #[test]
+    fn link_key_mapping() {
+        let link = StopRankLink {
+            first_note: 48,
+            key_count: 12,
+            note_offset: -12,
+            ..StopRankLink::simple("1")
+        };
+        assert_eq!(link.pipe_for_key(47), None);
+        assert_eq!(link.pipe_for_key(48), Some(36));
+        assert_eq!(link.pipe_for_key(59), Some(47));
+        assert_eq!(link.pipe_for_key(60), None);
+        let open = StopRankLink::simple("1");
+        assert_eq!(open.pipe_for_key(0), Some(0));
+        assert_eq!(open.pipe_for_key(127), Some(127));
+        let up = StopRankLink {
+            note_offset: 12,
+            ..StopRankLink::simple("1")
+        };
+        assert_eq!(up.pipe_for_key(120), None);
+    }
+
+    #[test]
+    fn perspective_tags_and_base_names() {
+        assert_eq!(
+            perspective_tag("001. P  Principal 16' (close)"),
+            (Some("close".into()), false)
+        );
+        assert_eq!(
+            perspective_tag("275. PO  Scharff 5f. (rear, tremmed)"),
+            (Some("rear".into()), true)
+        );
+        assert_eq!(perspective_tag("Principal 8 Front"), (Some("front".into()), false));
+        assert_eq!(perspective_tag("01.  P  Principalbass 16'"), (None, false));
+        assert_eq!(
+            rank_base_name("275. PO  Scharff 5f. (rear, tremmed)"),
+            rank_base_name("083. PO Scharff 5f. (close)")
+        );
+        assert_eq!(rank_base_name("01.  P  Principalbass 16'"), "p principalbass 16'");
+    }
+
+    #[test]
+    fn perspective_planning() {
+        let ranks = [
+            ("1", "Principal (close)"),
+            ("2", "Principal (front)"),
+            ("3", "Principal (rear)"),
+            ("4", "Oboe (rear, tremmed)"),
+            ("5", "Blower noise"),
+        ];
+        let plan = plan_perspectives(ranks.iter().copied(), &PerspectiveSelection::Primary);
+        let names: Vec<&str> = plan.perspectives.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["front", "close", "rear"]);
+        let loaded: Vec<bool> = plan.perspectives.iter().map(|p| p.loaded).collect();
+        assert_eq!(loaded, [true, false, false]);
+        assert!(plan.is_loaded("2"));
+        assert!(!plan.is_loaded("1"));
+        assert!(plan.is_loaded("5"), "untagged ranks always load");
+        assert!(plan.tremmed_ranks.contains("4"));
+
+        let sel = PerspectiveSelection::Named(vec!["Rear".into(), "close".into()]);
+        let plan = plan_perspectives(ranks.iter().copied(), &sel);
+        let loaded: Vec<bool> = plan.perspectives.iter().map(|p| p.loaded).collect();
+        assert_eq!(loaded, [false, true, true]);
+
+        // A selection that matches nothing falls back to the primary.
+        let sel = PerspectiveSelection::Named(vec!["nowhere".into()]);
+        let plan = plan_perspectives(ranks.iter().copied(), &sel);
+        assert!(plan.perspectives[0].loaded);
+
+        // One tag only: no perspectives at all.
+        let plan = plan_perspectives(
+            [("1", "A (front)"), ("2", "B")].into_iter(),
+            &PerspectiveSelection::Primary,
+        );
+        assert!(plan.perspectives.is_empty());
+        assert!(plan.is_loaded("1"));
     }
 }

@@ -269,7 +269,14 @@ fn real_organ_render() {
     let organ_path = std::path::PathBuf::from(organ_path);
     let rate = 48000;
     let organ =
-        crate::organ_grandorgue::load_grandorgue_dir(&organ_path, false, true, rate, &None)
+        crate::organ_grandorgue::load_grandorgue_dir(
+            &organ_path,
+            false,
+            true,
+            rate,
+            &None,
+            &crate::organ::PerspectiveSelection::Primary,
+        )
             .unwrap();
     let stops: Vec<String> = organ.stops.iter().map(|s| s.name.clone()).collect();
     assert!(!stops.is_empty());

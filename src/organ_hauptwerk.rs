@@ -10,7 +10,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use crate::organ::{ConversionTask, Organ, Pipe, Rank, ReleaseSample, Stop};
+use crate::organ::{ConversionTask, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop};
 use crate::wav_converter;
 
 // XML Helper Definitions
@@ -191,6 +191,7 @@ pub fn load_hauptwerk(
     _original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
+    perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
     let organ_name = organ_name_from_path(path);
     let cache_path = Organ::get_organ_cache_dir(&organ_name)?;
@@ -202,6 +203,7 @@ pub fn load_hauptwerk(
         _original_tuning,
         target_sample_rate,
         progress_tx,
+        perspectives,
     )
 }
 
@@ -221,6 +223,7 @@ fn load_hauptwerk_with_cache(
     _original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
+    perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
     log::info!("Loading Hauptwerk organ from: {:?}", path);
     let organ_root_path = detect_hauptwerk_organ_root(path)?;
@@ -1356,6 +1359,7 @@ mod tests {
             false,
             48000,
             &None,
+            &PerspectiveSelection::Primary,
         )
         .unwrap();
         (dir, organ)

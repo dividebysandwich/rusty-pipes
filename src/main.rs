@@ -559,6 +559,7 @@ fn main() -> Result<()> {
                     load_config.sample_rate,
                     Some(organ_progress_tx),
                     (load_config.max_ram_gb * 1024.0) as usize,
+                    &organ::PerspectiveSelection::Primary,
                 );
 
                 log::info!("[LoadingThread] Finished.");
@@ -636,6 +637,7 @@ fn main() -> Result<()> {
                     load_config.sample_rate,
                     Some(organ_progress_tx),
                     (load_config.max_ram_gb * 1024.0) as usize,
+                    &organ::PerspectiveSelection::Primary,
                 );
                 *organ_result_clone.lock().unwrap() = Some(load_result);
             });

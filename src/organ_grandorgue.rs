@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 
 use crate::organ::{
-    ConversionTask, Organ, Pipe, Rank, ReleaseSample, Stop, Tremulant, WindchestGroup,
+    Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division, Enclosure,
+    Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop, StopRankLink, Tremulant,
+    WindchestGroup, plan_perspectives,
 };
 use crate::wav_converter;
 
@@ -227,6 +229,7 @@ pub fn load_grandorgue_dir(
     original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
+    perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
     let logical_path = Organ::normalize_path_preserve_symlinks(path)?;
 
@@ -261,6 +264,7 @@ pub fn load_grandorgue_dir(
         original_tuning,
         target_sample_rate,
         progress_tx,
+        perspectives,
         file_provisioner,
     )
 }
@@ -272,6 +276,7 @@ pub fn load_grandorgue_zip(
     original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
+    perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
     let zip_file = fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(zip_file)?;
@@ -392,6 +397,7 @@ pub fn load_grandorgue_zip(
         original_tuning,
         target_sample_rate,
         progress_tx,
+        perspectives,
         zip_provisioner,
     )
 }
@@ -407,6 +413,7 @@ fn load_grandorgue_common<F>(
     original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
+    perspectives: &PerspectiveSelection,
     provision_samples_fn: F,
 ) -> Result<Organ>
 where
@@ -429,6 +436,23 @@ where
         ..Default::default()
     };
 
+    // Sort ranks into perspectives first, so that samples of perspectives
+    // the user has not enabled are neither converted nor loaded.
+    let rank_names: Vec<(String, String)> = conf
+        .iter()
+        .filter_map(|(section_name, props)| {
+            let lower = section_name.to_lowercase();
+            let id = lower
+                .strip_prefix("rank")
+                .or_else(|| lower.strip_prefix("stop"))?;
+            Some((id.to_string(), prop(props, "Name").unwrap_or_default()))
+        })
+        .collect();
+    let plan = plan_perspectives(
+        rank_names.iter().map(|(id, name)| (id.as_str(), name.as_str())),
+        perspectives,
+    );
+
     // --- PHASE 1: Collect all required tasks ---
     let mut conversion_tasks: HashSet<ConversionTask> = HashSet::new();
 
@@ -436,6 +460,14 @@ where
         let section_lower = section_name.to_lowercase();
         let is_rank_def = section_lower.starts_with("rank");
         let is_stop_def = section_lower.starts_with("stop");
+        if let Some(id) = section_lower
+            .strip_prefix("rank")
+            .or_else(|| section_lower.strip_prefix("stop"))
+        {
+            if !plan.is_loaded(id) {
+                continue;
+            }
+        }
 
         let has_pipes = if is_stop_def {
             props
@@ -736,8 +768,9 @@ where
 
         let tracker_delay_ms: u32 = 0;
         let mut pipes = HashMap::new();
+        let loaded_pipe_count = if plan.is_loaded(&id_str) { pipe_count } else { 0 };
 
-        for i in 1..=pipe_count {
+        for i in 1..=loaded_pipe_count {
             let pipe_key_prefix_upper = format!("Pipe{:03}", i);
             let pipe_key_prefix_lower = format!("pipe{:03}", i);
             let midi_note = first_midi_note + (i as u8 - 1);
@@ -910,6 +943,7 @@ where
             }
         }
         let division_id = String::new();
+        let perspective = plan.perspective_of(&id_str);
         ranks_map.insert(
             id_str.clone(),
             Rank {
@@ -923,7 +957,7 @@ where
                 windchest_group_id,
                 pipes,
                 is_percussive,
-                perspective: 0,
+                perspective,
                 enclosure: None,
             },
         );
@@ -1073,8 +1107,504 @@ where
     organ.ranks = ranks_map;
     organ.windchest_groups = windchest_groups_map;
     organ.tremulants = tremulants_map;
+    organ.perspectives = plan.perspectives;
+
+    build_console(&conf, &mut organ);
 
     Ok(organ)
+}
+
+type Props = HashMap<String, Option<String>>;
+type Ini = HashMap<String, Props>;
+
+/// Reads a property, tolerating the lower-cased keys some INI parsers emit.
+fn prop(props: &Props, key: &str) -> Option<String> {
+    props
+        .get(key)
+        .or_else(|| props.get(&key.to_lowercase()))
+        .and_then(|v| v.as_deref())
+        .map(|v| v.trim().replace("__HASH__", "#"))
+        .filter(|v| !v.is_empty())
+}
+
+fn prop_num<T: std::str::FromStr>(props: &Props, key: &str, default: T) -> T {
+    prop(props, key)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+fn prop_flag(props: &Props, key: &str) -> bool {
+    prop(props, key).is_some_and(|v| v.eq_ignore_ascii_case("Y"))
+}
+
+fn section<'a>(conf: &'a Ini, name: &str) -> Option<&'a Props> {
+    conf.get(name).or_else(|| conf.get(&name.to_lowercase()))
+}
+
+/// "7", "007" and "-007" all name object 007; the sign carries on/off.
+fn object_ref(value: &str) -> Option<(String, bool)> {
+    let value = value.trim();
+    let (digits, on) = match value.strip_prefix('-') {
+        Some(rest) => (rest, false),
+        None => (value.strip_prefix('+').unwrap_or(value), true),
+    };
+    let n: u32 = digits.parse().ok()?;
+    Some((format!("{:03}", n), on))
+}
+
+/// Reads a numbered list such as `Stop001=..`, `Stop002=..` (count in `count_key`).
+fn numbered_list(props: &Props, count_key: &str, item_prefix: &str) -> Vec<(String, bool)> {
+    let count: usize = prop_num(props, count_key, 0);
+    (1..=count)
+        .filter_map(|i| prop(props, &format!("{}{:03}", item_prefix, i)))
+        .filter_map(|v| object_ref(&v))
+        .collect()
+}
+
+/// Builds the console model (manuals, divisions, couplers, enclosures,
+/// combinations, stop-to-rank key mapping) from the definition.
+///
+/// GrandOrgue lets every stop, coupler and tremulant be driven by a boolean
+/// function of switches. Here each element is simply on or off: a switch
+/// that drives exactly one element is treated as that element's own control
+/// (its default state and its use in combinations carry over), while
+/// switches shared by many elements (typically "Blower") are taken as on.
+fn build_console(conf: &Ini, organ: &mut Organ) {
+    let Some(organ_sec) = section(conf, "Organ") else {
+        return;
+    };
+    let has_pedals = prop_flag(organ_sec, "HasPedals");
+    let manual_count: usize = prop_num(organ_sec, "NumberOfManuals", 0);
+
+    let stop_index: HashMap<String, usize> = organ
+        .stops
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.id_str.clone(), i))
+        .collect();
+
+    // --- Manuals and their divisions ---
+    struct ManualLists {
+        number: usize,
+        stops: Vec<String>,
+        couplers: Vec<String>,
+        tremulants: Vec<String>,
+        switches: Vec<String>,
+        divisionals: Vec<String>,
+        first_midi: i32,
+        first_logical: i32,
+    }
+    let mut manual_lists: Vec<ManualLists> = Vec::new();
+    let first_manual = if has_pedals { 0 } else { 1 };
+    for number in first_manual..=manual_count {
+        let Some(sec) = section(conf, &format!("Manual{:03}", number)) else {
+            continue;
+        };
+        let name = prop(sec, "Name").unwrap_or_else(|| format!("Manual {}", number));
+        let first_midi: i32 = prop_num(sec, "FirstAccessibleKeyMIDINoteNumber", 36);
+        let first_logical: i32 = prop_num(sec, "FirstAccessibleKeyLogicalKeyNumber", 1);
+        let key_count: u8 = prop_num(
+            sec,
+            "NumberOfAccessibleKeys",
+            prop_num(sec, "NumberOfLogicalKeys", 61u8),
+        );
+        let lists = ManualLists {
+            number,
+            stops: numbered_list(sec, "NumberOfStops", "Stop").into_iter().map(|r| r.0).collect(),
+            couplers: numbered_list(sec, "NumberOfCouplers", "Coupler")
+                .into_iter()
+                .map(|r| r.0)
+                .collect(),
+            tremulants: numbered_list(sec, "NumberOfTremulants", "Tremulant")
+                .into_iter()
+                .map(|r| r.0)
+                .collect(),
+            switches: numbered_list(sec, "NumberOfSwitches", "Switch")
+                .into_iter()
+                .map(|r| r.0)
+                .collect(),
+            divisionals: numbered_list(sec, "NumberOfDivisionals", "Divisional")
+                .into_iter()
+                .map(|r| r.0)
+                .collect(),
+            first_midi,
+            first_logical,
+        };
+
+        let stop_indices: Vec<usize> = lists
+            .stops
+            .iter()
+            .filter_map(|id| stop_index.get(id).copied())
+            .collect();
+        // Tremulants of a division: those listed on the manual plus those
+        // acting on the windchests its ranks stand on.
+        let mut tremulant_ids = lists.tremulants.clone();
+        for &si in &stop_indices {
+            for rank_id in &organ.stops[si].rank_ids {
+                let wc = organ
+                    .ranks
+                    .get(rank_id)
+                    .and_then(|r| r.windchest_group_id.as_ref())
+                    .and_then(|id| windchest(organ, id));
+                for t in wc.map(|w| w.tremulant_ids.clone()).unwrap_or_default() {
+                    let t = object_ref(&t).map(|r| r.0).unwrap_or(t);
+                    if !tremulant_ids.contains(&t) {
+                        tremulant_ids.push(t);
+                    }
+                }
+            }
+        }
+
+        let division_index = organ.divisions.len();
+        organ.divisions.push(Division {
+            id: format!("{:03}", number),
+            name: name.clone(),
+            stop_indices,
+            tremulant_ids,
+        });
+        let midi_input: u8 = prop_num(sec, "MIDIInputNumber", 0);
+        organ.manuals.push(Manual {
+            id: format!("{:03}", number),
+            short_name: name.clone(),
+            name,
+            is_pedal: has_pedals && number == 0,
+            first_midi_note: first_midi.clamp(0, 127) as u8,
+            key_count,
+            division_indices: vec![division_index],
+            midi_channel_hint: (1..=16).contains(&midi_input).then(|| midi_input - 1),
+        });
+        manual_lists.push(lists);
+    }
+    if organ.manuals.is_empty() {
+        return;
+    }
+    let manual_by_number: HashMap<usize, usize> = manual_lists
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.number, i))
+        .collect();
+
+    // --- Couplers ---
+    let mut coupler_index: HashMap<String, usize> = HashMap::new();
+    for (source, lists) in manual_lists.iter().enumerate() {
+        for id in &lists.couplers {
+            let Some(sec) = section(conf, &format!("Coupler{}", id)) else {
+                continue;
+            };
+            let unison_off = prop_flag(sec, "UnisonOff");
+            let dest_number: usize = prop_num(sec, "DestinationManual", lists.number);
+            let Some(&dest) = manual_by_number.get(&dest_number) else {
+                continue;
+            };
+            let key_shift: i16 = prop_num(sec, "DestinationKeyshift", 0);
+            let chains = [
+                "CoupleToSubsequentUnisonIntermanualCouplers",
+                "CoupleToSubsequentUpwardIntermanualCouplers",
+                "CoupleToSubsequentDownwardIntermanualCouplers",
+                "CoupleToSubsequentUpwardIntramanualCouplers",
+                "CoupleToSubsequentDownwardIntramanualCouplers",
+            ]
+            .iter()
+            .any(|k| prop_flag(sec, k));
+            let mut name = prop(sec, "Name").unwrap_or_default();
+            let generic = name.is_empty()
+                || name
+                    .to_lowercase()
+                    .strip_prefix("coupler")
+                    .is_some_and(|rest| rest.trim().chars().all(|c| c.is_ascii_digit()));
+            if generic {
+                name = if unison_off {
+                    format!("{} unison off", organ.manuals[source].name)
+                } else {
+                    let pitch = match key_shift {
+                        0 => String::new(),
+                        12 => " 4'".to_string(),
+                        -12 => " 16'".to_string(),
+                        n => format!(" {:+}", n),
+                    };
+                    format!(
+                        "{} / {}{}",
+                        organ.manuals[dest].name, organ.manuals[source].name, pitch
+                    )
+                };
+            }
+            coupler_index.insert(id.clone(), organ.couplers.len());
+            organ.couplers.push(Coupler {
+                id: id.clone(),
+                name,
+                source_manual: source,
+                dest_division: organ.manuals[dest].division_indices[0],
+                key_shift,
+                first_note: prop_num(sec, "FirstMIDINoteNumber", 0u8),
+                key_count: prop_num(sec, "NumberOfKeys", 0u8),
+                chain_manual: chains.then_some(dest),
+                unison_off,
+                default_engaged: prop_flag(sec, "DefaultToEngaged"),
+            });
+        }
+    }
+
+    // --- Enclosures (attached to windchests) ---
+    let enclosure_count: usize = prop_num(organ_sec, "NumberOfEnclosures", 0);
+    let mut enclosure_index: HashMap<String, usize> = HashMap::new();
+    for i in 1..=enclosure_count {
+        let id = format!("{:03}", i);
+        let Some(sec) = section(conf, &format!("Enclosure{}", id)) else {
+            continue;
+        };
+        let min_percent: f32 = prop_num(sec, "AmpMinimumLevel", 0.0);
+        enclosure_index.insert(id.clone(), organ.enclosures.len());
+        organ.enclosures.push(Enclosure {
+            name: prop(sec, "Name").unwrap_or_else(|| format!("Enclosure {}", i)),
+            id,
+            min_level: (min_percent / 100.0).clamp(0.0, 1.0),
+        });
+    }
+    if !organ.enclosures.is_empty() {
+        let mut windchest_enclosure: HashMap<String, usize> = HashMap::new();
+        for (name, sec) in conf.iter() {
+            let lower = name.to_lowercase();
+            let Some(id) = lower.strip_prefix("windchestgroup") else {
+                continue;
+            };
+            if let Some((enc, _)) = numbered_list(sec, "NumberOfEnclosures", "Enclosure").first() {
+                if let Some(&index) = enclosure_index.get(enc) {
+                    windchest_enclosure.insert(id.to_string(), index);
+                }
+            }
+        }
+        for rank in organ.ranks.values_mut() {
+            if let Some(wc) = &rank.windchest_group_id {
+                let wc = object_ref(wc).map(|r| r.0).unwrap_or_else(|| wc.clone());
+                rank.enclosure = windchest_enclosure.get(&wc).copied();
+            }
+        }
+    }
+
+    // --- Switches: find each element's own switch ---
+    let mut switch_users: HashMap<String, Vec<ConsoleElement>> = HashMap::new();
+    let mut note_switches = |sec: &Props, element: ConsoleElement| {
+        for (switch_id, _) in numbered_list(sec, "SwitchCount", "Switch") {
+            switch_users.entry(switch_id).or_default().push(element.clone());
+        }
+    };
+    for (i, stop) in organ.stops.iter().enumerate() {
+        if let Some(sec) = section(conf, &format!("Stop{}", stop.id_str)) {
+            note_switches(sec, ConsoleElement::Stop(i));
+        }
+    }
+    for (i, coupler) in organ.couplers.iter().enumerate() {
+        if let Some(sec) = section(conf, &format!("Coupler{}", coupler.id)) {
+            note_switches(sec, ConsoleElement::Coupler(i));
+        }
+    }
+    for id in organ.tremulants.keys() {
+        if let Some(sec) = section(conf, &format!("Tremulant{}", id)) {
+            note_switches(sec, ConsoleElement::Tremulant(id.clone()));
+        }
+    }
+    let switch_element = |switch_id: &str| -> Option<ConsoleElement> {
+        match switch_users.get(switch_id).map(|u| u.as_slice()) {
+            Some([only]) => Some(only.clone()),
+            _ => None,
+        }
+    };
+    for (switch_id, users) in &switch_users {
+        if let [only] = users.as_slice() {
+            let engaged = section(conf, &format!("Switch{}", switch_id))
+                .is_some_and(|sec| prop_flag(sec, "DefaultToEngaged"));
+            if engaged {
+                match only {
+                    ConsoleElement::Stop(i) => organ.stops[*i].default_engaged = true,
+                    ConsoleElement::Coupler(i) => organ.couplers[*i].default_engaged = true,
+                    ConsoleElement::Tremulant(_) => {}
+                }
+            }
+        }
+    }
+
+    // --- Stop defaults and key-to-pipe mapping ---
+    for (manual_idx, lists) in manual_lists.iter().enumerate() {
+        let _ = manual_idx;
+        for id in &lists.stops {
+            let Some(&si) = stop_index.get(id) else {
+                continue;
+            };
+            let Some(sec) = section(conf, &format!("Stop{}", id)) else {
+                continue;
+            };
+            if prop_flag(sec, "DefaultToEngaged") {
+                organ.stops[si].default_engaged = true;
+            }
+            let rank_count: usize = prop_num(sec, "NumberOfRanks", 0);
+            if rank_count == 0 || !organ.stops[si].links.is_empty() {
+                continue; // stop with its own pipes: played at pitch
+            }
+            let stop_first_key: i32 = prop_num(sec, "FirstAccessiblePipeLogicalKeyNumber", 1);
+            let stop_first_pipe: i32 = prop_num(sec, "FirstAccessiblePipeLogicalPipeNumber", 1);
+            let accessible: i32 = prop_num(sec, "NumberOfAccessiblePipes", 0);
+            let mut links = Vec::new();
+            for r in 1..=rank_count {
+                let key = format!("Rank{:03}", r);
+                let Some(rank_id) = prop(sec, &key) else {
+                    continue;
+                };
+                let Some(rank) = organ.ranks.get(&rank_id) else {
+                    continue;
+                };
+                let rank_first_pipe: i32 = prop_num(sec, &format!("{}FirstPipeNumber", key), 1);
+                let rank_first_key: i32 =
+                    prop_num(sec, &format!("{}FirstAccessibleKeyNumber", key), 1);
+                let mut count: i32 = prop_num(sec, &format!("{}PipeCount", key), 0);
+                if count <= 0 {
+                    count = rank.pipe_count as i32 - (rank_first_pipe - 1);
+                }
+                if accessible > 0 {
+                    count = count.min(stop_first_pipe + accessible - rank_first_key);
+                }
+                // Key n (MIDI) is stop key s = n - first_midi + first_logical
+                // - stop_first_key + stop_first_pipe; the rank starts at
+                // s == rank_first_key with its pipe `rank_first_pipe`.
+                let first_note = rank_first_key - stop_first_pipe + stop_first_key
+                    - lists.first_logical
+                    + lists.first_midi;
+                let offset = rank.first_midi_note as i32 + rank_first_pipe - 1 - first_note;
+                if count <= 0 || !(0..=127).contains(&first_note) {
+                    continue;
+                }
+                links.push(StopRankLink {
+                    rank_id,
+                    note_offset: offset as i16,
+                    first_note: first_note as u8,
+                    key_count: count.min(127) as u8,
+                    alt: None,
+                });
+            }
+            organ.stops[si].links = links;
+        }
+    }
+
+    // --- Combinations ---
+    let state_list = |sec: &Props,
+                      count_key: &str,
+                      number_prefix: &str,
+                      manual_prefix: Option<&str>,
+                      pick: &dyn Fn(usize, &str) -> Option<ConsoleElement>|
+     -> Vec<(ConsoleElement, bool)> {
+        let count: usize = prop_num(sec, count_key, 0);
+        let mut out = Vec::new();
+        for i in 1..=count {
+            let Some((reference, on)) =
+                prop(sec, &format!("{}{:03}", number_prefix, i)).and_then(|v| object_ref(&v))
+            else {
+                continue;
+            };
+            let manual_number: usize = manual_prefix
+                .map(|p| prop_num(sec, &format!("{}{:03}", p, i), 0))
+                .unwrap_or(0);
+            if let Some(element) = pick(manual_number, &reference) {
+                out.push((element, on));
+            }
+        }
+        out
+    };
+    // References inside combinations are positions in the owning manual's lists.
+    let nth = |list: &[String], reference: &str| -> Option<String> {
+        let n: usize = reference.parse().ok()?;
+        list.get(n.checked_sub(1)?).cloned()
+    };
+    let manual_stop = |manual_number: usize, reference: &str| -> Option<ConsoleElement> {
+        let lists = &manual_lists[*manual_by_number.get(&manual_number)?];
+        let id = nth(&lists.stops, reference)?;
+        stop_index.get(&id).map(|&i| ConsoleElement::Stop(i))
+    };
+    let manual_coupler = |manual_number: usize, reference: &str| -> Option<ConsoleElement> {
+        let lists = &manual_lists[*manual_by_number.get(&manual_number)?];
+        let id = nth(&lists.couplers, reference)?;
+        coupler_index.get(&id).map(|&i| ConsoleElement::Coupler(i))
+    };
+    let organ_tremulant = |_: usize, reference: &str| -> Option<ConsoleElement> {
+        organ
+            .tremulants
+            .contains_key(reference)
+            .then(|| ConsoleElement::Tremulant(reference.to_string()))
+    };
+    let organ_switch =
+        |_: usize, reference: &str| -> Option<ConsoleElement> { switch_element(reference) };
+
+    let mut combinations = Vec::new();
+    let general_count: usize = prop_num(organ_sec, "NumberOfGenerals", 0);
+    for i in 1..=general_count {
+        let id = format!("{:03}", i);
+        let Some(sec) = section(conf, &format!("General{}", id)) else {
+            continue;
+        };
+        let mut elements = state_list(sec, "NumberOfStops", "StopNumber", Some("StopManual"), &manual_stop);
+        elements.extend(state_list(
+            sec,
+            "NumberOfCouplers",
+            "CouplerNumber",
+            Some("CouplerManual"),
+            &manual_coupler,
+        ));
+        elements.extend(state_list(
+            sec,
+            "NumberOfTremulants",
+            "TremulantNumber",
+            None,
+            &organ_tremulant,
+        ));
+        elements.extend(state_list(sec, "NumberOfSwitches", "SwitchNumber", None, &organ_switch));
+        if !elements.is_empty() {
+            combinations.push(Combination {
+                name: prop(sec, "Name").unwrap_or_else(|| format!("General {}", i)),
+                id: format!("G{}", id),
+                kind: CombinationKind::General,
+                elements,
+            });
+        }
+    }
+    for (manual_idx, lists) in manual_lists.iter().enumerate() {
+        let number = lists.number;
+        for id in &lists.divisionals {
+            let Some(sec) = section(conf, &format!("Divisional{}", id)) else {
+                continue;
+            };
+            let own_stop = |_: usize, r: &str| manual_stop(number, r);
+            let own_coupler = |_: usize, r: &str| manual_coupler(number, r);
+            let own_tremulant = |_: usize, r: &str| {
+                nth(&lists.tremulants, r).and_then(|id| organ_tremulant(0, &id))
+            };
+            let own_switch =
+                |_: usize, r: &str| nth(&lists.switches, r).and_then(|id| switch_element(&id));
+            let mut elements = state_list(sec, "NumberOfStops", "Stop", None, &own_stop);
+            elements.extend(state_list(sec, "NumberOfCouplers", "Coupler", None, &own_coupler));
+            elements.extend(state_list(
+                sec,
+                "NumberOfTremulants",
+                "Tremulant",
+                None,
+                &own_tremulant,
+            ));
+            elements.extend(state_list(sec, "NumberOfSwitches", "Switch", None, &own_switch));
+            if !elements.is_empty() {
+                combinations.push(Combination {
+                    name: prop(sec, "Name").unwrap_or_else(|| format!("Divisional {}", id)),
+                    id: format!("D{}", id),
+                    kind: CombinationKind::Divisional(manual_idx),
+                    elements,
+                });
+            }
+        }
+    }
+    organ.combinations = combinations;
+}
+
+fn windchest<'a>(organ: &'a Organ, id: &str) -> Option<&'a WindchestGroup> {
+    organ.windchest_groups.get(id).or_else(|| {
+        let normalized = object_ref(id)?.0;
+        organ.windchest_groups.get(&normalized)
+    })
 }
 
 #[cfg(test)]
@@ -1173,6 +1703,7 @@ Pipe001=samples\p1.wav
             false,
             48000,
             &None,
+            &PerspectiveSelection::Primary,
             |_| Ok(()),
         )
         .unwrap();
