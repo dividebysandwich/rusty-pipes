@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, canonicalize};
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use crate::organ::{
     Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division, Enclosure,
@@ -1013,7 +1013,7 @@ where
                 pipes,
                 is_percussive,
                 perspective,
-                enclosure: None,
+                enclosures: Arc::default(),
             },
         );
     }
@@ -1432,22 +1432,22 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
         });
     }
     if !organ.enclosures.is_empty() {
-        let mut windchest_enclosure: HashMap<String, usize> = HashMap::new();
+        let mut windchest_enclosures: HashMap<String, Arc<[usize]>> = HashMap::new();
         for (name, sec) in conf.iter() {
             let lower = name.to_lowercase();
             let Some(id) = lower.strip_prefix("windchestgroup") else {
                 continue;
             };
-            if let Some((enc, _)) = numbered_list(sec, "NumberOfEnclosures", "Enclosure").first() {
-                if let Some(&index) = enclosure_index.get(enc) {
-                    windchest_enclosure.insert(id.to_string(), index);
-                }
-            }
+            let enclosures = numbered_list(sec, "NumberOfEnclosures", "Enclosure")
+                .iter()
+                .filter_map(|(enc, _)| enclosure_index.get(enc).copied())
+                .collect();
+            windchest_enclosures.insert(id.to_string(), enclosures);
         }
         for rank in organ.ranks.values_mut() {
             if let Some(wc) = &rank.windchest_group_id {
                 let wc = object_ref(wc).map(|r| r.0).unwrap_or_else(|| wc.clone());
-                rank.enclosure = windchest_enclosure.get(&wc).copied();
+                rank.enclosures = windchest_enclosures.get(&wc).cloned().unwrap_or_default();
             }
         }
     }
@@ -1766,6 +1766,10 @@ Pipe001=samples\p1.wav
 "#;
 
     fn load_fixture() -> (TempDir, Organ) {
+        load_definition(ODF)
+    }
+
+    fn load_definition(odf: &str) -> (TempDir, Organ) {
         let dir = TempDir::new("go");
         let samples_dir = dir.path().join("samples");
         std::fs::create_dir_all(&samples_dir).unwrap();
@@ -1785,7 +1789,7 @@ Pipe001=samples\p1.wav
         }
         let organ = load_grandorgue_common(
             "TestOrgan",
-            ODF,
+            odf,
             dir.path().to_path_buf(),
             dir.path().join("cache"),
             false,
@@ -1797,6 +1801,20 @@ Pipe001=samples\p1.wav
         )
         .unwrap();
         (dir, organ)
+    }
+
+    #[test]
+    fn a_windchest_can_stand_in_several_enclosures() {
+        let boxes = "NumberOfEnclosures=2\nEnclosure001=002\nEnclosure002=001\n";
+        let odf = ODF
+            .replace("[Organ]\n", "[Organ]\nNumberOfEnclosures=2\n")
+            .replace("Name=Main chest\n", &format!("Name=Main chest\n{}", boxes))
+            + "\n[Enclosure001]\nName=Swell\n\n[Enclosure002]\nName=General\n";
+        let (_dir, organ) = load_definition(&odf);
+        assert_eq!(*organ.ranks["001"].enclosures, [1, 0]);
+
+        let (_dir, organ) = load_fixture();
+        assert!(organ.ranks["001"].enclosures.is_empty());
     }
 
     #[test]

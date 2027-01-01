@@ -914,15 +914,29 @@ impl AppState {
             return;
         }
         let organ = Arc::clone(&self.organ);
+        // The boxes of the first enclosed rank of a manual
+        let enclosures_of_manual = |manual: &crate::organ::Manual| -> Arc<[usize]> {
+            let divisions = manual
+                .division_indices
+                .iter()
+                .filter_map(|&d| organ.divisions.get(d));
+            divisions
+                .flat_map(|d| &d.stop_indices)
+                .flat_map(|&s| organ.stops[s].effective_links())
+                .filter_map(|l| Some(&organ.ranks.get(&l.rank_id)?.enclosures))
+                .find(|enclosures| !enclosures.is_empty())
+                .cloned()
+                .unwrap_or_default()
+        };
+        // A box that several manuals share isn't the one of this manual
         let enclosure_of_manual = |manual: usize| -> Option<usize> {
-            organ.manuals.get(manual)?.division_indices.iter().find_map(|&d| {
-                organ.divisions.get(d)?.stop_indices.iter().find_map(|&s| {
-                    organ.stops[s]
-                        .effective_links()
-                        .iter()
-                        .find_map(|l| organ.ranks.get(&l.rank_id)?.enclosure)
-                })
-            })
+            let own = enclosures_of_manual(organ.manuals.get(manual)?);
+            if own.len() < 2 {
+                return own.first().copied();
+            }
+            let all: Vec<_> = organ.manuals.iter().map(enclosures_of_manual).collect();
+            let shared_by = |index: &usize| all.iter().filter(|e| e.contains(index)).count();
+            own.iter().copied().min_by_key(shared_by)
         };
         let target = self
             .console
@@ -1916,7 +1930,7 @@ mod tests {
             name: "Swell box".into(),
             min_level: 0.5,
         });
-        organ.ranks.get_mut("002").unwrap().enclosure = Some(0);
+        organ.ranks.get_mut("002").unwrap().enclosures = [0].into();
         organ.combinations.push(Combination {
             id: "g1".into(),
             name: "Tutti".into(),
@@ -2067,6 +2081,26 @@ mod tests {
         assert!(drain(&rx).is_empty());
         note_on(&mut state, &tx, 60, 5);
         assert_eq!(drain(&rx), ["on 60 Stop A"]);
+    }
+
+    #[test]
+    fn the_pedal_of_a_manual_moves_the_box_it_has_for_itself() {
+        let (_d, mut state, rx, tx) = console_setup();
+        let organ = Arc::get_mut(&mut state.organ).unwrap();
+        organ.enclosures.push(organ.enclosures[0].clone());
+        organ.ranks.get_mut("001").unwrap().enclosures = [0].into();
+        organ.ranks.get_mut("002").unwrap().enclosures = [0, 1].into();
+        state.console.enclosure_positions.push(1.0);
+        state.set_organ_mode(true, &tx);
+        drain(&rx);
+        for (channel, moved) in [
+            (0, "SetEnclosureLevel(0, 0.5)"),
+            (1, "SetEnclosureLevel(1, 0.5)"),
+        ] {
+            let pedal = TuiMessage::MidiControlChange(11, 0, channel);
+            state.handle_tui_message(pedal, &tx).unwrap();
+            assert_eq!(drain(&rx), [moved]);
+        }
     }
 
     #[test]

@@ -255,8 +255,9 @@ pub struct Rank {
     pub is_percussive: bool,
     /// Index into `Organ::perspectives` (0 when the organ has only one).
     pub perspective: usize,
-    /// Index into `Organ::enclosures` of the swell box this rank sits in.
-    pub enclosure: Option<usize>,
+    /// Indices into `Organ::enclosures` of the swell boxes this rank sits in.
+    /// Each of them makes it softer.
+    pub enclosures: Arc<[usize]>,
 }
 
 /// Represents a Windchest Group (defines shared tremulants/enclosures).
@@ -1232,8 +1233,22 @@ mod real_parse_tests {
                 println!("CONSOLE coupler {:?}", c);
             }
             println!("CONSOLE enclosures {:?}", organ.enclosures);
-            let enclosed: Vec<&str> = organ.ranks.values().filter(|r| r.enclosure.is_some()).map(|r| r.name.as_str()).take(3).collect();
-            println!("CONSOLE enclosed ranks {} e.g. {:?}", organ.ranks.values().filter(|r| r.enclosure.is_some()).count(), enclosed);
+            let enclosed: Vec<&str> = organ
+                .ranks
+                .values()
+                .filter(|r| !r.enclosures.is_empty())
+                .map(|r| r.name.as_str())
+                .take(3)
+                .collect();
+            println!(
+                "CONSOLE enclosed ranks {} e.g. {:?}",
+                organ
+                    .ranks
+                    .values()
+                    .filter(|r| !r.enclosures.is_empty())
+                    .count(),
+                enclosed
+            );
             println!("CONSOLE perspectives {:?}", organ.perspectives);
             for c in &organ.combinations {
                 let on = c.elements.iter().filter(|e| e.1).count();

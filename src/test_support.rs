@@ -279,7 +279,7 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
                 pipes,
                 is_percussive: false,
                 perspective: 0,
-                enclosure: None,
+                enclosures: Arc::default(),
             },
         );
     }

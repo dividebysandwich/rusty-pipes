@@ -481,7 +481,7 @@ impl AudioEngine {
                     .unwrap_or(1.0),
                 perspective_gain.get(voice.perspective).copied().unwrap_or(1.0),
             );
-            if let Some(e) = voice.enclosure {
+            for &e in voice.enclosures.iter() {
                 dyn_start *= enclosure_gain_prev.get(e).copied().unwrap_or(1.0);
                 dyn_end *= enclosure_gain.get(e).copied().unwrap_or(1.0);
             }

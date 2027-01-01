@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, canonicalize};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use crate::organ::{
     AltRank, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division,
@@ -871,6 +871,7 @@ fn build_console(
             min_level: 1.0,
         });
     }
+    let mut pipe_enclosures: HashMap<&str, Vec<usize>> = HashMap::new();
     for ep in list("EnclosurePipe") {
         let (Some(pipe), Some(enclosure)) = (field(ep, "PipeID"), field(ep, "EnclosureID")) else {
             continue;
@@ -879,8 +880,13 @@ fn build_console(
         else {
             continue;
         };
+        // The pipes of a rank are treated the same, like the last one listed
+        let boxes = pipe_enclosures.entry(pipe).or_default();
+        if !boxes.contains(&index) {
+            boxes.push(index);
+        }
         if let Some(rank) = organ.ranks.get_mut(rank_id) {
-            rank.enclosure = Some(index);
+            rank.enclosures = boxes.as_slice().into();
         }
         // Hauptwerk closes a box with a filter; here it is a plain gain, taken
         // from the attenuation the definition asks for when closed.
@@ -1590,7 +1596,7 @@ fn load_hauptwerk_with_cache(
                 windchest_group_id: None,
                 is_percussive: false,
                 perspective: 0,
-                enclosure: None,
+                enclosures: Arc::default(),
             },
         );
     }
@@ -2419,6 +2425,26 @@ mod tests {
              <ObjectList ObjectType=\"SwitchLinkage\">{links}</ObjectList>\n</Hauptwerk>"
         );
         xml.replace("</Hauptwerk>", &lists)
+    }
+
+    #[test]
+    fn a_pipe_can_stand_in_several_enclosures() {
+        let boxes = r#"<ObjectList ObjectType="Enclosure">
+<Enclosure><EnclosureID>1</EnclosureID><Name>Swell</Name></Enclosure>
+<Enclosure><EnclosureID>2</EnclosureID><Name>General</Name></Enclosure>
+</ObjectList>
+<ObjectList ObjectType="EnclosurePipe">
+<EnclosurePipe><PipeID>101</PipeID><EnclosureID>1</EnclosureID></EnclosurePipe>
+<EnclosurePipe><PipeID>102</PipeID><EnclosureID>2</EnclosureID></EnclosurePipe>
+<EnclosurePipe><PipeID>201</PipeID><EnclosureID>1</EnclosureID></EnclosurePipe>
+<EnclosurePipe><PipeID>201</PipeID><EnclosureID>2</EnclosureID></EnclosurePipe>
+</ObjectList>
+</Hauptwerk>"#;
+        let (_dir, organ) = setup(&VERBOSE.replace("</Hauptwerk>", boxes));
+        assert_eq!(*organ.ranks["2"].enclosures, [0, 1]);
+        // Two pipes in one box each aren't closed twice
+        assert_eq!(*organ.ranks["1"].enclosures, [1]);
+        assert!(organ.ranks["3"].enclosures.is_empty());
     }
 
     #[test]

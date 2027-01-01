@@ -436,7 +436,7 @@ fn enclosure_scales_enclosed_ranks_only() {
             name: "Swell".into(),
             min_level: 0.25,
         }];
-        o.ranks.get_mut("001").unwrap().enclosure = Some(0);
+        o.ranks.get_mut("001").unwrap().enclosures = [0].into();
         o
     };
     let closed = [AppMessage::SetEnclosureLevel(0, 0.25)];
@@ -448,6 +448,27 @@ fn enclosure_scales_enclosed_ranks_only() {
 }
 
 #[test]
+fn a_rank_in_two_enclosures_is_closed_by_both() {
+    let dir = TempDir::new("encl");
+    let make = || {
+        let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
+        o.enclosures = vec![Enclosure::default(); 2];
+        o.ranks.get_mut("001").unwrap().enclosures = [0, 1].into();
+        o
+    };
+    let level = AppMessage::SetEnclosureLevel;
+    for (messages, gain) in [
+        (vec![level(0, 0.5)], 0.5),
+        (vec![level(1, 0.25)], 0.25),
+        (vec![level(0, 0.5), level(1, 0.25)], 0.125),
+    ] {
+        let out = render_note(make(), &messages, "Stop A", 64);
+        let expected: Vec<f32> = plain("Stop A", 64).iter().map(|s| s * gain).collect();
+        assert_same(&out, &expected);
+    }
+}
+
+#[test]
 fn enclosure_changes_ramp_without_steps() {
     let dir = TempDir::new("encl");
     let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
@@ -456,7 +477,7 @@ fn enclosure_changes_ramp_without_steps() {
         name: "Swell".into(),
         min_level: 0.0,
     }];
-    o.ranks.get_mut("001").unwrap().enclosure = Some(0);
+    o.ranks.get_mut("001").unwrap().enclosures = [0].into();
     let mut h = Harness::new(o, FIXTURE_RATE, 0.5);
     h.send(on(60, "Stop A"));
     h.render(10);
