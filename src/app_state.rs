@@ -524,6 +524,21 @@ impl AppState {
         Ok(())
     }
 
+    /// A state that neither reads nor writes the user's config directory.
+    #[cfg(test)]
+    pub fn for_tests(organ: Organ) -> Self {
+        let (discard, _) = std::sync::mpsc::channel();
+        let mut state = Self::new(Arc::new(organ), "test-organ", 0.5, 64, KeyboardLayout::Qwerty)
+            .unwrap();
+        state.midi_control_map = MidiControlMap::new();
+        state.presets = Default::default();
+        state.organ_state_tx = discard;
+        state.console_settings_path = None;
+        state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
+        state.organ_mode = false;
+        state
+    }
+
     // --- Organ mode ---
 
     /// Tells the audio engine what the console wants to sound right now.

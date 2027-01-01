@@ -50,10 +50,36 @@ Cesar Franck - Chorale No. 3 - Friesach organ: [[FLAC](https://playspoon.com/fil
 * Graphical and text mode (TUI) user interface
 * REST API for remote control and physical organ consoles
 * Web UI for desktop, tablet and phone
+* Organ mode: play the organ through the manuals, stops, couplers, swell boxes and combinations of its definition
+* Perspective mixer for sample sets recorded from several positions
+
+## Direct mode and organ mode
+
+Rusty Pipes can be played in two ways. Switch between them with the Direct/Organ selector at the top of the desktop window, the Organ tab of the terminal UI (Home key) or the Organ tab of the web UI. The choice is remembered per organ.
+
+**Direct mode** is how Rusty Pipes has always worked: every stop is mapped to one or more MIDI channels, and whatever arrives on a channel sounds on the stops mapped to it. The organ's manuals and couplers play no part.
+
+**Organ mode** uses the console described in the organ definition file:
+
+* Each manual (and the pedal) listens to one MIDI channel. The channels suggested by the definition are used at first and can be changed per manual.
+* Stops are drawn per manual. A key sounds the drawn stops of its own manual.
+* Couplers add another manual's stops, including octave couplers.
+* Swell boxes are controlled with a slider, or with an expression or volume pedal (MIDI CC 11 or CC 7) on the channel of the enclosed manual.
+* Combinations defined in the organ file (generals and divisionals) recall their registration. With "Set" armed, the next combination you choose stores the current registration instead.
+* "Cancel" switches everything off.
+* The F1-F12 presets also remember the organ-mode registration.
+
+Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do. The organ's graphical console is not shown yet, and MIDI-learn bindings apply to direct mode only.
+
+### Perspectives
+
+Some sample sets contain the same pipes recorded from several positions (for example close, front and rear). They are listed under "Perspectives" in organ mode. Tick the ones to load and reload the organ; their levels can then be mixed while playing, in both modes. Only ticked perspectives use memory. By default the perspective that previous versions played is loaded alone.
 
 ## Missing features / Limitations / Known Issues
 
-* No support for split manuals and switches
+* The organ's graphical console is not displayed
+* Swell boxes change volume only, they do not filter the sound
+* In Hauptwerk sets only the common console objects are used, not the full switch logic
 * Does not work as a plugin in DAWs
 
 *Contributions to add the above or other features are welcome!*

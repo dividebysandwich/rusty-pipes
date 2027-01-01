@@ -493,3 +493,97 @@ fn alternate_rank_is_used_while_its_tremulant_is_on() {
         &plain("Stop B", 60),
     );
 }
+
+// --- Organ mode, end to end: MIDI -> console routing -> engine ---
+
+use crate::app_state::AppState;
+use crate::console_state::ConsoleAction;
+use crate::organ::{Coupler, Division, Manual};
+
+/// The fixture organ with two manuals (Stop A on channel 1, Stop B on
+/// channel 2) and a coupler that adds the second manual to the first.
+fn console_fixture(dir: &std::path::Path) -> Organ {
+    let mut organ = build_fixture_organ(dir, FixtureMode::Precached);
+    for i in 0..2usize {
+        organ.manuals.push(Manual {
+            id: i.to_string(),
+            name: format!("Manual {}", i + 1),
+            first_midi_note: 36,
+            key_count: 61,
+            division_indices: vec![i],
+            midi_channel_hint: Some(i as u8),
+            ..Default::default()
+        });
+        organ.divisions.push(Division {
+            id: i.to_string(),
+            name: format!("Division {}", i + 1),
+            stop_indices: vec![i],
+            tremulant_ids: Vec::new(),
+        });
+    }
+    organ.couplers.push(Coupler {
+        id: "c".into(),
+        name: "II/I".into(),
+        source_manual: 0,
+        dest_division: 1,
+        ..Default::default()
+    });
+    organ
+}
+
+/// Plays one note through `AppState` (which routes it) into the engine.
+fn play_through_state(organ_mode: bool, setup: impl Fn(&mut AppState, &mpsc::Sender<AppMessage>)) -> Vec<f32> {
+    let dir = TempDir::new("e2e");
+    let mut state = AppState::for_tests(console_fixture(dir.path()));
+    let (tx, rx) = mpsc::channel();
+    state.set_organ_mode(organ_mode, &tx);
+    setup(&mut state, &tx);
+
+    let mut h = Harness::new(console_fixture(dir.path()), FIXTURE_RATE, 0.5);
+    let mut pump = |h: &mut Harness, blocks: usize| {
+        for msg in rx.try_iter() {
+            h.send(msg);
+        }
+        h.render(blocks);
+    };
+    pump(&mut h, 2);
+    state
+        .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0), &tx)
+        .unwrap();
+    pump(&mut h, 30);
+    state
+        .handle_tui_message(TuiMessage::MidiNoteOff(60, 0), &tx)
+        .unwrap();
+    pump(&mut h, 40);
+    h.out
+}
+
+#[test]
+fn organ_mode_sounds_like_the_same_stops_in_direct_mode() {
+    // Stop A drawn on manual I == Stop A mapped to channel 1.
+    let organ_mode = play_through_state(true, |state, tx| {
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, tx);
+    });
+    let direct = play_through_state(false, |state, tx| {
+        state.set_stop_channel_state(0, 0, true, tx).unwrap();
+    });
+    assert_same(&organ_mode, &direct);
+    assert_same(&organ_mode, &plain("Stop A", 60));
+
+    // With the coupler, manual I also plays the stop of manual II.
+    let coupled = play_through_state(true, |state, tx| {
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, tx);
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, tx);
+        state.console_action(ConsoleAction::SetCoupler { index: 0, on: true }, tx);
+    });
+    let both: Vec<f32> = plain("Stop A", 60)
+        .iter()
+        .zip(plain("Stop B", 60))
+        .map(|(a, b)| a + b)
+        .collect();
+    assert_same(&coupled, &both);
+
+    // Nothing drawn: silence.
+    let silent = play_through_state(true, |_, _| {});
+    assert!(silent.iter().all(|s| *s == 0.0));
+}
