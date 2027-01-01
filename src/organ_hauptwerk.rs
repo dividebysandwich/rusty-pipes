@@ -20,6 +20,7 @@ use crate::organ_cache;
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
 use crate::organ_hauptwerk_switches::{Outputs, PipeOutputs, build_switch_network};
 use crate::organ_pallets::{Link, Pallets, split_by_key};
+use crate::wind::Flutter;
 use crate::wav_converter;
 
 // XML Helper Definitions
@@ -112,7 +113,7 @@ struct XmlRank {
     division_id: String,
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
 struct XmlPipe {
     #[serde(rename = "PipeID", default = "default_string")]
     id: String,
@@ -135,6 +136,54 @@ struct XmlPipe {
     wind_flow: Option<String>,
     #[serde(rename = "WindSupply_ReferencePressureDifferenceInches", default)]
     wind_reference: Option<String>,
+    /// How the speed of its key lets the wind in
+    #[serde(rename = "WindSupply_KeyVelocityResp_RespondToVelocity", default)]
+    key_responds: Option<String>,
+    #[serde(rename = "WindSupply_KeyVelocityResp_InitialFlowScalingPct", default)]
+    key_initial_flow: Option<String>,
+    #[serde(rename = "WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMinVel", default)]
+    key_slow_ms: Option<String>,
+    #[serde(rename = "WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMaxVel", default)]
+    key_fast_ms: Option<String>,
+    /// How its wind wavers
+    #[serde(rename = "WindSupply_FlowRandomisation_RandomiseFlow", default)]
+    flow_wavers: Option<String>,
+    #[serde(rename = "WindSupply_FlowRandomisation_PositiveAcceleratingCoeff", default)]
+    flow_pull: Option<String>,
+    #[serde(rename = "WindSupply_FlowRandomisation_PositiveDampingCoeff", default)]
+    flow_damping: Option<String>,
+    #[serde(rename = "WindSupply_FlowRandomisation_IndexGeneratingProbabilityFn", default)]
+    flow_index: Option<String>,
+    #[serde(rename = "WindSupply_FlowRandomisation_MaxFlowFluctuationPct", default)]
+    flow_max: Option<String>,
+    /// How the depth of its tremulant wavers
+    #[serde(rename = "TremulantDepthRandomisation_RandomiseTremDepth", default)]
+    tremulant_wavers: Option<String>,
+    #[serde(rename = "TremulantDepthRandomisation_PositiveAcceleratingCoeff", default)]
+    tremulant_pull: Option<String>,
+    #[serde(rename = "TremulantDepthRandomisation_PositiveDampingCoeff", default)]
+    tremulant_damping: Option<String>,
+    #[serde(rename = "TremulantDepthRandomisation_IndexGeneratingProbabilityFn", default)]
+    tremulant_index: Option<String>,
+    #[serde(rename = "TremulantDepthRandomisation_MaxDepthFluctuationPct", default)]
+    tremulant_max: Option<String>,
+}
+
+/// Something that wavers at random, if the definition turns that on.
+fn read_flutter(
+    is_on: Option<&str>,
+    max_percent: Option<f32>,
+    pull: Option<f32>,
+    damping: Option<f32>,
+    index: Option<f32>,
+) -> Option<Flutter> {
+    let flutter = Flutter {
+        max: max_percent.filter(|m| m.is_finite())? / 100.0,
+        pull: pull.filter(|p| p.is_finite())?,
+        damping: damping.filter(|d| d.is_finite()).unwrap_or(0.0),
+        index: index.filter(|i| i.is_finite()).unwrap_or(1.0),
+    };
+    (is_on == Some("Y") && flutter.max > 0.0 && flutter.pull > 0.0).then_some(flutter)
 }
 
 impl XmlPipe {
@@ -848,6 +897,20 @@ fn build_console(
                 switch_ids: field(t, "ControllingSwitchID")
                     .map(|s| vec![s.to_string()])
                     .unwrap_or_default(),
+                rate_flutter: read_flutter(
+                    field(t, "FrequencyRandomisation_RandomiseFrequency"),
+                    field_num(t, "FrequencyRandomisation_MaxFreqFluctuationPct"),
+                    field_num(t, "FrequencyRandomisation_PositiveAcceleratingCoeff"),
+                    field_num(t, "FrequencyRandomisation_PositiveDampingCoeff"),
+                    field_num(t, "FrequencyRandomisation_IndexGeneratingProbabilityFn"),
+                ),
+                depth_flutter: read_flutter(
+                    field(t, "DepthRandomisation_RandomiseDepth"),
+                    field_num(t, "DepthRandomisation_fMaxDepthFluctuationPct"),
+                    field_num(t, "DepthRandomisation_PositiveAcceleratingCoeff"),
+                    field_num(t, "DepthRandomisation_PositiveDampingCoeff"),
+                    field_num(t, "DepthRandomisation_IndexGeneratingProbabilityFn"),
+                ),
                 ..Default::default()
             },
         );
@@ -1520,11 +1583,7 @@ fn load_hauptwerk_with_cache(
                                             .parse()
                                             .unwrap_or(0),
                                         pallet_switch: None,
-                                        pitch_hz: None,
-                                        harmonic: None,
-                                        wind_compartment: None,
-                                        wind_flow: None,
-                                        wind_reference: None,
+                                        ..Default::default()
                                     }),
                                     "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                         id: obj.a.unwrap_or_default(),
@@ -1653,11 +1712,7 @@ fn load_hauptwerk_with_cache(
                                     rank_id: obj.b.unwrap_or_default(),
                                     midi_note: obj.d.as_deref().unwrap_or("0").parse().unwrap_or(0),
                                     pallet_switch: None,
-                                        pitch_hz: None,
-                                        harmonic: None,
-                                        wind_compartment: None,
-                                        wind_flow: None,
-                                        wind_reference: None,
+                                        ..Default::default()
                                 }),
                                 "Pipe_SoundEngine01_Layer" => xml_layers.push(XmlLayer {
                                     id: obj.a.unwrap_or_default(),
@@ -2486,6 +2541,27 @@ fn load_hauptwerk_with_cache(
                     &layer.wind_tone_db,
                 ),
                 overtones_from: hz * 2.0,
+                initial_flow: if pipe.key_responds.as_deref() == Some("Y") {
+                    opt_num::<f32>(&pipe.key_initial_flow).map_or(1.0, |p| p / 100.0)
+                } else {
+                    1.0
+                },
+                slow_key_ms: opt_num(&pipe.key_slow_ms).unwrap_or(0.0),
+                fast_key_ms: opt_num(&pipe.key_fast_ms).unwrap_or(0.0),
+                flutter: read_flutter(
+                    pipe.flow_wavers.as_deref(),
+                    opt_num(&pipe.flow_max),
+                    opt_num(&pipe.flow_pull),
+                    opt_num(&pipe.flow_damping),
+                    opt_num(&pipe.flow_index),
+                ),
+                tremulant_flutter: read_flutter(
+                    pipe.tremulant_wavers.as_deref(),
+                    opt_num(&pipe.tremulant_max),
+                    opt_num(&pipe.tremulant_pull),
+                    opt_num(&pipe.tremulant_damping),
+                    opt_num(&pipe.tremulant_index),
+                ),
             };
             pipe_outputs.winds.push((pipe.rank_id.as_str(), pipe.midi_note, compartment, wind));
         }

@@ -419,6 +419,9 @@ pub struct Tremulant {
     /// How held keys change over to the ranks that were recorded with it.
     /// Without this they only do so when they are pressed again.
     pub fades: Option<TremulantFades>,
+    /// How its speed and its depth waver by themselves.
+    pub rate_flutter: Option<crate::wind::Flutter>,
+    pub depth_flutter: Option<crate::wind::Flutter>,
 }
 
 /// How long the ranks that are recorded with and without a tremulant take to

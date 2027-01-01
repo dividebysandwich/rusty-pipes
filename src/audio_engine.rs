@@ -418,6 +418,8 @@ impl AudioEngine {
                 .or_insert(TremulantLfo {
                     phase: 0.0,
                     current_level: 0.0,
+                    rate: crate::wind::FlutterState::new(1),
+                    depth: crate::wind::FlutterState::new(2),
                 });
 
             if lfo.current_level != target_level {
@@ -451,11 +453,17 @@ impl AudioEngine {
             } else {
                 0.0
             };
+            // A tremulant can waver in its speed and in its depth
+            let waver = |flutter: &Option<crate::wind::Flutter>, state: &mut crate::wind::FlutterState| {
+                flutter.as_ref().map_or(1.0, |flutter| 1.0 + state.advance(flutter, dt))
+            };
+            let freq = freq * waver(&trem_def.rate_flutter, &mut lfo.rate);
             let phase_inc = (freq * buffer_size_frames as f32) / sample_rate as f32;
             lfo.phase = (lfo.phase + phase_inc) % 1.0;
 
             let sine_val = (lfo.phase * std::f32::consts::TAU).sin();
             let am_swing = trem_def.amp_mod_depth * 0.01 * TREMULANT_AM_BOOST;
+            let am_swing = am_swing * waver(&trem_def.depth_flutter, &mut lfo.depth).max(0.0);
             let active_am = 1.0 + (sine_val * am_swing * 0.5);
             let final_am = 1.0 + (active_am - 1.0) * lfo.current_level;
 
@@ -540,11 +548,18 @@ impl AudioEngine {
                 continue;
             }
 
+            // What the pipe does with its wind by itself: it gets less while
+            // its key goes down slowly, and it can waver
+            let (breath_start, breath_end) = match voice.wind {
+                Some(wind) => voice.breath.advance(&wind, dt),
+                None => ((1.0, 1.0), (1.0, 1.0)),
+            };
+
             // Calculate Tremulant Impact
             let (trem_start_am, trem_end_am) = if let Some(wc_id) = &voice.windchest_group_id {
                 let start = *prev_windchest_mods.get(wc_id).unwrap_or(&1.0);
                 let end = *current_windchest_mods.get(wc_id).unwrap_or(&1.0);
-                (start, end)
+                (1.0 + (start - 1.0) * breath_start.1, 1.0 + (end - 1.0) * breath_end.1)
             } else {
                 (1.0, 1.0)
             };
@@ -558,15 +573,16 @@ impl AudioEngine {
                 (tuned(pipe_pitch_prev), tuned(pipe_pitch))
             });
             // Weak wind makes the pipe softer, lower and duller
-            let blown_at = |pressures: &[f32]| {
+            let blown_at = |pressures: &[f32], flow: f32| {
                 let wind = voice.wind.as_ref();
                 let pressure = wind.and_then(|w| pressures.get(w.compartment));
                 match (wind, pressure) {
-                    (Some(wind), Some(pressure)) => wind.sound_at(*pressure),
+                    (Some(wind), Some(pressure)) => wind.sound_with(*pressure, flow),
                     _ => (1.0, 1.0, 1.0),
                 }
             };
-            let (blown_start, blown_end) = (blown_at(wind_prev), blown_at(wind_now));
+            let blown_start = blown_at(wind_prev, breath_start.0);
+            let blown_end = blown_at(wind_now, breath_end.0);
             let pitch_start = (1.0 + (trem_start_am - 1.0) * 0.1) * tuned_start * blown_start.1;
             let pitch_end = (1.0 + (trem_end_am - 1.0) * 0.1) * tuned_end * blown_end.1;
             let avg_pitch = (pitch_start + pitch_end) * 0.5;

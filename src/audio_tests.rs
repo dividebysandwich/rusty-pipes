@@ -760,7 +760,7 @@ fn organ_with_wind(dir: &std::path::Path, flow: f32) -> Organ {
             sounds_from: 50.0,
             cents_per_percent: 2.0,
             tone_db_per_percent: 0.0,
-            overtones_from: 0.0,
+            ..Default::default()
         });
     }
     organ.wind = Some(model);
@@ -796,6 +796,100 @@ fn a_pipe_that_takes_much_wind_gets_softer_and_lower() {
     assert!((0.75..0.78).contains(&softer), "{}", softer);
     let cents = 1200.0 * (weak_frequency / frequency).log2();
     assert!((-24.0..-22.8).contains(&cents), "{}", cents);
+}
+
+#[test]
+fn a_slow_key_makes_the_pipe_speak_softly_at_first() {
+    let dir = TempDir::new("wind");
+    let render = |velocity: u8| {
+        let mut organ = organ_with_wind(dir.path(), 0.0);
+        for pipe in organ.ranks.get_mut("001").unwrap().pipes.values_mut() {
+            let wind = pipe.voicing.wind.as_mut().unwrap();
+            // Three quarters of the wind at first, all of it 30 blocks later
+            wind.initial_flow = 0.75;
+            wind.slow_key_ms = (30 * BLOCK) as f32 * 1000.0 / FIXTURE_RATE as f32;
+            wind.fast_key_ms = 0.01;
+        }
+        let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+        h.send(AppMessage::NoteOn(64, velocity, "Stop A".to_string()));
+        h.render(60);
+        let level = |blocks: std::ops::Range<usize>| {
+            rms(&h.out[blocks.start * BLOCK * 2..blocks.end * BLOCK * 2])
+        };
+        (level(0..8), level(40..60))
+    };
+    let (fast_start, fast_later) = render(127);
+    let (slow_start, slow_later) = render(1);
+    // The pipe begins to sound at half of its wind, so at three quarters it
+    // has half of its level, and that rises
+    assert!((0.5..0.7).contains(&(slow_start / fast_start)), "{} {}", slow_start, fast_start);
+    assert!((slow_later / fast_later - 1.0).abs() < 0.001);
+}
+
+#[test]
+fn wavering_wind_is_heard_but_stays_small() {
+    let dir = TempDir::new("wind");
+    let render = |max: f32| {
+        let mut organ = organ_with_wind(dir.path(), 0.0);
+        for pipe in organ.ranks.get_mut("001").unwrap().pipes.values_mut() {
+            pipe.voicing.wind.as_mut().unwrap().flutter = Some(crate::wind::Flutter {
+                max,
+                pull: 179.0,
+                damping: 9.2,
+                index: 1.0,
+            });
+        }
+        let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+        h.send(on(64, "Stop A"));
+        h.render(400);
+        // The level of each stretch of ten blocks
+        let levels = h.out.chunks(10 * BLOCK * 2).skip(1).map(rms);
+        levels.collect::<Vec<f32>>()
+    };
+    let steady = render(0.0);
+    let spread = |levels: &[f32]| {
+        let highest = levels.iter().copied().fold(0.0, f32::max);
+        let lowest = levels.iter().copied().fold(f32::MAX, f32::min);
+        highest / lowest
+    };
+    assert!(spread(&steady) < 1.03, "{}", spread(&steady));
+    // 12 percent of the wind are 24 percent of the level of this pipe at most
+    let wavering = render(0.12);
+    assert!((1.05..1.7).contains(&spread(&wavering)), "{}", spread(&wavering));
+}
+
+#[test]
+fn a_tremulant_can_waver_in_speed_and_depth() {
+    let dir = TempDir::new("wind");
+    let render = |rate: f32, depth: f32| {
+        let mut organ = build_fixture_organ(dir.path(), FixtureMode::Precached);
+        let flutter = |max: f32| {
+            (max > 0.0).then_some(crate::wind::Flutter {
+                max,
+                pull: 44.0,
+                damping: 4.6,
+                index: 1.0,
+            })
+        };
+        let tremulant = organ.tremulants.get_mut("001").unwrap();
+        tremulant.rate_flutter = flutter(rate);
+        tremulant.depth_flutter = flutter(depth);
+        let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+        h.send(AppMessage::SetTremulantActive("001".to_string(), true));
+        h.send(on(64, "Stop A"));
+        h.render(600);
+        h.out
+    };
+    let steady = render(0.0, 0.0);
+    assert!(rms(&steady) > 0.01);
+    for (rate, depth) in [(0.25, 0.0), (0.0, 0.5)] {
+        let wavering = render(rate, depth);
+        assert!(wavering.iter().all(|sample| sample.is_finite()));
+        // It is the same tremulant, but no longer the same all the time
+        let difference = diff_stats(&wavering, &steady);
+        assert!(difference.max_abs > 0.005, "{:?}", difference);
+        assert!((rms(&wavering) / rms(&steady) - 1.0).abs() < 0.1);
+    }
 }
 
 #[test]

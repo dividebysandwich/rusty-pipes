@@ -22,6 +22,9 @@ pub const TREMULANT_AM_BOOST: f32 = 1.0;
 pub struct TremulantLfo {
     pub phase: f32,
     pub current_level: f32,
+    /// How its speed and its depth waver at the moment
+    pub rate: crate::wind::FlutterState,
+    pub depth: crate::wind::FlutterState,
 }
 
 /// Connects a voice to the loader thread that provides the rest of its sample.
@@ -66,8 +69,10 @@ pub struct Voice {
     /// Index into the engine's pitches of pipes, and the part of its
     /// frequency that the sample gets higher by with each step of that pitch.
     pub pitch: Option<(usize, f32)>,
-    /// What the wind of the organ does to the pipe
+    /// What the wind of the organ does to the pipe, and what the pipe does
+    /// with it at the moment
     pub wind: Option<crate::wind::PipeWind>,
+    pub breath: crate::wind::Breath,
     /// Frames of silence that are still to come before the sample
     lead_in: usize,
     /// How long the release of this pipe waits after its key
@@ -140,6 +145,7 @@ impl Voice {
             swell_tone: None,
             pitch: None,
             wind: None,
+            breath: crate::wind::Breath::new(0),
             lead_in: 0,
             release_delay_frames: 0,
             input_buffer: Vec::new(),

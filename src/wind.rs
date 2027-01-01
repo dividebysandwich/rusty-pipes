@@ -104,6 +104,149 @@ pub struct PipeWind {
     pub tone_db_per_percent: f32,
     /// The frequency (Hz) where these overtones begin
     pub overtones_from: f32,
+    /// The part of its wind that the pipe gets at the moment its key goes
+    /// down, and the milliseconds until it gets all of it with the slowest
+    /// and with the fastest key. Nothing happens unless the part is below 1.
+    pub initial_flow: f32,
+    pub slow_key_ms: f32,
+    pub fast_key_ms: f32,
+    /// How its wind wavers by itself, as a part of what it gets
+    pub flutter: Option<Flutter>,
+    /// How the depth of the tremulant wavers for this pipe
+    pub tremulant_flutter: Option<Flutter>,
+}
+
+/// Something that wavers at random around its usual value, by at most the
+/// part `max` of it. It is drawn to a random place like a weight on a spring
+/// (see `Motion::Inertia` of the switches): per second its speed grows by
+/// `pull` times the distance and shrinks by `damping` times itself. The place
+/// is a random number between 0 and 1 to the power of `index`, to either
+/// side: the higher the index, the rarer it is far out.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Flutter {
+    pub max: f32,
+    pub pull: f32,
+    pub damping: f32,
+    pub index: f32,
+}
+
+/// How often something that wavers is drawn to a new place, in seconds.
+const FLUTTER_INTERVAL: f32 = 0.01;
+
+/// Where something that wavers is at the moment.
+#[derive(Debug, Clone, Copy)]
+pub struct FlutterState {
+    value: f32,
+    speed: f32,
+    target: f32,
+    /// Seconds until it is drawn somewhere else
+    wait: f32,
+    seed: u32,
+}
+
+impl FlutterState {
+    /// `seed` makes it differ from the others.
+    pub fn new(seed: u64) -> Self {
+        let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+        Self {
+            value: 0.0,
+            speed: 0.0,
+            target: 0.0,
+            wait: 0.0,
+            seed: (mixed as u32) | 1,
+        }
+    }
+
+    /// A number from 0 to 1 that nobody can tell beforehand.
+    fn random(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        (self.seed >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Lets time pass. Returns the part of the usual value that is to be
+    /// added to it now.
+    pub fn advance(&mut self, flutter: &Flutter, seconds: f32) -> f32 {
+        if flutter.pull <= 0.0 || flutter.max == 0.0 || !seconds.is_finite() {
+            return 0.0;
+        }
+        let damping = flutter.damping.max(0.0);
+        let longest = 1.0 / (8.0 * flutter.pull.sqrt().max(damping).max(1.0));
+        let mut left = seconds.clamp(0.0, 1.0);
+        while left > 0.0 {
+            if self.wait <= 0.0 {
+                let side = if self.random() < 0.5 { -1.0 } else { 1.0 };
+                self.target = side * self.random().powf(flutter.index.max(0.0));
+                self.wait = FLUTTER_INTERVAL;
+            }
+            let dt = left.min(self.wait).min(longest).max(1e-6);
+            self.speed += (flutter.pull * (self.target - self.value) - damping * self.speed) * dt;
+            self.value += self.speed * dt;
+            if self.value.abs() > 1.0 {
+                self.value = self.value.clamp(-1.0, 1.0);
+                self.speed = 0.0;
+            }
+            left -= dt;
+            self.wait -= dt;
+        }
+        self.value * flutter.max
+    }
+}
+
+/// What a single sounding pipe does with its wind at the moment: how much it
+/// gets since its key went down, and how that wavers.
+#[derive(Debug, Clone, Copy)]
+pub struct Breath {
+    /// The part of its wind that the key lets through so far
+    key_flow: f32,
+    key_flow_per_second: f32,
+    flutter: FlutterState,
+    tremulant_flutter: FlutterState,
+    /// The factors for its wind and for the depth of its tremulant at the
+    /// end of the last block
+    last: (f32, f32),
+}
+
+impl Breath {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            key_flow: 1.0,
+            key_flow_per_second: 0.0,
+            flutter: FlutterState::new(seed),
+            tremulant_flutter: FlutterState::new(seed ^ 0x5555_5555),
+            last: (1.0, 1.0),
+        }
+    }
+
+    /// The key of the pipe goes down with this velocity (1 to 127).
+    pub fn press(&mut self, wind: &PipeWind, velocity: u8) {
+        if !(0.0..1.0).contains(&wind.initial_flow) || wind.initial_flow == 0.0 {
+            return;
+        }
+        let speed = (velocity.clamp(1, 127) - 1) as f32 / 126.0;
+        let ms = wind.slow_key_ms + (wind.fast_key_ms - wind.slow_key_ms) * speed;
+        if ms > 0.0 {
+            self.key_flow = wind.initial_flow;
+            self.key_flow_per_second = (1.0 - wind.initial_flow) * 1000.0 / ms;
+            self.last.0 = self.key_flow;
+        }
+    }
+
+    /// Lets time pass. Returns the factors for the wind of the pipe and for
+    /// the depth of its tremulant, at the beginning and at the end of it.
+    pub fn advance(&mut self, wind: &PipeWind, seconds: f32) -> ((f32, f32), (f32, f32)) {
+        let before = self.last;
+        self.key_flow = (self.key_flow + self.key_flow_per_second * seconds).min(1.0);
+        let waver = |flutter: &Option<Flutter>, state: &mut FlutterState| match flutter {
+            Some(flutter) => 1.0 + state.advance(flutter, seconds),
+            None => 1.0,
+        };
+        let flow = self.key_flow * waver(&wind.flutter, &mut self.flutter);
+        let depth = waver(&wind.tremulant_flutter, &mut self.tremulant_flutter);
+        self.last = (flow, depth.max(0.0));
+        (before, self.last)
+    }
 }
 
 impl PipeWind {
@@ -131,9 +274,16 @@ impl PipeWind {
 
     /// Factors for the level and the pitch of the pipe at a pressure of its
     /// chest, and the gain of its overtones.
+    #[cfg(test)]
     pub fn sound_at(&self, pressure: f32) -> (f32, f32, f32) {
-        let percent = self.percent(pressure);
-        if percent == 100.0 {
+        self.sound_with(pressure, 1.0)
+    }
+
+    /// The same for a pipe that only gets the part `flow` of the wind that
+    /// the pressure would give it (see `Breath`).
+    pub fn sound_with(&self, pressure: f32, flow: f32) -> (f32, f32, f32) {
+        let percent = self.percent(pressure) * flow;
+        if (percent - 100.0).abs() < 0.001 {
             return (1.0, 1.0, 1.0);
         }
         let missing = 100.0 - percent;
@@ -397,7 +547,7 @@ mod tests {
             sounds_from: 60.0,
             cents_per_percent: 1.0,
             tone_db_per_percent: 0.5,
-            overtones_from: 0.0,
+            ..Default::default()
         };
         let demand = [0.0, pipe.demand(), 0.0];
         state.advance(5.0, &demand);
@@ -496,6 +646,67 @@ mod tests {
         assert!((inches(&state, 1) - 3.5).abs() < 0.01, "{}", inches(&state, 1));
         let sag = 3.5 - inches(&state, 2);
         assert!((0.02..0.2).contains(&sag), "{}", sag);
+    }
+
+    #[test]
+    fn a_slow_key_lets_the_wind_in_slowly() {
+        let pipe = PipeWind {
+            rest: 4.0 * INCH,
+            initial_flow: 0.9,
+            slow_key_ms: 100.0,
+            fast_key_ms: 0.1,
+            ..Default::default()
+        };
+        let flows = |velocity: u8| {
+            let mut breath = Breath::new(1);
+            breath.press(&pipe, velocity);
+            let steps = (0..4).map(|_| breath.advance(&pipe, 0.05).1.0);
+            steps.collect::<Vec<f32>>()
+        };
+        // Half way after 50 ms, and all of it after 100
+        let slow = flows(1);
+        assert!((slow[0] - 0.95).abs() < 0.001 && slow[1] == 1.0 && slow[3] == 1.0, "{:?}", slow);
+        assert_eq!(flows(127), [1.0; 4]);
+        // The block begins where the last one ended
+        let mut breath = Breath::new(1);
+        breath.press(&pipe, 1);
+        assert_eq!(breath.advance(&pipe, 0.05).0.0, 0.9);
+        assert!((breath.advance(&pipe, 0.05).0.0 - 0.95).abs() < 0.001);
+        // A pipe that doesn't care about its key has all its wind at once
+        let plain = PipeWind::default();
+        let mut breath = Breath::new(1);
+        breath.press(&plain, 1);
+        assert_eq!(breath.advance(&plain, 0.01), ((1.0, 1.0), (1.0, 1.0)));
+    }
+
+    #[test]
+    fn wind_wavers_within_its_bounds() {
+        let waver = |index: f32, seed: u64| {
+            let flutter = Flutter {
+                max: 0.12,
+                pull: 179.0,
+                damping: 9.2,
+                index,
+            };
+            let mut state = FlutterState::new(seed);
+            let values = (0..4000).map(|_| state.advance(&flutter, 0.005));
+            values.collect::<Vec<f32>>()
+        };
+        let size = |values: &[f32]| {
+            (values.iter().map(|v| v * v).sum::<f32>() / values.len() as f32).sqrt()
+        };
+        let even = waver(1.0, 7);
+        assert!(even.iter().all(|v| v.abs() <= 0.12));
+        assert!(size(&even) > 0.01, "{}", size(&even));
+        // It moves slowly: from one block to the next only a little
+        let steps = even.windows(2).map(|w| (w[1] - w[0]).abs());
+        assert!(steps.fold(0.0, f32::max) < 0.02);
+        // No two pipes waver alike
+        assert_ne!(even, waver(1.0, 8));
+        // With a high index it is rarely drawn far, so it wavers less
+        let rare = waver(170.0, 7);
+        assert!(size(&rare) < size(&even) * 0.2, "{} {}", size(&rare), size(&even));
+        assert!(size(&rare) > 0.0);
     }
 
     #[test]

@@ -1915,6 +1915,23 @@ mod real_organ_tests {
                     println!("  wind with {} pipes each {:?}, the first pipe {:?}", count, inches(&wind), sound);
                 }
                 println!("  pipes with wind {}", winds.len());
+                let wavering: Vec<&PipeWind> = winds.iter().filter(|w| w.flutter.is_some()).collect();
+                let keyed = winds.iter().filter(|w| w.initial_flow < 1.0 && w.initial_flow > 0.0);
+                println!("  wind wavers for {} pipes, follows the key for {}", wavering.len(), keyed.count());
+                if let Some(pipe) = wavering.first() {
+                    // How far the first of them gets within a minute
+                    let flutter = pipe.flutter.unwrap();
+                    let mut state = crate::wind::FlutterState::new(3);
+                    let values: Vec<f32> = (0..12_000).map(|_| state.advance(&flutter, 0.005)).collect();
+                    let size = (values.iter().map(|v| v * v).sum::<f32>() / values.len() as f32).sqrt();
+                    let most = values.iter().fold(0.0f32, |most, v| most.max(v.abs()));
+                    let sound = pipe.sound_with(pipe.rest, 1.0 - most);
+                    println!("    {:?}: usually {:.4}, at most {:.4} of its wind, then it sounds {:?}", flutter, size, most, sound);
+                    println!("    key: {} {} ms {} ms", pipe.initial_flow, pipe.slow_key_ms, pipe.fast_key_ms);
+                }
+                for tremulant in organ.tremulants.values() {
+                    println!("  tremulant {} wavers {:?} {:?}", tremulant.name, tremulant.rate_flutter, tremulant.depth_flutter);
+                }
             } else {
                 println!("  no wind");
             }

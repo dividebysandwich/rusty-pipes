@@ -13,6 +13,7 @@ use crate::audio_swell::SwellTone;
 use crate::midi_recorder::MidiRecorder;
 use crate::organ::{Organ, Pipe, Rank, StopRankLink};
 use crate::voice::{VOICE_STEALING_FADE_TIME, Voice};
+use crate::wind::Breath;
 
 /// If voice limit is exceeded, this finds the oldest *release* samples
 /// and forces them to fade out quickly.
@@ -142,6 +143,7 @@ pub fn trigger_note_release(
                         voice.pitch = pipe.voicing.pitch;
                         voice.wind = pipe.voicing.wind;
                         voice.delay(release_delay);
+                        voice.breath = Breath::new(*voice_counter);
                         let release_voice_id = *voice_counter;
                         *voice_counter += 1;
                         voices.insert(release_voice_id, voice);
@@ -324,6 +326,7 @@ pub fn fade_tremmed_pipes(
                 voice.fade_level = 0.0;
                 voice.is_fading_in = true;
                 voice.fade_increment = per_frame(fade_in_ms);
+                voice.breath = Breath::new(*voice_counter);
                 let voice_id = *voice_counter;
                 *voice_counter += 1;
                 voices.insert(voice_id, voice);
@@ -363,7 +366,7 @@ pub fn process_note_on(
     loader_pool: &LoaderPool,
 ) {
     let frames = |ms: f32| (ms.clamp(0.0, 5000.0) * sample_rate as f32 / 1000.0) as usize;
-    if let AppMessage::NoteOn(note, _vel, stop_name) = msg {
+    if let AppMessage::NoteOn(note, velocity, stop_name) = msg {
         let note_on_time = Instant::now();
         if let Some(stop_index) = stop_map.get(&stop_name) {
             let mut new_notes = Vec::new();
@@ -418,6 +421,10 @@ pub fn process_note_on(
                         }
                         match new_pipe_voice(rank, pipe, is_alt, note_on_time, sample_rate, loader_pool) {
                             Ok(mut voice) => {
+                                voice.breath = Breath::new(*voice_counter);
+                                if let Some(wind) = &pipe.voicing.wind {
+                                    voice.breath.press(wind, velocity);
+                                }
                                 if delays_pipes {
                                     voice.delay(frames(pipe.voicing.speech_delay_ms));
                                     voice.release_delay_frames =
