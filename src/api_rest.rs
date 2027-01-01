@@ -1890,14 +1890,9 @@ async fn config_set_locale(
     // setting sticks if the user changes language in play mode (where
     // the config UI's save path never fires) or quits without going
     // through Start. Read-modify-write so we don't clobber other fields.
-    match config::load_settings() {
-        Ok(mut settings) => {
-            settings.locale = Some(body.locale.clone());
-            if let Err(e) = config::save_settings(&settings) {
-                log::warn!("Failed to persist locale: {}", e);
-            }
-        }
-        Err(e) => log::warn!("Failed to load settings before locale persist: {}", e),
+    let locale = Some(body.locale.clone());
+    if let Err(e) = config::update_settings(|settings| settings.locale = locale) {
+        log::warn!("Failed to persist locale: {}", e);
     }
 
     broadcast(&data, WsMessage::Refetch);

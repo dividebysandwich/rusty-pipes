@@ -312,9 +312,23 @@ pub fn load_settings() -> Result<AppSettings> {
     Ok(settings)
 }
 
+/// Held while the settings file is written.
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
 /// Saves settings to disk.
 pub fn save_settings(settings: &AppSettings) -> Result<()> {
+    let _lock = SETTINGS_LOCK.lock().unwrap();
     confy::store("rusty-pipes", "settings", settings)?;
+    Ok(())
+}
+
+/// Changes some of the saved settings. They are read again first, so that changes
+/// made at the same time don't undo each other.
+pub fn update_settings(change: impl FnOnce(&mut AppSettings)) -> Result<()> {
+    let _lock = SETTINGS_LOCK.lock().unwrap();
+    let mut settings = load_settings()?;
+    change(&mut settings);
+    confy::store("rusty-pipes", "settings", &settings)?;
     Ok(())
 }
 

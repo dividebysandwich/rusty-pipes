@@ -741,6 +741,11 @@ fn main() -> Result<()> {
 
         // --- Create thread-safe AppState ---
         let organ_id = organ_library::register_organ(&config.organ_file);
+        // Only now that it has loaded, so that a damaged file can't stop the next start
+        let organ_file = Some(config.organ_file.clone());
+        if let Err(e) = config::update_settings(|settings| settings.organ_file = organ_file) {
+            log::warn!("Failed to save the chosen organ: {:#}", e);
+        }
         let app_state = Arc::new(Mutex::new(AppState::new(
             organ.clone(),
             &organ_id,
