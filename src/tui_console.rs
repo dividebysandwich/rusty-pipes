@@ -345,6 +345,7 @@ pub fn handle_key(
                 Cell::Channel { manual, .. } => (ConsoleTargetKind::Manual, *manual),
                 Cell::Stop { index, .. } => (ConsoleTargetKind::Stop, *index),
                 Cell::Coupler { index, .. } => (ConsoleTargetKind::Coupler, *index),
+                Cell::Switch { index, .. } => (ConsoleTargetKind::Switch, *index),
                 Cell::Combination { index, .. } => (ConsoleTargetKind::Combination, *index),
                 Cell::Enclosure { index, .. } => (ConsoleTargetKind::Enclosure, *index),
                 _ => return None,

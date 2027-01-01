@@ -587,6 +587,7 @@ fn learn_target(button: &PanelButton) -> Option<(ConsoleTargetKind, usize)> {
         PanelTarget::Elements(elements) => match elements.as_slice() {
             [ConsoleElement::Stop(index)] => Some((ConsoleTargetKind::Stop, *index)),
             [ConsoleElement::Coupler(index)] => Some((ConsoleTargetKind::Coupler, *index)),
+            [ConsoleElement::Switch(index)] => Some((ConsoleTargetKind::Switch, *index)),
             _ => None,
         },
         PanelTarget::Combination(index) => Some((ConsoleTargetKind::Combination, *index)),

@@ -43,6 +43,11 @@ pub enum ControlAction {
     ConsoleCombination {
         id: String,
     },
+    /// Organ mode: turn a switch on or off, or toggle or press it (`active` None).
+    ConsoleSwitch {
+        id: String,
+        active: Option<bool>,
+    },
 }
 
 /// What a console binding is attached to. Ids come from the organ
@@ -53,6 +58,8 @@ pub enum ConsoleTargetKind {
     Stop,
     Coupler,
     Combination,
+    /// A button or knob of the console apart from those of the stops and couplers.
+    Switch,
     /// The real keyboard that plays a manual, which is kept with the console settings.
     Manual,
     /// The real pedal that moves a swell box, kept there as well.
@@ -62,7 +69,7 @@ pub enum ConsoleTargetKind {
 impl ConsoleTargetKind {
     /// Stops and couplers can have one event to switch them on and another one for off.
     pub fn has_off_event(&self) -> bool {
-        matches!(self, Self::Stop | Self::Coupler)
+        matches!(self, Self::Stop | Self::Coupler | Self::Switch)
     }
 }
 
@@ -86,6 +93,8 @@ pub struct MidiControlMap {
     pub console_couplers: HashMap<String, StopChannelControl>,
     #[serde(default)]
     pub console_combinations: HashMap<String, MidiEventSpec>,
+    #[serde(default)]
+    pub console_switches: HashMap<String, StopChannelControl>,
 }
 
 impl MidiControlMap {
@@ -97,6 +106,7 @@ impl MidiControlMap {
             console_stops: HashMap::new(),
             console_couplers: HashMap::new(),
             console_combinations: HashMap::new(),
+            console_switches: HashMap::new(),
         }
     }
 
@@ -112,6 +122,7 @@ impl MidiControlMap {
         let controls = match kind {
             ConsoleTargetKind::Stop => &mut self.console_stops,
             ConsoleTargetKind::Coupler => &mut self.console_couplers,
+            ConsoleTargetKind::Switch => &mut self.console_switches,
             ConsoleTargetKind::Combination => {
                 self.console_combinations.insert(id.to_string(), event);
                 return;
@@ -137,6 +148,9 @@ impl MidiControlMap {
             ConsoleTargetKind::Combination => {
                 self.console_combinations.remove(id);
             }
+            ConsoleTargetKind::Switch => {
+                self.console_switches.remove(id);
+            }
             ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure => {}
         }
     }
@@ -146,6 +160,7 @@ impl MidiControlMap {
         let control = match kind {
             ConsoleTargetKind::Stop => self.console_stops.get(id)?,
             ConsoleTargetKind::Coupler => self.console_couplers.get(id)?,
+            ConsoleTargetKind::Switch => self.console_switches.get(id)?,
             ConsoleTargetKind::Combination => {
                 return self.console_combinations.get(id).map(|e| e.to_string());
             }
@@ -176,6 +191,10 @@ impl MidiControlMap {
         };
         check(&self.console_stops, &|id, active| ControlAction::ConsoleStop { id, active });
         check(&self.console_couplers, &|id, active| ControlAction::ConsoleCoupler {
+            id,
+            active,
+        });
+        check(&self.console_switches, &|id, active| ControlAction::ConsoleSwitch {
             id,
             active,
         });

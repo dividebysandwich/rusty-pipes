@@ -148,7 +148,9 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                     response.actions.push(ConsoleAction::Cancel);
                 }
                 for switch in &view.switches {
-                    if pill(ui, &switch.name, switch.active, Tone::Sounding).clicked() {
+                    let button = pill(ui, &label_of(switch), switch.active, Tone::Sounding);
+                    let kind = ConsoleTargetKind::Switch;
+                    if with_learn_menu(button, switch, kind, &mut response.actions) {
                         response.actions.push(ConsoleAction::SetSwitch {
                             index: switch.index,
                             on: !switch.active,

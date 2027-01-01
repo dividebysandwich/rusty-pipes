@@ -676,6 +676,9 @@ impl AppState {
         for general in &mut view.generals {
             general.binding = describe(ConsoleTargetKind::Combination, general.index);
         }
+        for switch in &mut view.switches {
+            switch.binding = describe(ConsoleTargetKind::Switch, switch.index);
+        }
         view.learning = self.learn_view();
         view
     }
@@ -1389,6 +1392,16 @@ impl AppState {
                         .iter()
                         .position(|c| c.id == id)
                         .map(|index| ConsoleAction::Combination { index }),
+                    ControlAction::ConsoleSwitch { id, active } => {
+                        let index = self.organ.switches.iter().position(|s| s.id == id);
+                        index.map(|index| {
+                            // A button is pressed, a knob is turned the other way
+                            let switch = &self.organ.switches[index];
+                            let is_on = self.console.engaged_switches.contains(&index);
+                            let on = active.unwrap_or(switch.momentary || !is_on);
+                            ConsoleAction::SetSwitch { index, on }
+                        })
+                    }
                     _ => None,
                 };
                 if let Some(console_action) = console_action {
@@ -1407,6 +1420,7 @@ impl AppState {
             ConsoleTargetKind::Combination => {
                 self.organ.combinations.get(index).map(|c| c.id.clone())
             }
+            ConsoleTargetKind::Switch => self.organ.switches.get(index).map(|s| s.id.clone()),
             ConsoleTargetKind::Manual => self.organ.manuals.get(index).map(|m| m.id.clone()),
             ConsoleTargetKind::Enclosure => self.organ.enclosures.get(index).map(|e| e.id.clone()),
         }
@@ -1419,6 +1433,7 @@ impl AppState {
             ConsoleTargetKind::Combination => {
                 self.organ.combinations.get(index).map(|c| c.name.clone())
             }
+            ConsoleTargetKind::Switch => self.organ.switches.get(index).map(|s| s.name.clone()),
             ConsoleTargetKind::Manual => self.organ.manuals.get(index).map(|m| m.name.clone()),
             ConsoleTargetKind::Enclosure => {
                 self.organ.enclosures.get(index).map(|e| e.name.clone())
@@ -2590,6 +2605,39 @@ mod tests {
         organ.tremulants.get_mut("001").unwrap().follows = logic(SwitchFunction::And, &[0, 1]);
         organ.assign_knobs();
         organ
+    }
+
+    #[test]
+    fn switches_of_the_console_can_be_bound() {
+        let mut organ = organ_with_switches();
+        organ.switches.push(Switch {
+            id: "button".to_string(),
+            name: "Button".to_string(),
+            momentary: true,
+            ..Default::default()
+        });
+        organ.shared_switches.push(2);
+        let (tx, _rx) = mpsc::channel();
+        let mut state = AppState::for_tests(organ);
+        state.organ_mode = true;
+        for (index, note) in [(1, 20), (2, 21)] {
+            let learn = ConsoleAction::Learn {
+                target: ConsoleTargetKind::Switch,
+                index,
+                enable: true,
+            };
+            state.console_action(learn, &tx);
+            note_on(&mut state, &tx, note, 15);
+        }
+        let buttons = state.console_view().switches;
+        assert!(buttons[1].binding.as_ref().unwrap().contains("21"));
+
+        // A knob is turned the other way each time, a button is only pressed
+        note_on(&mut state, &tx, 20, 15);
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0, 1]));
+        note_on(&mut state, &tx, 21, 15);
+        note_on(&mut state, &tx, 20, 15);
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0]));
     }
 
     #[test]
