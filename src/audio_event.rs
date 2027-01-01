@@ -141,6 +141,7 @@ pub fn trigger_note_release(
                         voice.enclosures = Arc::clone(&rank.enclosures);
                         voice.swell_tone = pipe_tone(pipe, sample_rate);
                         voice.pitch = pipe.voicing.pitch;
+                        voice.detune = pipe.voicing.detune;
                         voice.wind = pipe.voicing.wind;
                         voice.delay(release_delay);
                         voice.breath = Breath::new(*voice_counter);
@@ -226,6 +227,7 @@ fn new_pipe_voice(
     voice.enclosures = Arc::clone(&rank.enclosures);
     voice.swell_tone = pipe_tone(pipe, sample_rate);
     voice.pitch = pipe.voicing.pitch;
+    voice.detune = pipe.voicing.detune;
     voice.wind = pipe.voicing.wind;
     Ok(voice)
 }

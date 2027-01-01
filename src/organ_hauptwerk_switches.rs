@@ -1259,7 +1259,10 @@ pub(crate) fn build_switch_network(
     for ((rank, note), of_pipe) in voicings {
         let rank = organ.ranks.get_mut(rank);
         if let Some(pipe) = rank.and_then(|r| r.pipes.get_mut(&note)) {
-            pipe.voicing = of_pipe;
+            pipe.voicing = PipeVoicing {
+                detune: pipe.voicing.detune,
+                ..of_pipe
+            };
         }
     }
     // --- Ranks that were recorded with a tremulant, and how they come and go ---
@@ -1810,11 +1813,12 @@ mod real_organ_tests {
             return;
         };
         for path in list.split(':') {
+            // The tuning of the recording, unless `RUSTY_PIPES_TEST_TEMPERED` is set
             let organ = crate::organ_hauptwerk::load_hauptwerk(
                 std::path::Path::new(path),
                 false,
                 false,
-                true,
+                std::env::var("RUSTY_PIPES_TEST_TEMPERED").is_err(),
                 48000,
                 &None,
                 &PerspectiveSelection::Primary,
@@ -1935,6 +1939,16 @@ mod real_organ_tests {
             } else {
                 println!("  no wind");
             }
+
+            let errors = pipes.iter().map(|p| 1200.0 * (1.0 + p.voicing.detune).log2());
+            let errors: Vec<f32> = errors.filter(|cents| *cents != 0.0).collect();
+            let size = errors.iter().map(|e| e.abs()).sum::<f32>() / errors.len().max(1) as f32;
+            println!(
+                "  out of tune: {} pipes by {:.2} cents on average, {:.2} at most",
+                errors.len(),
+                size,
+                errors.iter().fold(0.0f32, |most, e| most.max(e.abs()))
+            );
 
             for panel in organ.console_graphics.iter().flat_map(|g| &g.panels) {
                 use crate::console_graphics::{PanelElement, PanelTarget};

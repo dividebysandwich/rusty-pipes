@@ -69,6 +69,8 @@ pub struct Voice {
     /// Index into the engine's pitches of pipes, and the part of its
     /// frequency that the sample gets higher by with each step of that pitch.
     pub pitch: Option<(usize, f32)>,
+    /// The part of its frequency that the pipe is out of tune by
+    pub detune: f32,
     /// What the wind of the organ does to the pipe, and what the pipe does
     /// with it at the moment
     pub wind: Option<crate::wind::PipeWind>,
@@ -144,6 +146,7 @@ impl Voice {
             enclosures: Arc::default(),
             swell_tone: None,
             pitch: None,
+            detune: 0.0,
             wind: None,
             breath: crate::wind::Breath::new(0),
             lead_in: 0,

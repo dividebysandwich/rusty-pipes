@@ -136,6 +136,14 @@ struct XmlPipe {
     wind_flow: Option<String>,
     #[serde(rename = "WindSupply_ReferencePressureDifferenceInches", default)]
     wind_reference: Option<String>,
+    /// How far it may be out of tune once it has been tuned to a temperament:
+    /// in cents and in Hz, whichever is less
+    #[serde(rename = "Pitch_Tempered_RandomTuningError_MaxDetuningPctSemitones", default)]
+    tuning_error_cents: Option<String>,
+    #[serde(rename = "Pitch_Tempered_RandomTuningError_MaxDetuningHz", default)]
+    tuning_error_hz: Option<String>,
+    #[serde(rename = "Pitch_Tempered_RandomTuningError_IndexGeneratingProbabilityFn", default)]
+    tuning_error_index: Option<String>,
     /// How the speed of its key lets the wind in
     #[serde(rename = "WindSupply_KeyVelocityResp_RespondToVelocity", default)]
     key_responds: Option<String>,
@@ -167,6 +175,56 @@ struct XmlPipe {
     tremulant_index: Option<String>,
     #[serde(rename = "TremulantDepthRandomisation_MaxDepthFluctuationPct", default)]
     tremulant_max: Option<String>,
+}
+
+impl XmlPipe {
+    /// The frequency of the pipe in equal temperament, if it has a pitch.
+    fn tempered_frequency(&self, base_hz: f32) -> Option<f32> {
+        let harmonic = opt_num::<f32>(&self.harmonic).filter(|h| *h > 0.0)?;
+        Some(base_hz * 2f32.powf((self.midi_note as f32 - 69.0) / 12.0) * harmonic / 8.0)
+    }
+
+    /// The part of its frequency that the pipe has to be raised by to be in
+    /// tune in equal temperament, if its sample has the frequency `sample_hz`
+    /// as it is played. On top of that comes the little error that the
+    /// definition asks for. Nothing if the pipe has no pitch, or if that is
+    /// so far away that something must be wrong.
+    fn tempering(&self, sample_hz: f32, base_hz: f32) -> f32 {
+        let Some(tempered) = self.tempered_frequency(base_hz) else {
+            return 0.0;
+        };
+        let raise = tempered / sample_hz * (1.0 + self.tuning_error(tempered)) - 1.0;
+        if raise.is_finite() && raise.abs() < MAX_TEMPERING { raise } else { 0.0 }
+    }
+
+    /// The part of its frequency `hz` that the pipe is out of tune by. It is
+    /// random, but the same every time the organ is loaded: a number from 0
+    /// to 1 to the power of the index, to either side, times the most that
+    /// the definition allows.
+    fn tuning_error(&self, hz: f32) -> f32 {
+        let number = |value: &Option<String>| opt_num::<f32>(value).filter(|v| v.is_finite() && *v > 0.0);
+        let cents = number(&self.tuning_error_cents).map(|cents| 2f32.powf(cents / 1200.0) - 1.0);
+        let beats = number(&self.tuning_error_hz).map(|beats| beats / hz);
+        let most = match (cents, beats) {
+            (Some(cents), Some(beats)) => cents.min(beats),
+            (Some(most), None) | (None, Some(most)) => most,
+            (None, None) => return 0.0,
+        };
+        // The same pipe always gets the same numbers
+        let mut seed: u32 = 0x811C_9DC5;
+        for byte in self.rank_id.bytes().chain([b'/', self.midi_note]) {
+            seed = (seed ^ byte as u32).wrapping_mul(0x0100_0193);
+        }
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        let side = if random() < 0.5 { -1.0 } else { 1.0 };
+        let index = number(&self.tuning_error_index).unwrap_or(1.0);
+        side * random().powf(index) * most
+    }
 }
 
 /// Something that wavers at random, if the definition turns that on.
@@ -250,6 +308,9 @@ struct XmlSample {
     installation_package_id: String,
     pitch_exact_sample_pitch: Option<f32>,
     pitch_normal_midi_note_number: Option<u8>,
+    /// The frequency that the sample was measured to have
+    #[serde(rename = "Pitch_ExactSamplePitch", default)]
+    exact_pitch: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -541,6 +602,9 @@ pub(crate) fn field<'a>(fields: &'a Fields, name: &str) -> Option<&'a str> {
 pub(crate) fn field_num<T: std::str::FromStr>(fields: &Fields, name: &str) -> Option<T> {
     field(fields, name)?.parse().ok()
 }
+
+/// The largest part of its frequency that a pipe is moved by to be in tune.
+const MAX_TEMPERING: f32 = 0.09;
 
 /// What a switch is assigned to by default if it steps Hauptwerk's own
 /// registration stepper back or on.
@@ -1342,7 +1406,7 @@ pub fn load_hauptwerk(
     path: &Path,
     convert_to_16_bit: bool,
     pre_cache: bool,
-    _original_tuning: bool,
+    original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
     perspectives: &PerspectiveSelection,
@@ -1352,7 +1416,7 @@ pub fn load_hauptwerk(
         || organ_cache::prepare_sample_folder(path),
         convert_to_16_bit,
         pre_cache,
-        _original_tuning,
+        original_tuning,
         target_sample_rate,
         progress_tx,
         perspectives,
@@ -1373,7 +1437,7 @@ fn load_hauptwerk_with_cache(
     prepare_cache: impl FnOnce() -> Result<PathBuf>,
     convert_to_16_bit: bool,
     pre_cache: bool,
-    _original_tuning: bool,
+    original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
     perspectives: &PerspectiveSelection,
@@ -1619,6 +1683,7 @@ fn load_hauptwerk_with_cache(
                                         path: obj.c.unwrap_or_default(),
                                         pitch_exact_sample_pitch: None,
                                         pitch_normal_midi_note_number: None,
+                                        exact_pitch: None,
                                     }),
                                     "Division" => xml_divisions.push(XmlDivision {
                                         id: obj.a.unwrap_or_default(),
@@ -1748,6 +1813,7 @@ fn load_hauptwerk_with_cache(
                                     path: obj.c.unwrap_or_default(),
                                     pitch_exact_sample_pitch: None,
                                     pitch_normal_midi_note_number: None,
+                                    exact_pitch: None,
                                 }),
                                 "Division" => xml_divisions.push(XmlDivision {
                                     id: obj.a.unwrap_or_default(),
@@ -1937,6 +2003,13 @@ fn load_hauptwerk_with_cache(
             .push(rel);
     }
 
+    // The A that the organ is tuned to
+    let tempered_base_hz = extras
+        .get("_General")
+        .and_then(|g| g.first())
+        .and_then(|g| field_num::<f32>(g, "AudioEngine_BasePitchHz"))
+        .filter(|hz| (300.0..600.0).contains(hz))
+        .unwrap_or(440.0);
     let mut conversion_tasks: HashSet<ConversionTask> = HashSet::new();
     let mut seen_pipes: HashSet<(String, u8)> = HashSet::new();
 
@@ -2089,6 +2162,17 @@ fn load_hauptwerk_with_cache(
         };
 
         let final_pitch_tuning_cents = (target_midi_note - original_midi_note) * 100.0;
+        // Unless the organ is to keep the tuning that it was recorded with,
+        // each pipe is tuned to equal temperament while it sounds. That needs
+        // the frequency of its sample, which was moved by whole notes above.
+        let sample_hz = opt_num::<f32>(&attack_sample_info.exact_pitch).filter(|hz| *hz > 0.0);
+        let detune = match sample_hz {
+            Some(sample_hz) if !original_tuning => {
+                let played_hz = sample_hz * 2f32.powf(final_pitch_tuning_cents / 1200.0);
+                pipe_info.tempering(played_hz, tempered_base_hz)
+            }
+            _ => 0.0,
+        };
 
         let attack_path_str = format!(
             "OrganInstallationPackages/{:0>6}/{}",
@@ -2211,7 +2295,10 @@ fn load_hauptwerk_with_cache(
                     .get(pipe_info.id.as_str())
                     .map(|boxes| boxes.as_slice().into())
                     .unwrap_or_default(),
-                voicing: Default::default(),
+                voicing: crate::organ::PipeVoicing {
+                    detune,
+                    ..Default::default()
+                },
                 releases,
                 preloaded_bytes: None,
             },
@@ -2886,6 +2973,61 @@ mod tests {
         // Both perspectives
         assert_eq!(links(1), [("2", 60, 1, 0), ("3", 60, 1, 0)]);
         assert_eq!(organ.stops[1].rank_ids, ["2"]);
+    }
+
+    #[test]
+    fn pipes_are_a_little_out_of_tune() {
+        let pipe = |rank: &str, note: u8, cents: &str, hz: &str| XmlPipe {
+            rank_id: rank.to_string(),
+            midi_note: note,
+            tuning_error_cents: Some(cents.to_string()),
+            tuning_error_hz: Some(hz.to_string()),
+            tuning_error_index: Some("3".to_string()),
+            ..Default::default()
+        };
+        let cents = |pipe: &XmlPipe| {
+            let hz = 440.0 * 2f32.powf((pipe.midi_note as f32 - 69.0) / 12.0);
+            1200.0 * (1.0 + pipe.tuning_error(hz)).log2()
+        };
+        // At most 3 cents, each pipe by its own amount and to either side, and
+        // most of them by much less
+        let errors: Vec<f32> = (36..97).map(|note| cents(&pipe("1", note, "3", "100"))).collect();
+        assert!(errors.iter().all(|e| e.abs() <= 3.0));
+        assert!(errors.iter().any(|e| *e > 0.3) && errors.iter().any(|e| *e < -0.3));
+        let small = errors.iter().filter(|e| e.abs() < 1.0).count();
+        assert!(small > errors.len() / 2, "{}", small);
+        // It is the same whenever the organ is loaded, but not for another rank
+        assert_eq!(cents(&pipe("1", 60, "3", "100")), errors[24]);
+        assert_ne!(cents(&pipe("2", 60, "3", "100")), errors[24]);
+        // High pipes are held to what is allowed in Hz: 0.5 Hz of 4186 are 0.2 cents
+        let high: Vec<f32> = (0..50).map(|rank| cents(&pipe(&rank.to_string(), 108, "3", "0.5"))).collect();
+        assert!(high.iter().all(|e| e.abs() < 0.21), "{:?}", high);
+        // Nothing is asked for
+        assert_eq!(pipe("1", 60, "0", "0").tuning_error(261.6), 0.0);
+        assert_eq!(XmlPipe::default().tuning_error(261.6), 0.0);
+    }
+
+    #[test]
+    fn pipes_are_tuned_to_equal_temperament() {
+        let pipe = |harmonic: &str, cents: &str| XmlPipe {
+            rank_id: "1".to_string(),
+            midi_note: 69,
+            harmonic: Some(harmonic.to_string()),
+            tuning_error_cents: Some(cents.to_string()),
+            ..Default::default()
+        };
+        // A sample of 436 Hz for the A of an organ at 435 Hz is a little too high
+        let raise = pipe("8", "0").tempering(436.0, 435.0);
+        assert!((raise - (435.0 / 436.0 - 1.0)).abs() < 1e-6, "{}", raise);
+        // A stop of 4 feet sounds an octave higher
+        assert!(pipe("16", "0").tempering(870.0, 435.0).abs() < 1e-6);
+        // With the error that the definition asks for it is near that, not on it
+        let with_error = pipe("8", "3").tempering(436.0, 435.0);
+        let cents = 1200.0 * ((1.0 + with_error) / (1.0 + raise)).log2();
+        assert!(cents != 0.0 && cents.abs() <= 3.0, "{}", cents);
+        // A noise has no pitch, and a sample that is far off is left alone
+        assert_eq!(pipe("", "3").tempering(436.0, 435.0), 0.0);
+        assert_eq!(pipe("8", "0").tempering(300.0, 435.0), 0.0);
     }
 
     #[test]

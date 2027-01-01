@@ -280,6 +280,9 @@ pub struct PipeVoicing {
     pub speech_delay_ms: f32,
     /// How long after its key it stops.
     pub release_delay_ms: f32,
+    /// The part of its frequency that the pipe is out of tune by, as no organ
+    /// is tuned perfectly.
+    pub detune: f32,
     /// What the pipe takes from the wind of `Organ::wind`, and what it sounds
     /// like when that gets weak.
     pub wind: Option<crate::wind::PipeWind>,

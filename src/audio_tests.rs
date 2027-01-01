@@ -615,6 +615,26 @@ fn a_slider_retunes_its_pipes() {
 }
 
 #[test]
+fn a_pipe_that_is_out_of_tune_sounds_higher_or_lower() {
+    let dir = TempDir::new("voiced");
+    let frequency = |detune: f32| {
+        let mut organ = build_fixture_organ(dir.path(), FixtureMode::Precached);
+        for pipe in organ.ranks.get_mut("001").unwrap().pipes.values_mut() {
+            pipe.voicing.detune = detune;
+        }
+        let out = render_note(organ, &[], "Stop A", 64);
+        let held = &out[4 * BLOCK * 2..30 * BLOCK * 2];
+        let left: Vec<f32> = held.iter().step_by(2).copied().collect();
+        estimate_freq(&left, FIXTURE_RATE)
+    };
+    let in_tune = frequency(0.0);
+    for detune in [0.02, -0.01] {
+        let ratio = frequency(detune) / in_tune;
+        assert!((ratio - 1.0 - detune).abs() < 0.002, "{}", ratio);
+    }
+}
+
+#[test]
 fn a_slider_changes_the_tone_of_its_pipes() {
     let dir = TempDir::new("voiced");
     let level = |setup: &[AppMessage], stop: &str| {
