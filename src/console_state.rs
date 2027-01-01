@@ -7,14 +7,17 @@
 //! nothing about audio or UI, which makes it easy to test.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::midi_control::ConsoleTargetKind;
-use crate::organ::{CombinationKind, ConsoleElement, Organ, PerspectiveSelection};
+use crate::organ::{
+    CombinationKind, ConsoleElement, Coupler, CouplerKind, Organ, PerspectiveSelection,
+};
 
-/// How deep coupler chains are followed (manual -> coupler -> manual -> ...).
+/// How deep coupler chains without a filter are followed (manual -> coupler
+/// -> manual -> ...).
 const MAX_COUPLER_CHAIN: usize = 3;
 
 /// A pipe of a stop starting or stopping, as decided by the router.
@@ -363,114 +366,13 @@ impl ConsoleState {
 
     /// Every (stop, note) that should sound for the keys currently held.
     fn wanted(&self, organ: &Organ) -> BTreeMap<(usize, u8), u8> {
-        let mut wanted = BTreeMap::new();
+        let mut router = Router::new(self, organ);
         for (manual, keys) in self.held.iter().enumerate() {
             for (&note, &velocity) in keys {
-                let mut visited = vec![manual];
-                self.route(organ, manual, note as i16, velocity, 0, &mut visited, &mut wanted);
+                router.press(manual, note as i16, velocity);
             }
         }
-        wanted
-    }
-
-    /// Sends one key of `manual` to its own divisions and through its couplers.
-    #[allow(clippy::too_many_arguments)]
-    fn route(
-        &self,
-        organ: &Organ,
-        manual: usize,
-        note: i16,
-        velocity: u8,
-        depth: usize,
-        visited: &mut Vec<usize>,
-        wanted: &mut BTreeMap<(usize, u8), u8>,
-    ) {
-        let Some(manual_def) = organ.manuals.get(manual) else {
-            return;
-        };
-        let couplers: Vec<_> = organ
-            .couplers
-            .iter()
-            .enumerate()
-            .filter(|(i, c)| c.source_manual == manual && self.engaged_couplers.contains(i))
-            .map(|(_, c)| c)
-            .collect();
-
-        if !couplers.iter().any(|c| c.unison_off) {
-            for &division in &manual_def.division_indices {
-                self.sound_division(organ, division, note, velocity, wanted);
-            }
-        }
-        for coupler in couplers.iter().filter(|c| !c.unison_off) {
-            if note < coupler.first_note as i16
-                || (coupler.key_count > 0
-                    && note >= coupler.first_note as i16 + coupler.key_count as i16)
-            {
-                continue;
-            }
-            let shifted = note + coupler.key_shift;
-            self.sound_division(organ, coupler.dest_division, shifted, velocity, wanted);
-            if let Some(next) = coupler.chain_manual {
-                if depth < MAX_COUPLER_CHAIN && !visited.contains(&next) {
-                    visited.push(next);
-                    // Only the couplers of the next manual: its own divisions
-                    // were just sounded through `dest_division`.
-                    self.route_couplers_only(organ, next, shifted, velocity, depth + 1, visited, wanted);
-                    visited.pop();
-                }
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn route_couplers_only(
-        &self,
-        organ: &Organ,
-        manual: usize,
-        note: i16,
-        velocity: u8,
-        depth: usize,
-        visited: &mut Vec<usize>,
-        wanted: &mut BTreeMap<(usize, u8), u8>,
-    ) {
-        for (i, coupler) in organ.couplers.iter().enumerate() {
-            if coupler.source_manual != manual
-                || coupler.unison_off
-                || !self.engaged_couplers.contains(&i)
-            {
-                continue;
-            }
-            let shifted = note + coupler.key_shift;
-            self.sound_division(organ, coupler.dest_division, shifted, velocity, wanted);
-            if let Some(next) = coupler.chain_manual {
-                if depth < MAX_COUPLER_CHAIN && !visited.contains(&next) {
-                    visited.push(next);
-                    self.route_couplers_only(organ, next, shifted, velocity, depth + 1, visited, wanted);
-                    visited.pop();
-                }
-            }
-        }
-    }
-
-    fn sound_division(
-        &self,
-        organ: &Organ,
-        division: usize,
-        note: i16,
-        velocity: u8,
-        wanted: &mut BTreeMap<(usize, u8), u8>,
-    ) {
-        if !(0..=127).contains(&note) {
-            return;
-        }
-        let Some(division) = organ.divisions.get(division) else {
-            return;
-        };
-        for &stop in &division.stop_indices {
-            if self.engaged_stops.contains(&stop) {
-                wanted.entry((stop, note as u8)).or_insert(velocity);
-            }
-        }
+        router.finish()
     }
 
     /// Compares what should sound with what does and returns the difference.
@@ -579,6 +481,145 @@ impl ConsoleState {
             .zip(&self.perspectives_enabled)
             .any(|(p, wanted)| p.loaded != *wanted)
     }
+}
+
+/// Sends keys to the divisions they sound, directly and through couplers.
+struct Router<'a> {
+    organ: &'a Organ,
+    engaged_stops: &'a BTreeSet<usize>,
+    couplers: Vec<&'a Coupler>,
+    /// Coupler and note that went on to other couplers already.
+    chained: HashSet<(usize, i16)>,
+    /// The key that each bass or melody coupler passes on, with its velocity.
+    /// When it is released the next one takes over (an option in GrandOrgue).
+    outermost: BTreeMap<usize, (i16, u8)>,
+    wanted: BTreeMap<(usize, u8), u8>,
+}
+
+impl<'a> Router<'a> {
+    fn new(state: &'a ConsoleState, organ: &'a Organ) -> Self {
+        let engaged = state.engaged_couplers.iter();
+        Self {
+            organ,
+            engaged_stops: &state.engaged_stops,
+            couplers: engaged.filter_map(|&i| organ.couplers.get(i)).collect(),
+            chained: HashSet::new(),
+            outermost: BTreeMap::new(),
+            wanted: BTreeMap::new(),
+        }
+    }
+
+    /// A key that is held on the manual itself.
+    fn press(&mut self, manual: usize, note: i16, velocity: u8) {
+        let Some(manual_def) = self.organ.manuals.get(manual) else {
+            return;
+        };
+        let is_silenced = |c: &&Coupler| c.unison_off && c.source_manual == manual;
+        if !self.couplers.iter().any(is_silenced) {
+            for &division in &manual_def.division_indices {
+                self.sound_division(division, note, velocity);
+            }
+        }
+        self.couple(manual, note, velocity, None, &mut vec![manual]);
+    }
+
+    /// Sends a key through the couplers of its manual. `via` is the coupler
+    /// it came through, `visited` the manuals on the way.
+    fn couple(
+        &mut self,
+        manual: usize,
+        note: i16,
+        velocity: u8,
+        via: Option<&Coupler>,
+        visited: &mut Vec<usize>,
+    ) {
+        for index in 0..self.couplers.len() {
+            let coupler = self.couplers[index];
+            if coupler.source_manual != manual
+                || coupler.unison_off
+                || !coupler.covers(note)
+                || !via.is_none_or(|via| self.leads_on_to(via, coupler))
+            {
+                continue;
+            }
+            match coupler.kind {
+                CouplerKind::Normal => {
+                    let shifted = note + coupler.key_shift;
+                    self.sound_division(coupler.dest_division, shifted, velocity);
+                    let Some(next) = coupler.chain_manual else {
+                        continue;
+                    };
+                    // Couplers can form a circle
+                    let goes_on = if coupler.chain_filter.is_some() {
+                        is_midi_note(shifted) && self.chained.insert((index, note))
+                    } else {
+                        visited.len() <= MAX_COUPLER_CHAIN && !visited.contains(&next)
+                    };
+                    if goes_on {
+                        // The divisions of the next manual were just sounded
+                        // through `dest_division`.
+                        visited.push(next);
+                        self.couple(next, shifted, velocity, Some(coupler), visited);
+                        visited.pop();
+                    }
+                }
+                CouplerKind::Bass | CouplerKind::Melody => {
+                    let key = self.outermost.entry(index).or_insert((note, velocity));
+                    let is_further = if coupler.kind == CouplerKind::Bass {
+                        note < key.0
+                    } else {
+                        note > key.0
+                    };
+                    if is_further {
+                        *key = (note, velocity);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether keys that come through a coupler also go through the next one.
+    fn leads_on_to(&self, coupler: &Coupler, next: &Coupler) -> bool {
+        let Some(filter) = &coupler.chain_filter else {
+            return true;
+        };
+        let own_divisions = self.organ.manuals.get(next.source_manual);
+        let is_intramanual =
+            own_divisions.is_some_and(|m| m.division_indices.contains(&next.dest_division));
+        match (next.key_shift.signum(), is_intramanual) {
+            (0, _) => filter.unison,
+            (1, false) => filter.upward_intermanual,
+            (1, true) => filter.upward_intramanual,
+            (_, false) => filter.downward_intermanual,
+            (_, true) => filter.downward_intramanual,
+        }
+    }
+
+    fn sound_division(&mut self, division: usize, note: i16, velocity: u8) {
+        if !is_midi_note(note) {
+            return;
+        }
+        let Some(division) = self.organ.divisions.get(division) else {
+            return;
+        };
+        for stop in &division.stop_indices {
+            if self.engaged_stops.contains(stop) {
+                self.wanted.entry((*stop, note as u8)).or_insert(velocity);
+            }
+        }
+    }
+
+    fn finish(mut self) -> BTreeMap<(usize, u8), u8> {
+        for (index, (note, velocity)) in std::mem::take(&mut self.outermost) {
+            let coupler = self.couplers[index];
+            self.sound_division(coupler.dest_division, note + coupler.key_shift, velocity);
+        }
+        self.wanted
+    }
+}
+
+fn is_midi_note(note: i16) -> bool {
+    (0..=127).contains(&note)
 }
 
 fn registration_elements(organ: &Organ, saved: &SavedRegistration) -> Vec<(ConsoleElement, bool)> {
@@ -801,7 +842,7 @@ impl ConsoleState {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::organ::{Combination, Coupler, Division, Enclosure, Manual, Perspective, Stop};
+    use crate::organ::{ChainFilter, Combination, Division, Enclosure, Manual, Perspective, Stop};
 
     /// Pedal + two manuals, two stops each, with the usual couplers.
     pub fn test_organ() -> Organ {
@@ -1014,6 +1055,199 @@ pub mod tests {
         s.engaged_couplers.remove(&0);
         s.engaged_couplers.insert(4); // Great to Pedal that couples through
         assert_eq!(s.sync(&organ), [on(4, 40)]);
+    }
+
+    /// The sounding stops and notes while all stops and the given couplers
+    /// are on. Stops 1, 3 and 5 are left out as they'd sound like 0, 2 and 4.
+    fn play(couplers: Vec<Coupler>, keys: &[(usize, u8)]) -> Vec<(usize, u8)> {
+        let mut organ = test_organ();
+        organ.couplers = couplers;
+        let mut s = state(&organ);
+        s.engaged_stops.extend([0, 2, 4]);
+        s.engaged_couplers.extend(0..organ.couplers.len());
+        for &(manual, note) in keys {
+            s.key_down(manual, note, 100);
+        }
+        let changes = s.sync(&organ);
+        changes.iter().map(|c| (c.stop_index, c.note)).collect()
+    }
+
+    fn coupler(source: usize, dest: usize, key_shift: i16) -> Coupler {
+        Coupler {
+            source_manual: source,
+            dest_division: dest,
+            key_shift,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn chained_couplers_keep_to_their_key_range() {
+        let great_to_pedal = Coupler {
+            chain_manual: Some(1),
+            ..coupler(0, 1, 0)
+        };
+        let swell_to_great = Coupler {
+            first_note: 48,
+            key_count: 12,
+            ..coupler(1, 2, 0)
+        };
+        let couplers = vec![great_to_pedal, swell_to_great];
+        assert_eq!(play(couplers.clone(), &[(0, 47)]), [(0, 47), (2, 47)]);
+        assert_eq!(play(couplers, &[(0, 48)]), [(0, 48), (2, 48), (4, 48)]);
+    }
+
+    #[test]
+    fn the_organ_says_which_couplers_are_chained() {
+        let great_to_pedal = |chain_filter| Coupler {
+            chain_manual: Some(1),
+            chain_filter: Some(chain_filter),
+            ..coupler(0, 1, 0)
+        };
+        let others = [
+            coupler(1, 2, 0),
+            coupler(1, 2, 12),
+            coupler(1, 2, -12),
+            coupler(1, 1, 12),
+            coupler(1, 1, -12),
+        ];
+        let chained = |chain_filter| {
+            let mut couplers = vec![great_to_pedal(chain_filter)];
+            couplers.extend(others.clone());
+            let mut sounding = play(couplers, &[(0, 60)]);
+            sounding.retain(|pipe| ![(0, 60), (2, 60)].contains(pipe));
+            sounding
+        };
+        let none = ChainFilter::default();
+        assert_eq!(chained(none), []);
+        assert_eq!(
+            chained(ChainFilter {
+                unison: true,
+                ..none
+            }),
+            [(4, 60)]
+        );
+        assert_eq!(
+            chained(ChainFilter {
+                upward_intermanual: true,
+                ..none
+            }),
+            [(4, 72)]
+        );
+        assert_eq!(
+            chained(ChainFilter {
+                downward_intermanual: true,
+                ..none
+            }),
+            [(4, 48)]
+        );
+        assert_eq!(
+            chained(ChainFilter {
+                upward_intramanual: true,
+                ..none
+            }),
+            [(2, 72)]
+        );
+        assert_eq!(
+            chained(ChainFilter {
+                downward_intramanual: true,
+                ..none
+            }),
+            [(2, 48)]
+        );
+    }
+
+    #[test]
+    fn an_octave_coupler_can_lead_on_to_another_manual() {
+        let super_great = Coupler {
+            chain_manual: Some(1),
+            chain_filter: Some(ChainFilter {
+                unison: true,
+                ..Default::default()
+            }),
+            ..coupler(1, 1, 12)
+        };
+        assert_eq!(
+            play(vec![super_great, coupler(1, 2, 0)], &[(1, 60)]),
+            [(2, 60), (2, 72), (4, 60), (4, 72)]
+        );
+    }
+
+    #[test]
+    fn couplers_in_a_circle_come_to_an_end() {
+        let all = ChainFilter {
+            unison: true,
+            upward_intermanual: true,
+            downward_intermanual: true,
+            upward_intramanual: true,
+            downward_intramanual: true,
+        };
+        for chain_filter in [None, Some(all)] {
+            let circle = |source, dest| Coupler {
+                chain_manual: Some(dest),
+                chain_filter,
+                ..coupler(source, dest, 0)
+            };
+            let sounding = play(vec![circle(1, 2), circle(2, 1)], &[(1, 60)]);
+            assert_eq!(sounding, [(2, 60), (4, 60)]);
+        }
+        // Like in GrandOrgue, one that leads to itself goes on to the last key
+        let to_itself = Coupler {
+            chain_manual: Some(1),
+            chain_filter: Some(all),
+            ..coupler(1, 1, 24)
+        };
+        assert_eq!(
+            play(vec![to_itself], &[(1, 60)]),
+            [(2, 60), (2, 84), (2, 108)]
+        );
+    }
+
+    #[test]
+    fn chains_end_where_the_keyboard_does() {
+        let on_great = |coupler| Coupler {
+            first_note: 36,
+            key_count: 61,
+            ..coupler
+        };
+        let great_octave = |key_shift| {
+            on_great(Coupler {
+                chain_manual: Some(1),
+                chain_filter: Some(ChainFilter {
+                    unison: true,
+                    ..Default::default()
+                }),
+                ..coupler(1, 1, key_shift)
+            })
+        };
+        let couplers = vec![great_octave(12), on_great(coupler(1, 2, 0))];
+        assert_eq!(play(couplers, &[(1, 90)]), [(2, 90), (2, 102), (4, 90)]);
+
+        // Note 24 isn't a key, so the lowest one stays 36
+        let bass = on_great(Coupler {
+            kind: CouplerKind::Bass,
+            ..coupler(1, 0, 0)
+        });
+        assert_eq!(
+            play(vec![great_octave(-12), bass], &[(1, 36)]),
+            [(0, 36), (2, 24), (2, 36)]
+        );
+    }
+
+    #[test]
+    fn bass_and_melody_couplers_pass_on_one_key() {
+        let of_kind = |kind, dest| Coupler {
+            kind,
+            ..coupler(1, dest, 0)
+        };
+        let couplers = vec![
+            of_kind(CouplerKind::Bass, 0),
+            of_kind(CouplerKind::Melody, 2),
+        ];
+        assert_eq!(
+            play(couplers, &[(1, 60), (1, 64), (1, 67)]),
+            [(0, 60), (2, 60), (2, 64), (2, 67), (4, 67)]
+        );
     }
 
     #[test]

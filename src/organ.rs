@@ -144,6 +144,28 @@ pub struct Division {
     pub tremulant_ids: Vec<String>,
 }
 
+/// Which of the held keys a coupler passes on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CouplerKind {
+    #[default]
+    Normal,
+    /// Only the lowest key
+    Bass,
+    /// Only the highest key
+    Melody,
+}
+
+/// Which couplers act on notes that come from another coupler, by the
+/// direction they transpose to and whether they lead to another manual.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChainFilter {
+    pub unison: bool,
+    pub upward_intermanual: bool,
+    pub downward_intermanual: bool,
+    pub upward_intramanual: bool,
+    pub downward_intramanual: bool,
+}
+
 /// Plays the keys of one manual on another division, optionally transposed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Coupler {
@@ -155,11 +177,23 @@ pub struct Coupler {
     /// Range of source keys the coupler acts on (`key_count` 0 = all).
     pub first_note: u8,
     pub key_count: u8,
+    pub kind: CouplerKind,
     /// When set, coupled notes also pass through the couplers of this manual.
     pub chain_manual: Option<usize>,
+    /// Which couplers of `chain_manual` these are (GrandOrgue). Without it all
+    /// of them are, but no manual is passed twice.
+    pub chain_filter: Option<ChainFilter>,
     /// "Unison off": silences the source manual's own divisions while engaged.
     pub unison_off: bool,
     pub default_engaged: bool,
+}
+
+impl Coupler {
+    /// Whether the coupler acts on this key of its source manual.
+    pub fn covers(&self, note: i16) -> bool {
+        let first = self.first_note as i16;
+        note >= first && (self.key_count == 0 || note < first + self.key_count as i16)
+    }
 }
 
 /// A swell box. Ranks inside it are attenuated as it closes.
