@@ -94,7 +94,11 @@ jobs:
       
       - name: Install LLVM and Clang (Windows)
         if: runner.os == 'Windows'
-        run: choco install llvm -y
+        run: |
+          # The runner comes with an LLVM that is older than the C++ standard
+          # library of its Visual Studio accepts, which stops bindgen.
+          choco upgrade llvm -y
+          "/c/Program Files/LLVM/bin/clang.exe" --version
 
       - name: Set LIBCLANG_PATH (Windows)
         if: runner.os == 'Windows'
@@ -115,7 +119,7 @@ jobs:
           test -f "$SDK/common/asio.h"
           echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
           echo "CXXFLAGS=-I$SDK" >> $GITHUB_ENV
-          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $GITHUB_ENV
 
       - name: Enable ASIO feature in Cargo.toml (Windows)
         if: runner.os == 'Windows'
@@ -237,7 +241,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install LLVM and Clang
-        run: choco install llvm -y
+        run: |
+          # The runner comes with an LLVM that is older than the C++ standard
+          # library of its Visual Studio accepts, which stops bindgen.
+          choco upgrade llvm -y
+          "/c/Program Files/LLVM/bin/clang.exe" --version
 
       - name: Set LIBCLANG_PATH
         shell: bash
@@ -258,7 +266,7 @@ jobs:
           test -f "$SDK/common/asio.h"
           echo "CPAL_ASIO_DIR=$SDK" >> $GITHUB_ENV
           echo "CXXFLAGS=-I$SDK" >> $GITHUB_ENV
-          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK" >> $GITHUB_ENV
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$SDK -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $GITHUB_ENV
 
       - name: Enable ASIO feature in Cargo.toml
         shell: powershell
