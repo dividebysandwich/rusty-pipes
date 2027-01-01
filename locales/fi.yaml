@@ -168,6 +168,8 @@ config:
   chk_compress: "Häviötön pakkaus"
   chk_convert: "Muunna 16-bittiseksi"
   chk_tuning: "Käytä alkuperäistä viritystä"
+  temperament: "Viritysjärjestelmä"
+  tooltip_temperament: "Viritysjärjestelmä, johon urut viritetään, kun ne eivät säilytä alkuperäistä viritystään. Näin voidaan virittää vain ne Hauptwerk-näytesarjat, joiden määrittely ilmoittaa jokaisen näytteen sävelkorkeuden."
   
   btn_browse: "Selaa..."
   btn_clear: "Tyhjennä"

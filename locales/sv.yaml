@@ -168,6 +168,8 @@ config:
   chk_compress: "Förlustfri komprimering"
   chk_convert: "Konvertera till 16-bit"
   chk_tuning: "Använd Originalstämning"
+  temperament: "Temperatur"
+  tooltip_temperament: "Den temperatur som orgeln stäms i när den inte behåller sin originalstämning. Endast Hauptwerk-samplingsset vars definition anger tonhöjden för varje sampling kan stämmas på detta sätt."
   
   btn_browse: "Bläddra..."
   btn_clear: "Rensa"

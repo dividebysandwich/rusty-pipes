@@ -168,6 +168,8 @@ config:
   chk_compress: "Tabsfri komprimering"
   chk_convert: "Konverter til 16-bit"
   chk_tuning: "Brug Original Stemning"
+  temperament: "Temperatur"
+  tooltip_temperament: "Den temperatur, orglet stemmes i, når det ikke beholder sin originale stemning. Kun Hauptwerk-samplesæt, hvis definition angiver tonehøjden for hver sample, kan stemmes på denne måde."
   
   btn_browse: "Gennemse..."
   btn_clear: "Ryd"

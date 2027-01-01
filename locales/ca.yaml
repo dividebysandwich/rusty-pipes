@@ -168,6 +168,8 @@ config:
   chk_compress: "Compressió sense pèrdua"
   chk_convert: "Convertir a 16-bit"
   chk_tuning: "Utilitzar Afinació Original"
+  temperament: "Temperament"
+  tooltip_temperament: "El temperament amb què s'afina l'orgue quan no conserva l'afinació original. Només es poden afinar així els conjunts de mostres de Hauptwerk la definició dels quals indica l'altura de cada mostra."
   
   btn_browse: "Navegar..."
   btn_clear: "Netejar"

@@ -168,6 +168,8 @@ config:
   chk_compress: "Compressio sine iactura"
   chk_convert: "Convertere ad 16-bit"
   chk_tuning: "Utere Temperatura Originali"
+  temperament: "Temperamentum"
+  tooltip_temperament: "Temperamentum quo organum temperatur, cum temperaturam originalem non servat. Solae collectiones exemplorum Hauptwerk, quarum definitio altitudinem cuiusque exempli indicat, hoc modo temperari possunt."
   
   btn_browse: "Navigare..."
   btn_clear: "Purgare"

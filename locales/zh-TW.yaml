@@ -168,6 +168,8 @@ config:
   chk_compress: "無損壓縮"
   chk_convert: "轉換為 16 位元"
   chk_tuning: "使用原始音準"
+  temperament: "律制"
+  tooltip_temperament: "管風琴不保留原始音準時所採用的律制。只有定義中給出每個取樣音高的 Hauptwerk 取樣集才能這樣調律。"
   
   btn_browse: "瀏覽..."
   btn_clear: "清除"

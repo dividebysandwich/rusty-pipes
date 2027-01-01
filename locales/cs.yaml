@@ -168,6 +168,8 @@ config:
   chk_compress: "Bezeztrátová komprese"
   chk_convert: "Konvertovat na 16 bitů"
   chk_tuning: "Použít původní ladění"
+  temperament: "Temperatura (ladění)"
+  tooltip_temperament: "Temperatura, do které se varhany naladí, pokud si neponechávají původní ladění. Takto lze ladit pouze sady samplů Hauptwerk, jejichž definice udává výšku tónu každého samplu."
   
   btn_browse: "Procházet..."
   btn_clear: "Vymazat"

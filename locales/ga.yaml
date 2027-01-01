@@ -168,6 +168,8 @@ config:
   chk_compress: "Comhbhrú gan chaillteanas"
   chk_convert: "Tiontaigh go 16-giotán"
   chk_tuning: "Bain Úsáid as Tiúnadh Bunaidh"
+  temperament: "Meon tiúnta"
+  tooltip_temperament: "An meon tiúnta a úsáidtear don orgán nuair nach gcoinníonn sé a thiúnadh bunaidh. Ní féidir ach tacair samplaí Hauptwerk a thugann airde gach sampla ina sainmhíniú a thiúnadh ar an mbealach seo."
   
   btn_browse: "Brabhsáil..."
   btn_clear: "Glan"

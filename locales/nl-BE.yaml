@@ -168,6 +168,8 @@ config:
   chk_compress: "Verliesvrije compressie"
   chk_convert: "Converteren naar 16-bits"
   chk_tuning: "Originele stemming gebruiken"
+  temperament: "Temperatuur"
+  tooltip_temperament: "De temperatuur waarin het orgel gestemd wordt wanneer het zijn originele stemming niet behoudt. Alleen Hauptwerk-samplesets waarvan de definitie de toonhoogte van elke sample vermeldt, kunnen zo gestemd worden."
   
   btn_browse: "Bladeren..."
   btn_clear: "Wissen"

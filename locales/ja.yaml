@@ -168,6 +168,8 @@ config:
   chk_compress: "可逆圧縮"
   chk_convert: "16ビットに変換"
   chk_tuning: "元のチューニングを使用"
+  temperament: "音律"
+  tooltip_temperament: "元のチューニングを保持しない場合にオルガンを調律する音律です。定義に各サンプルのピッチが記載されている Hauptwerk サンプルセットのみ、この方法で調律できます。"
   
   btn_browse: "参照..."
   btn_clear: "クリア"

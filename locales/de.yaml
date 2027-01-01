@@ -168,6 +168,8 @@ config:
   chk_compress: "Verlustfreie Komprimierung"
   chk_convert: "In 16-Bit konvertieren"
   chk_tuning: "Originalstimmung verwenden"
+  temperament: "Temperatur"
+  tooltip_temperament: "Die Temperatur, in der die Orgel gestimmt wird, wenn sie nicht ihre Originalstimmung behält. Nur Hauptwerk-Samplesets, deren Definition die Tonhöhe jedes Samples angibt, können so gestimmt werden."
   
   btn_browse: "Durchsuchen..."
   btn_clear: "Löschen"

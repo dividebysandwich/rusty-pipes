@@ -168,6 +168,8 @@ config:
   chk_compress: "Veszteségmentes tömörítés"
   chk_convert: "Konvertálás 16 bitre"
   chk_tuning: "Eredeti Hangolás Használata"
+  temperament: "Temperatúra"
+  tooltip_temperament: "Az a temperatúra, amelyre az orgona hangolódik, ha nem tartja meg eredeti hangolását. Csak azok a Hauptwerk hangmintakészletek hangolhatók így, amelyek definíciója megadja minden minta hangmagasságát."
   
   btn_browse: "Tallózás..."
   btn_clear: "Törlés"

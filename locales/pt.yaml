@@ -168,6 +168,8 @@ config:
   chk_compress: "Compressão sem perdas"
   chk_convert: "Converter para 16-bit"
   chk_tuning: "Usar Afinação Original"
+  temperament: "Temperamento"
+  tooltip_temperament: "O temperamento em que o órgão é afinado quando não mantém a afinação original. Só os conjuntos de amostras Hauptwerk cuja definição indica a altura de cada amostra podem ser afinados desta forma."
   
   btn_browse: "Procurar..."
   btn_clear: "Limpar"

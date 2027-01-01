@@ -168,6 +168,8 @@ config:
   chk_compress: "Senperda densigo"
   chk_convert: "Konverti al 16-bita"
   chk_tuning: "Uzi Originalan Agordon"
+  temperament: "Temperamento"
+  tooltip_temperament: "La temperamento, laŭ kiu la orgeno estas agordita, kiam ĝi ne konservas sian originalan agordon. Nur Hauptwerk-sonspecimenaroj, kies difino indikas la tonalton de ĉiu specimeno, estas tiel agordeblaj."
   
   btn_browse: "Foliumi..."
   btn_clear: "Vakigi"

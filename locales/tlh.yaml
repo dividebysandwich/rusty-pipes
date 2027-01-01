@@ -168,6 +168,8 @@ config:
   chk_compress: "wabmey machchoHmoH"
   chk_convert: "16-bit choH"
   chk_tuning: "prm lo'"
+  temperament: "QoQ mIw"
+  tooltip_temperament: "QoQ mIw'e' lo'bogh QoQ jan tIn, mIw wa'DIch pollaHbe'chugh. Hauptwerk wab ngoHmey neH lo'laH mIwvam."
   
   btn_browse: "nej..."
   btn_clear: "teq"
