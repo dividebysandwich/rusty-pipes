@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::organ::{Organ, Pipe, Rank, ReleaseSample, Stop, Tremulant, WindchestGroup};
+use crate::organ::{
+    Organ, Pipe, PreloadedSample, Rank, ReleaseSample, Stop, Tremulant, WindchestGroup,
+};
 use crate::wav_converter;
 
 static DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -179,8 +181,6 @@ fn note_freq(note: u8, rank: usize) -> f32 {
 /// Stop "Stop A" -> rank 001 (windchest 001, tremulant 001), "Stop B" -> rank 002.
 pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
     let mut ranks = HashMap::new();
-    let mut sample_cache = HashMap::new();
-    let mut metadata_cache = HashMap::new();
 
     for rank_idx in 0..2usize {
         let mut pipes = HashMap::new();
@@ -216,26 +216,33 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
                 },
             );
 
-            let mut attack_preload = None;
-            let mut release_preload = None;
-            match mode {
-                FixtureMode::Precached => {
-                    for p in [&attack_path, &release_path] {
+            // Same construction as `Organ::run_parallel_precache` (whole
+            // sample in memory) and `Organ::preload_attack_samples` (only
+            // the first frames, the rest streamed from disk).
+            let preload = |path: &PathBuf| -> Arc<PreloadedSample> {
+                match mode {
+                    FixtureMode::Precached => {
                         let (samples, meta) =
-                            wav_converter::load_sample_as_f32(p, FIXTURE_RATE).unwrap();
-                        sample_cache.insert(p.clone(), Arc::new(samples));
-                        metadata_cache.insert(p.clone(), Arc::new(meta));
+                            wav_converter::load_sample_as_f32(path, FIXTURE_RATE).unwrap();
+                        let channels = meta.channel_count.max(1) as usize;
+                        let frames = samples.len() / channels;
+                        Arc::new(PreloadedSample::new(
+                            Arc::new(samples),
+                            channels,
+                            frames,
+                            meta.loop_info,
+                        ))
+                    }
+                    FixtureMode::Streaming => {
+                        let head =
+                            wav_converter::load_sample_head(path, FIXTURE_RATE, 512).unwrap();
+                        let (total_frames, loop_info) = crate::wav::read_sample_info(path).unwrap();
+                        Arc::new(PreloadedSample::new(Arc::new(head), 2, total_frames, loop_info))
                     }
                 }
-                FixtureMode::Streaming => {
-                    attack_preload = Some(Arc::new(
-                        wav_converter::load_sample_head(&attack_path, FIXTURE_RATE, 512).unwrap(),
-                    ));
-                    release_preload = Some(Arc::new(
-                        wav_converter::load_sample_head(&release_path, FIXTURE_RATE, 512).unwrap(),
-                    ));
-                }
-            }
+            };
+            let attack_preload = Some(preload(&attack_path));
+            let release_preload = Some(preload(&release_path));
 
             pipes.insert(
                 note,
@@ -300,7 +307,6 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
         },
     );
 
-    let precached = mode == FixtureMode::Precached;
     Organ {
         name: "Fixture".to_string(),
         stops: vec![
@@ -324,8 +330,6 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
         tremulants,
         base_path: dir.to_path_buf(),
         cache_path: dir.to_path_buf(),
-        sample_cache: precached.then_some(sample_cache),
-        metadata_cache: precached.then_some(metadata_cache),
         ..Default::default()
     }
 }

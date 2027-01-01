@@ -1,13 +1,14 @@
 use anyhow::Result;
 use decibel::{AmplitudeRatio, DecibelRatio};
-use ringbuf::traits::{Producer, Split};
-use ringbuf::{HeapCons, HeapProd, HeapRb};
-use std::path::{Path, PathBuf};
+use ringbuf::HeapCons;
+use ringbuf::traits::{Consumer, Observer};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use crate::organ::Organ;
+use crate::audio_loader::{LoaderPool, StreamJob};
+use crate::organ::PreloadedSample;
 
 // Common Audio Constants
 pub const CHANNEL_COUNT: usize = 2;
@@ -22,23 +23,26 @@ pub struct TremulantLfo {
     pub current_level: f32,
 }
 
-pub struct SpawnJob {
-    pub path: PathBuf,
-    pub organ: Arc<Organ>,
-    pub sample_rate: u32,
-    pub is_attack_sample: bool,
-    pub frames_to_skip: usize,
-    pub producer: HeapProd<f32>,
-    pub is_finished: Arc<AtomicBool>,
-    pub is_cancelled: Arc<AtomicBool>,
+/// Connects a voice to the loader thread that reads the rest of its sample from disk.
+#[derive(Default)]
+pub struct VoiceStream {
+    /// Set by the loader once it has allocated the ring buffer, so that the
+    /// audio thread doesn't have to. Taken by the voice.
+    pub consumer: Mutex<Option<HeapCons<f32>>>,
+    pub is_finished: AtomicBool,
+    pub is_cancelled: AtomicBool,
 }
 
 /// Represents one playing sample, either attack or release.
 pub struct Voice {
     pub gain: f32,
-    pub consumer: HeapCons<f32>,
-    pub is_finished: Arc<AtomicBool>,
-    pub is_cancelled: Arc<AtomicBool>,
+
+    /// Part of the sample that is in memory, played first
+    preloaded: Option<Arc<PreloadedSample>>,
+    preloaded_position: usize,
+    /// Provides what follows the preloaded part, if anything does
+    stream: Option<Arc<VoiceStream>>,
+    stream_consumer: Option<HeapCons<f32>>,
 
     pub fade_level: f32,
     pub is_fading_out: bool,
@@ -62,17 +66,17 @@ pub struct Voice {
 }
 
 impl Voice {
+    /// Called on the audio thread, so this must not read files or copy samples.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn new(
         path: &Path,
-        organ: Arc<Organ>,
         sample_rate: u32,
         gain_db: f32,
         start_fading_in: bool,
         is_attack_sample: bool,
         note_on_time: Instant,
-        preloaded_bytes: Option<Arc<Vec<f32>>>,
-        spawner_tx: &mpsc::Sender<SpawnJob>,
+        preloaded: Option<Arc<PreloadedSample>>,
+        loader_pool: &LoaderPool,
         windchest_group_id: Option<String>,
     ) -> Result<Self> {
         let fade_frames = (sample_rate as f32 * CROSSFADE_TIME) as usize;
@@ -85,39 +89,30 @@ impl Voice {
         let amplitude_ratio: AmplitudeRatio<f64> = DecibelRatio(gain_db as f64).into();
         let gain = amplitude_ratio.amplitude_value() as f32;
 
-        let ring_buf = HeapRb::<f32>::new(VOICE_BUFFER_FRAMES * CHANNEL_COUNT);
-        let (mut producer, consumer) = ring_buf.split();
-
-        let is_finished = Arc::new(AtomicBool::new(false));
-        let is_cancelled = Arc::new(AtomicBool::new(false));
-
-        let mut preloaded_frames_count = 0;
-        if let Some(ref preloaded) = preloaded_bytes {
-            let pushed = producer.push_slice(preloaded);
-            preloaded_frames_count = pushed / CHANNEL_COUNT;
-        }
-
-        let job = SpawnJob {
-            path: path.to_path_buf(),
-            organ: Arc::clone(&organ),
-            sample_rate,
-            is_attack_sample,
-            frames_to_skip: preloaded_frames_count,
-            producer,
-            is_finished: Arc::clone(&is_finished),
-            is_cancelled: Arc::clone(&is_cancelled),
+        // Only attack samples loop, as they have to last as long as the key is held
+        let is_in_memory = preloaded
+            .as_ref()
+            .is_some_and(|p| p.is_complete(is_attack_sample));
+        let stream = if is_in_memory {
+            None
+        } else {
+            let stream = Arc::new(VoiceStream::default());
+            loader_pool.send(StreamJob {
+                path: path.to_path_buf(),
+                sample_rate,
+                is_looping: is_attack_sample,
+                start_frame: preloaded.as_ref().map_or(0, |p| p.frames_in_memory()),
+                stream: Arc::clone(&stream),
+            });
+            Some(stream)
         };
-
-        if let Err(e) = spawner_tx.send(job) {
-            log::error!("Failed to queue voice spawn job: {}", e);
-            is_finished.store(true, Ordering::Relaxed);
-        }
 
         Ok(Self {
             gain,
-            consumer,
-            is_finished,
-            is_cancelled,
+            preloaded,
+            preloaded_position: 0,
+            stream,
+            stream_consumer: None,
             fade_level: if start_fading_in { 0.0 } else { 1.0 },
             is_fading_out: false,
             is_fading_in: start_fading_in,
@@ -129,15 +124,107 @@ impl Voice {
             windchest_group_id,
             perspective: 0,
             enclosure: None,
-            input_buffer: Vec::with_capacity(4096),
+            input_buffer: Vec::new(),
             buffer_start_idx: 0,
             cursor_pos: 0.0,
         })
+    }
+
+    /// Stops reading from disk. What is already in memory can still be played.
+    pub fn cancel_stream(&self) {
+        if let Some(stream) = &self.stream {
+            stream.is_cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// True if no more data will arrive from disk.
+    pub fn is_stream_finished(&self) -> bool {
+        self.stream
+            .as_ref()
+            .is_none_or(|s| s.is_finished.load(Ordering::Acquire))
+    }
+
+    /// Picks up the ring buffer as soon as the loader has provided it. Never waits.
+    fn connect_stream(&mut self) {
+        if self.stream_consumer.is_none() {
+            if let Some(stream) = &self.stream {
+                if let Ok(mut consumer) = stream.consumer.try_lock() {
+                    self.stream_consumer = consumer.take();
+                }
+            }
+        }
+    }
+
+    /// True when nothing more will arrive from disk, or the loader has filled
+    /// the ring buffer as far as it will before the voice consumes more.
+    #[cfg(test)]
+    pub fn is_ready_for_offline_render(&mut self) -> bool {
+        self.connect_stream();
+        match &self.stream {
+            None => true,
+            Some(stream) => {
+                stream.is_finished.load(Ordering::Acquire)
+                    || self.stream_consumer.as_ref().is_some_and(|c| {
+                        c.vacant_len() < crate::audio_loader::FRAMES_PER_READ * CHANNEL_COUNT
+                    })
+            }
+        }
+    }
+
+    /// Checks if at least `frames` more frames can be read right now.
+    pub fn has_frames(&mut self, frames: usize) -> bool {
+        self.connect_stream();
+        let in_memory = self.preloaded.as_ref().map_or(0, |p| {
+            p.frames_after(self.preloaded_position, self.is_attack_sample)
+        });
+        let in_stream = self
+            .stream_consumer
+            .as_ref()
+            .map_or(0, |c| c.occupied_len() / CHANNEL_COUNT);
+        in_memory.saturating_add(in_stream) >= frames
+    }
+
+    /// Tops up the input buffer to `frames` unread frames, or less if there aren't enough.
+    pub fn fill_input_buffer(&mut self, frames: usize) {
+        self.connect_stream();
+
+        let wanted = frames * CHANNEL_COUNT;
+        if self.buffer_start_idx + wanted > self.input_buffer.capacity() {
+            // Move unread data to the front. This only allocates for a new voice.
+            self.input_buffer.copy_within(self.buffer_start_idx.., 0);
+            self.input_buffer
+                .truncate(self.input_buffer.len() - self.buffer_start_idx);
+            self.buffer_start_idx = 0;
+            if self.input_buffer.capacity() < wanted * 2 {
+                self.input_buffer
+                    .reserve_exact(wanted * 2 - self.input_buffer.len());
+            }
+        }
+
+        let end = self.buffer_start_idx + wanted;
+        if let Some(preloaded) = &self.preloaded {
+            preloaded.read(
+                &mut self.preloaded_position,
+                self.is_attack_sample,
+                end.saturating_sub(self.input_buffer.len()) / CHANNEL_COUNT,
+                &mut self.input_buffer,
+            );
+        }
+        if let Some(consumer) = &mut self.stream_consumer {
+            let filled = self.input_buffer.len();
+            let missing = end.saturating_sub(filled).min(consumer.occupied_len());
+            // Whole frames only
+            let missing = missing - missing % CHANNEL_COUNT;
+            if missing > 0 {
+                self.input_buffer.resize(filled + missing, 0.0);
+                consumer.pop_slice(&mut self.input_buffer[filled..]);
+            }
+        }
     }
 }
 
 impl Drop for Voice {
     fn drop(&mut self) {
-        self.is_cancelled.store(true, Ordering::SeqCst);
+        self.cancel_stream();
     }
 }

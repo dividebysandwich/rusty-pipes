@@ -1,6 +1,4 @@
-use ringbuf::traits::{Consumer, Observer};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
@@ -8,11 +6,11 @@ use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::StereoConvolver;
 use crate::audio_event::{EngineClock, enforce_voice_limit, process_message, process_note_on};
-use crate::audio_loader::run_loader_job;
+use crate::audio_loader::LoaderPool;
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
 use crate::organ::{Organ, StopRankLink};
-use crate::voice::{CHANNEL_COUNT, SpawnJob, TREMULANT_AM_BOOST, TremulantLfo, Voice};
+use crate::voice::{CHANNEL_COUNT, TREMULANT_AM_BOOST, TremulantLfo, Voice};
 
 /// The sample-mixing engine. Owns all voices and renders one block of
 /// interleaved stereo audio per `process_block` call. It has no knowledge of
@@ -29,7 +27,9 @@ pub struct AudioEngine {
 
     ir_loader_tx: mpsc::Sender<anyhow::Result<StereoConvolver>>,
     ir_loader_rx: mpsc::Receiver<anyhow::Result<StereoConvolver>>,
-    spawner_tx: mpsc::Sender<SpawnJob>,
+    loader_pool: LoaderPool,
+    /// Finished voices are dropped on their own thread, as freeing memory can take a while.
+    finished_voice_tx: mpsc::Sender<Voice>,
 
     stop_name_to_index_map: HashMap<String, usize>,
     /// Rank links per stop index, resolved once so note-ons don't allocate.
@@ -57,7 +57,6 @@ pub struct AudioEngine {
     active_tremulants_ids: HashMap<String, bool>,
     tremulant_lfos: HashMap<String, TremulantLfo>,
     prev_windchest_mods: HashMap<String, f32>,
-    scratch_read_buffer: Vec<f32>,
     audio_recorder: Option<AudioRecorder>,
 
     /// Frames rendered so far.
@@ -80,19 +79,11 @@ impl AudioEngine {
         shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
     ) -> Self {
         let (ir_loader_tx, ir_loader_rx) = mpsc::channel::<anyhow::Result<StereoConvolver>>();
-        let (spawner_tx, spawner_rx) = mpsc::channel::<SpawnJob>();
+        let loader_pool = LoaderPool::new();
 
-        // Background Thread: Spawner / Loader
-        thread::spawn(move || {
-            log::info!("[SpawnerThread] Started.");
-            for job in spawner_rx {
-                // Detached thread for each voice load to allow concurrency
-                thread::spawn(move || {
-                    run_loader_job(job);
-                });
-            }
-            log::info!("[SpawnerThread] Shutting down.");
-        });
+        // Freeing memory can take a while, so finished voices are dropped on their own thread
+        let (finished_voice_tx, finished_voice_rx) = mpsc::channel::<Voice>();
+        thread::spawn(move || finished_voice_rx.into_iter().for_each(drop));
 
         let stop_name_to_index_map: HashMap<String, usize> = organ
             .stops
@@ -106,11 +97,6 @@ impl AudioEngine {
         let perspective_count = organ.perspectives.len().max(1);
         let enclosure_count = organ.enclosures.len();
 
-        // Worst-case: needed_frames = ceil(buffer_size_frames * pitch_max) + 2, and
-        // to_read = min(available, needed_frames * 2). Sized for pitch_max = 2.0 (well
-        // beyond any realistic tremulant modulation) so resize never fires on the audio thread.
-        let scratch_capacity = (buffer_size_frames * 2 + 2) * 2 * CHANNEL_COUNT;
-
         Self {
             organ,
             sample_rate,
@@ -122,7 +108,8 @@ impl AudioEngine {
             shared_midi_recorder,
             ir_loader_tx,
             ir_loader_rx,
-            spawner_tx,
+            loader_pool,
+            finished_voice_tx,
             stop_name_to_index_map,
             stop_links,
             perspective_gain: vec![1.0; perspective_count],
@@ -144,7 +131,6 @@ impl AudioEngine {
             active_tremulants_ids: HashMap::new(),
             tremulant_lfos: HashMap::new(),
             prev_windchest_mods: HashMap::new(),
-            scratch_read_buffer: vec![0.0; scratch_capacity],
             audio_recorder: None,
             frames_rendered: 0,
             use_frame_clock: false,
@@ -199,7 +185,7 @@ impl AudioEngine {
                 &mut self.voices,
                 &mut self.voice_counter,
                 &self.stop_name_to_index_map,
-                &self.spawner_tx,
+                &self.loader_pool,
                 &mut self.pending_note_queue,
                 &mut self.active_tremulants_ids,
                 &mut self.audio_recorder,
@@ -222,7 +208,7 @@ impl AudioEngine {
             stop_name_to_index_map,
             stop_links,
             active_tremulants_ids,
-            spawner_tx,
+            loader_pool,
             pending_note_queue,
             ..
         } = self;
@@ -242,7 +228,7 @@ impl AudioEngine {
                     stop_links,
                     active_tremulants_ids,
                     sample_rate,
-                    spawner_tx,
+                    loader_pool,
                 );
                 new_voice_count += 1;
             } else {
@@ -251,16 +237,14 @@ impl AudioEngine {
         }
     }
 
-    /// Blocks until every voice's loader has either finished or filled its
-    /// ring buffer, so that an offline render does not depend on thread timing.
+    /// Blocks until every voice can either play a full loader chunk ahead or
+    /// has received everything there is, so that an offline render does not
+    /// depend on thread timing.
     #[cfg(test)]
-    pub fn wait_until_voices_ready(&self) {
-        use ringbuf::traits::Observer as _;
+    pub fn wait_until_voices_ready(&mut self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        for voice in self.voices.values() {
-            while !voice.is_finished.load(Ordering::SeqCst)
-                && voice.consumer.vacant_len() >= 1024 * CHANNEL_COUNT
-            {
+        for voice in self.voices.values_mut() {
+            while !voice.is_ready_for_offline_render() {
                 assert!(std::time::Instant::now() < deadline, "voice loader stalled");
                 thread::sleep(std::time::Duration::from_micros(200));
             }
@@ -297,8 +281,8 @@ impl AudioEngine {
             active_tremulants_ids,
             tremulant_lfos,
             prev_windchest_mods,
-            scratch_read_buffer,
             audio_recorder,
+            finished_voice_tx,
             perspective_gain,
             perspective_gain_prev,
             enclosure_gain,
@@ -389,28 +373,26 @@ impl AudioEngine {
         // Crossfade Logic
         // Checks if any attack voices are waiting for their release samples to be ready
         let mut crossfades_to_start: Vec<(u64, u64)> = Vec::with_capacity(16);
-        for (attack_id, attack_voice) in voices.iter() {
-            if attack_voice.is_awaiting_release_sample {
-                if let Some(release_id) = attack_voice.release_voice_id {
-                    if let Some(rv) = voices.get(&release_id) {
-                        // Check if the release voice has buffered enough data to start playing
-                        // We need at least one buffer worth of data to be safe
-                        let frames_buffered = rv.input_buffer.len() / CHANNEL_COUNT;
-                        let rb_available = rv.consumer.occupied_len() / CHANNEL_COUNT;
-
-                        // Condition: Either we have data in the input buffer,
-                        // OR the ringbuffer has enough to fill it.
-                        if frames_buffered > 0 || rb_available > buffer_size_frames {
-                            crossfades_to_start.push((*attack_id, release_id));
-                        } else if rv.is_finished.load(Ordering::Relaxed) {
-                            // If the loader finished but gave us no data, abort the wait
-                            crossfades_to_start.push((*attack_id, u64::MAX));
-                        }
-                    } else {
-                        // Release voice died?
-                        crossfades_to_start.push((*attack_id, u64::MAX));
-                    }
+        let waiting_voices: Vec<(u64, u64)> = voices
+            .iter()
+            .filter(|(_, voice)| voice.is_awaiting_release_sample)
+            .filter_map(|(id, voice)| Some((*id, voice.release_voice_id?)))
+            .collect();
+        for (attack_id, release_id) in waiting_voices {
+            if let Some(rv) = voices.get_mut(&release_id) {
+                // Check if the release voice has enough data to start playing.
+                // We need more than one buffer worth of data to be safe.
+                // Check for the end first, as data can arrive in between.
+                let is_finished = rv.is_stream_finished();
+                if !rv.input_buffer.is_empty() || rv.has_frames(buffer_size_frames + 1) {
+                    crossfades_to_start.push((attack_id, release_id));
+                } else if is_finished {
+                    // If the loader finished but gave us no data, abort the wait
+                    crossfades_to_start.push((attack_id, u64::MAX));
                 }
+            } else {
+                // Release voice died?
+                crossfades_to_start.push((attack_id, u64::MAX));
             }
         }
 
@@ -448,39 +430,19 @@ impl AudioEngine {
             let pitch_end = 1.0 + (trem_end_am - 1.0) * 0.1;
             let avg_pitch = (pitch_start + pitch_end) * 0.5;
 
-            // Buffer Management (Lazy Compaction)
             let needed_frames_float = buffer_size_frames as f32 * avg_pitch;
             let needed_frames = needed_frames_float.ceil() as usize + 2; // +2 for interpolation safety
             let needed_samples = needed_frames * CHANNEL_COUNT;
 
-            // If the buffer is getting too full/fragmented, compact it now.
-            // We keep valid data from buffer_start_idx onwards.
-            if voice.buffer_start_idx + needed_samples > voice.input_buffer.capacity() {
-                let remaining = voice.input_buffer.len() - voice.buffer_start_idx;
-                voice.input_buffer.copy_within(voice.buffer_start_idx.., 0);
-                voice.input_buffer.truncate(remaining);
-                voice.buffer_start_idx = 0;
-            }
-
-            // Fill Buffer
-            let available = voice.consumer.occupied_len() / CHANNEL_COUNT;
-            let to_read = available.min(needed_frames * 2);
-
-            if to_read > 0 {
-                let read_samples = to_read * CHANNEL_COUNT;
-                debug_assert!(read_samples <= scratch_read_buffer.len());
-                let _ = voice
-                    .consumer
-                    .pop_slice(&mut scratch_read_buffer[..read_samples]);
-                voice
-                    .input_buffer
-                    .extend_from_slice(&scratch_read_buffer[..read_samples]);
-            }
+            // Fill Buffer. A few extra frames are for rounding while the pitch changes.
+            // Check for the end first, as data can arrive in between.
+            let is_finished = voice.is_stream_finished();
+            voice.fill_input_buffer(needed_frames + 4);
 
             // Check actual available data
             let total_valid_samples = voice.input_buffer.len() - voice.buffer_start_idx;
             if total_valid_samples < needed_samples {
-                if voice.is_finished.load(Ordering::Relaxed) {
+                if is_finished {
                     voices_to_remove.push(*voice_id);
                 }
                 continue;
@@ -607,7 +569,9 @@ impl AudioEngine {
         // Remove voices
         if !voices_to_remove.is_empty() {
             for vid in voices_to_remove.iter() {
-                voices.remove(vid);
+                if let Some(voice) = voices.remove(vid) {
+                    let _ = finished_voice_tx.send(voice);
+                }
             }
             voices_to_remove.clear();
         }
