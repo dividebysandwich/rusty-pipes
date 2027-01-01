@@ -1,7 +1,7 @@
 use anyhow::Result;
 use midir::{MidiInput, MidiInputPort, MidiOutput, MidiOutputConnection};
 use midly::{MetaMessage, MidiMessage as MidlyMidiMessage, Smf, TrackEventKind};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use crate::app::TuiMessage;
 use crate::config::{MidiDeviceConfig, MidiMappingMode};
-use crate::midi_recorder::MidiRecorder;
+use crate::midi_keyboards::{KeyboardInput, MidiSource, RecordingChannels};
+use crate::midi_recorder::{MidiRecorder, RecordingTarget, is_keyboard_track};
 
 /// Returns a list of all available MIDI input device names.
 pub fn get_midi_device_names() -> Result<Vec<String>> {
@@ -35,8 +36,16 @@ pub fn midi_note_to_name(note: u8) -> String {
     format!("{}{}", note_name, octave)
 }
 
-/// The keys currently held on one MIDI device, as (mapped channel, note).
-pub type HeldNotes = Arc<Mutex<HashSet<(u8, u8)>>>;
+/// A key held on a MIDI device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldNote {
+    /// The channel after the mapping of the device.
+    pub channel: u8,
+    pub recording: RecordingTarget,
+}
+
+/// The keys currently held on one MIDI device by (channel it sends, note).
+pub type HeldNotes = Arc<Mutex<HashMap<(u8, u8), HeldNote>>>;
 
 /// Connects to a specific MIDI port with a specific configuration.
 /// `held_notes` always contains the keys that are down on this device.
@@ -48,6 +57,7 @@ pub fn connect_to_midi(
     config: MidiDeviceConfig,
     shared_recorder: Arc<Mutex<Option<MidiRecorder>>>,
     held_notes: HeldNotes,
+    recording_channels: RecordingChannels,
 ) -> Result<midir::MidiInputConnection<()>> {
     let tx_clone = tui_tx.clone();
     let name_clone = device_name.to_string();
@@ -64,6 +74,7 @@ pub fn connect_to_midi(
                     &name_clone,
                     &shared_recorder,
                     &held_notes,
+                    &recording_channels,
                 );
             },
             (),
@@ -76,9 +87,10 @@ fn process_live_midi_message(
     message: &[u8],
     tui_tx: &Sender<TuiMessage>,
     config: &MidiDeviceConfig,
-    _device_name: &str, // Useful if you want to log *which* device sent the message
+    device_name: &str,
     shared_recorder: &Arc<Mutex<Option<MidiRecorder>>>,
     held_notes: &HeldNotes,
+    recording_channels: &RecordingChannels,
 ) {
     if message.len() < 3 {
         return;
@@ -99,7 +111,7 @@ fn process_live_midi_message(
     let msg_type = status & 0xF0;
 
     // --- APPLY MAPPING ---
-    let target_channel = match config.mapping_mode {
+    let channel = match config.mapping_mode {
         MidiMappingMode::Simple => config.simple_target_channel,
         MidiMappingMode::Complex => {
             // Safety check for array bounds (0-15)
@@ -111,46 +123,87 @@ fn process_live_midi_message(
         }
     };
 
+    let keyboard = KeyboardInput::new(device_name, raw_channel);
+    let assigned = recording_channels.lock().ok().and_then(|channels| {
+        let mut channels = channels.iter();
+        channels.find(|(k, _)| *k == keyboard).map(|(_, c)| *c)
+    });
+    let target = HeldNote {
+        channel,
+        recording: RecordingTarget {
+            channel: assigned.unwrap_or(channel),
+            is_assigned: assigned.is_some(),
+        },
+    };
+    let (released, targets) = track_held_notes(held_notes, msg_type, raw_channel, target, message);
+
     if let Ok(mut recorder_guard) = shared_recorder.lock() {
         if let Some(recorder) = recorder_guard.as_mut() {
-            // Record using the MAPPED target_channel, not the raw_channel
-            recorder.record(target_channel, status, message[1], message[2]);
+            if let Some(target) = released {
+                recorder.record(target, 0x80 | raw_channel, message[1], 0);
+            }
+            for &target in &targets {
+                recorder.record(target, status, message[1], message[2]);
+            }
         }
     }
 
-    track_held_notes(held_notes, msg_type, target_channel, message[1], message[2]);
-
-    // Reconstruct the status byte with the new channel
-    let new_status = msg_type | (target_channel & 0x0F);
-
-    // Create new message buffer
-    let mut mapped_message = Vec::with_capacity(message.len());
-    mapped_message.push(new_status);
-    mapped_message.extend_from_slice(&message[1..]);
-
-    // Pass to the parser
-    parse_and_send(&mapped_message, tui_tx, target_channel);
+    let source = MidiSource {
+        channel,
+        keyboard: Some(keyboard),
+        has_controls: true,
+    };
+    parse_and_send(message, tui_tx, source, targets[0].channel);
 }
 
-fn track_held_notes(held_notes: &HeldNotes, msg_type: u8, channel: u8, data1: u8, data2: u8) {
+/// Updates the held keys and returns where the message is recorded. Keys
+/// are released where they were pressed on, even if their keyboard was assigned
+/// to another manual since. The first value is the target of a key that is pressed again
+/// without having been released.
+fn track_held_notes(
+    held_notes: &HeldNotes,
+    msg_type: u8,
+    raw_channel: u8,
+    target: HeldNote,
+    message: &[u8],
+) -> (Option<RecordingTarget>, Vec<RecordingTarget>) {
+    let mut targets = vec![target.recording];
+    let mut released = None;
     let Ok(mut held) = held_notes.lock() else {
-        return;
+        return (None, targets);
     };
-    match (msg_type, data1, data2) {
+    match (msg_type, message[1], message[2]) {
         (0x90, note, velocity) if velocity > 0 => {
-            held.insert((channel, note));
+            let old = held.insert((raw_channel, note), target);
+            let old = old.map(|pressed| pressed.recording);
+            released = old.filter(|old| *old != target.recording);
         }
         (0x80 | 0x90, note, _) => {
-            held.remove(&(channel, note));
+            if let Some(pressed) = held.remove(&(raw_channel, note)) {
+                targets = vec![pressed.recording];
+            }
         }
         // All Notes Off
-        (0xB0, 123, _) => held.retain(|(held_channel, _)| *held_channel != channel),
+        (0xB0, 123, _) => held.retain(|&(channel, _), pressed| {
+            if channel == raw_channel && !targets.contains(&pressed.recording) {
+                targets.push(pressed.recording);
+            }
+            channel != raw_channel
+        }),
         _ => {}
     }
+    (released, targets)
 }
 
-/// Parses the (mapped) message and sends TUI/Audio events.
-fn parse_and_send(message: &[u8], tui_tx: &Sender<TuiMessage>, channel: u8) {
+/// Parses the message and sends TUI/Audio events. `roll_channel` is where the piano roll
+/// shows a note.
+fn parse_and_send(
+    message: &[u8],
+    tui_tx: &Sender<TuiMessage>,
+    source: MidiSource,
+    roll_channel: u8,
+) {
+    let channel = source.channel;
     let now = Instant::now();
     let status = message[0];
 
@@ -168,15 +221,15 @@ fn parse_and_send(message: &[u8], tui_tx: &Sender<TuiMessage>, channel: u8) {
                     velocity
                 );
                 let _ = tui_tx.send(TuiMessage::MidiLog(log_msg));
-                let _ = tui_tx.send(TuiMessage::MidiNoteOn(note, velocity, channel));
-                let _ = tui_tx.send(TuiMessage::TuiNoteOn(note, channel, now));
+                let _ = tui_tx.send(TuiMessage::MidiNoteOn(note, velocity, source));
+                let _ = tui_tx.send(TuiMessage::TuiNoteOn(note, roll_channel, now));
             } else {
                 // Velocity 0 = Note Off
                 let note_name = midi_note_to_name(note);
                 let log_msg = format!("Note Off: {} (Ch {})", note_name, channel + 1);
                 let _ = tui_tx.send(TuiMessage::MidiLog(log_msg));
-                let _ = tui_tx.send(TuiMessage::MidiNoteOff(note, channel));
-                let _ = tui_tx.send(TuiMessage::TuiNoteOff(note, channel, now));
+                let _ = tui_tx.send(TuiMessage::MidiNoteOff(note, source));
+                let _ = tui_tx.send(TuiMessage::TuiNoteOff(note, roll_channel, now));
             }
         }
         0x80 => {
@@ -185,8 +238,8 @@ fn parse_and_send(message: &[u8], tui_tx: &Sender<TuiMessage>, channel: u8) {
             let note_name = midi_note_to_name(note);
             let log_msg = format!("Note Off: {} (Ch {})", note_name, channel + 1);
             let _ = tui_tx.send(TuiMessage::MidiLog(log_msg));
-            let _ = tui_tx.send(TuiMessage::MidiNoteOff(note, channel));
-            let _ = tui_tx.send(TuiMessage::TuiNoteOff(note, channel, now));
+            let _ = tui_tx.send(TuiMessage::MidiNoteOff(note, source));
+            let _ = tui_tx.send(TuiMessage::TuiNoteOff(note, roll_channel, now));
         }
         0xB0 => {
             // Control Change
@@ -195,11 +248,11 @@ fn parse_and_send(message: &[u8], tui_tx: &Sender<TuiMessage>, channel: u8) {
                 // All Notes Off
                 let log_msg = format!("All Off (Ch {})", channel + 1);
                 let _ = tui_tx.send(TuiMessage::MidiLog(log_msg));
-                let _ = tui_tx.send(TuiMessage::MidiChannelNotesOff(channel));
+                let _ = tui_tx.send(TuiMessage::MidiChannelNotesOff(source));
                 let _ = tui_tx.send(TuiMessage::TuiAllNotesOff);
             } else if message.len() > 2 {
                 let _ = tui_tx.send(TuiMessage::MidiControlChange(
-                    controller, message[2], channel,
+                    controller, message[2], source,
                 ));
             }
         }
@@ -315,6 +368,8 @@ pub fn play_midi_file(
 
             let mut micros_per_quarter = 500_000.0;
             let mut tracks: Vec<_> = smf.tracks.iter().map(|t| t.iter().peekable()).collect();
+            let has_controls: Vec<bool> =
+                smf.tracks.iter().map(|t| !is_keyboard_track(t)).collect();
             let mut track_next_tick: Vec<u32> = vec![0; tracks.len()];
             let mut global_ticks = 0;
             let mut current_time_seconds = 0.0;
@@ -359,7 +414,7 @@ pub fn play_midi_file(
                             // Send "All Notes Off" to clear hanging notes
                             let _ = tui_tx.send(TuiMessage::TuiAllNotesOff);
                             // 0xB0 123 is All Notes Off standard CC, do for channel 0 (visual aid mostly)
-                            let _ = tui_tx.send(TuiMessage::MidiChannelNotesOff(0));
+                            let _ = tui_tx.send(TuiMessage::MidiChannelNotesOff(0.into()));
 
                             break; // BREAK inner loop -> Restarts Outer Loop with new `start_at_seconds`
                         }
@@ -395,6 +450,10 @@ pub fn play_midi_file(
 
                 let event = tracks[idx].next().unwrap();
                 track_next_tick[idx] = next_event_tick;
+                let source = |channel| MidiSource {
+                    has_controls: has_controls[idx],
+                    ..MidiSource::from(channel)
+                };
 
                 let ticks_to_wait = next_event_tick - global_ticks;
                 global_ticks = next_event_tick;
@@ -454,7 +513,7 @@ pub fn play_midi_file(
                                         let _ = tui_tx.send(TuiMessage::MidiNoteOn(
                                             key,
                                             vel,
-                                            channel_num,
+                                            source(channel_num),
                                         ));
                                         let _ = tui_tx.send(TuiMessage::TuiNoteOn(
                                             key,
@@ -463,7 +522,7 @@ pub fn play_midi_file(
                                         ));
                                     } else {
                                         let _ =
-                                            tui_tx.send(TuiMessage::MidiNoteOff(key, channel_num));
+                                            tui_tx.send(TuiMessage::MidiNoteOff(key, source(channel_num)));
                                         let _ = tui_tx.send(TuiMessage::TuiNoteOff(
                                             key,
                                             channel_num,
@@ -473,7 +532,8 @@ pub fn play_midi_file(
                                 }
                                 MidlyMidiMessage::NoteOff { key, .. } => {
                                     let key = key.as_int();
-                                    let _ = tui_tx.send(TuiMessage::MidiNoteOff(key, channel_num));
+                                    let _ = tui_tx
+                                        .send(TuiMessage::MidiNoteOff(key, source(channel_num)));
                                     let _ = tui_tx.send(TuiMessage::TuiNoteOff(
                                         key,
                                         channel_num,
@@ -485,13 +545,13 @@ pub fn play_midi_file(
                                         let _ = tui_tx.send(TuiMessage::MidiControlChange(
                                             controller.as_int(),
                                             value.as_int(),
-                                            channel_num,
+                                            source(channel_num),
                                         ));
                                     }
                                     // CC #123 is "All Notes Off"
                                     if controller.as_int() == 123 {
                                         let _ = tui_tx
-                                            .send(TuiMessage::MidiChannelNotesOff(channel_num));
+                                            .send(TuiMessage::MidiChannelNotesOff(source(channel_num)));
                                         let _ = tui_tx.send(TuiMessage::TuiAllNotesOff);
                                     }
                                     // TODO: Handle Sustain command (CC #64)
@@ -587,26 +647,91 @@ pub fn send_lcd_sysex(
 mod tests {
     use super::*;
 
+    fn on(channel: u8) -> HeldNote {
+        HeldNote {
+            channel,
+            recording: to(channel),
+        }
+    }
+
+    fn to(channel: u8) -> RecordingTarget {
+        RecordingTarget {
+            channel,
+            is_assigned: channel > 0,
+        }
+    }
+
     #[test]
     fn tracks_the_keys_held_on_a_device() {
         let held = HeldNotes::default();
-        let notes = |held: &HeldNotes| {
-            let mut notes: Vec<_> = held.lock().unwrap().iter().copied().collect();
+        let notes = || {
+            let mut notes: Vec<_> = held.lock().unwrap().keys().copied().collect();
             notes.sort();
             notes
         };
-        track_held_notes(&held, 0x90, 0, 60, 100);
-        track_held_notes(&held, 0x90, 1, 60, 100);
-        track_held_notes(&held, 0x90, 1, 64, 100);
-        track_held_notes(&held, 0x90, 2, 67, 100);
-        track_held_notes(&held, 0x80, 0, 60, 0);
+        let track = |msg_type, channel, data1, data2| {
+            let message = [msg_type | channel, data1, data2];
+            track_held_notes(&held, msg_type, channel, on(channel), &message);
+        };
+        track(0x90, 0, 60, 100);
+        track(0x90, 1, 60, 100);
+        track(0x90, 1, 64, 100);
+        track(0x90, 2, 67, 100);
+        track(0x80, 0, 60, 0);
         // Velocity 0 is a note off, too
-        track_held_notes(&held, 0x90, 2, 67, 0);
-        assert_eq!(notes(&held), [(1, 60), (1, 64)]);
+        track(0x90, 2, 67, 0);
+        assert_eq!(notes(), [(1, 60), (1, 64)]);
         // Other controllers don't matter, All Notes Off does
-        track_held_notes(&held, 0xB0, 1, 11, 0);
-        assert_eq!(notes(&held).len(), 2);
-        track_held_notes(&held, 0xB0, 1, 123, 0);
-        assert!(notes(&held).is_empty());
+        track(0xB0, 1, 11, 0);
+        assert_eq!(notes().len(), 2);
+        track(0xB0, 1, 123, 0);
+        assert!(notes().is_empty());
+    }
+
+    #[test]
+    fn releases_keys_on_the_channel_they_were_pressed_on() {
+        let held = HeldNotes::default();
+        let track = |msg_type, target, data1, data2| {
+            track_held_notes(&held, msg_type, 0, on(target), &[msg_type, data1, data2])
+        };
+        assert_eq!(track(0x90, 0, 60, 100), (None, vec![to(0)]));
+        assert_eq!(track(0x90, 0, 64, 100), (None, vec![to(0)]));
+        assert_eq!(track(0x90, 0, 67, 100), (None, vec![to(0)]));
+        // Now the keyboard is assigned to another manual
+        assert_eq!(track(0x80, 2, 60, 0), (None, vec![to(0)]));
+        assert_eq!(track(0x90, 2, 60, 100), (None, vec![to(2)]));
+        assert_eq!(track(0x90, 2, 64, 100), (Some(to(0)), vec![to(2)]));
+        assert_eq!(track(0xB0, 2, 123, 0), (None, vec![to(2), to(0)]));
+        assert!(held.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notes_tell_their_keyboard_and_are_recorded_for_its_manual() {
+        let piano = KeyboardInput::new("Piano 24:0", 0);
+        let channels = RecordingChannels::default();
+        channels.lock().unwrap().push((piano.clone(), 5));
+        let play = |device: &str| {
+            let (tui_tx, rx) = mpsc::channel();
+            let held = HeldNotes::default();
+            process_live_midi_message(
+                &[0x90, 60, 100],
+                &tui_tx,
+                &MidiDeviceConfig::default(),
+                device,
+                &Arc::default(),
+                &held,
+                &channels,
+            );
+            let source = rx.try_iter().find_map(|message| match message {
+                TuiMessage::MidiNoteOn(_, _, source) => Some(source),
+                _ => None,
+            });
+            let recorded = held.lock().unwrap()[&(0, 60)].recording;
+            (source.unwrap(), recorded)
+        };
+        let (source, recorded) = play("Piano 24:0");
+        assert_eq!((source.channel, recorded), (0, to(5)));
+        assert_eq!(source.keyboard, Some(piano));
+        assert_eq!(play("Piano 28:0").1, to(0));
     }
 }

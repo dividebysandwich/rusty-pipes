@@ -45,6 +45,7 @@ mod loading_ui;
 mod midi;
 mod midi_control;
 mod midi_devices;
+mod midi_keyboards;
 mod midi_recorder;
 mod organ;
 mod organ_flac;

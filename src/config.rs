@@ -91,7 +91,7 @@ impl Default for MidiDeviceConfig {
 /// Returns the part of a MIDI port name that stays the same when a device is
 /// reconnected. ALSA appends the client and port number, which can change
 /// ("Digital Piano MIDI 1 16:0").
-fn stable_midi_name(name: &str) -> &str {
+pub fn stable_midi_name(name: &str) -> &str {
     let is_number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     match name.rsplit_once(' ') {
         Some((base, address))

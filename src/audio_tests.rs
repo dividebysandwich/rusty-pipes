@@ -745,11 +745,11 @@ fn play_through_state(organ_mode: bool, setup: impl Fn(&mut AppState, &mpsc::Sen
     };
     pump(&mut h, 2);
     state
-        .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0), &tx)
+        .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx)
         .unwrap();
     pump(&mut h, 30);
     state
-        .handle_tui_message(TuiMessage::MidiNoteOff(60, 0), &tx)
+        .handle_tui_message(TuiMessage::MidiNoteOff(60, 0.into()), &tx)
         .unwrap();
     pump(&mut h, 40);
     h.out
