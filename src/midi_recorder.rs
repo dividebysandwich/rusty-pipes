@@ -118,6 +118,13 @@ impl MidiRecorder {
             smf.tracks
                 .push(std::iter::once(name).chain(events).collect());
         }
+        // Some programs don't read a track without its end
+        for track in &mut smf.tracks {
+            track.push(TrackEvent {
+                delta: u28::from(0),
+                kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+            });
+        }
         smf
     }
 
@@ -160,7 +167,7 @@ mod tests {
 
         let smf = recorder.to_smf();
         assert_eq!(smf.header.format, Format::Parallel);
-        assert_eq!(smf.tracks.iter().map(Vec::len).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(smf.tracks.iter().map(Vec::len).collect::<Vec<_>>(), [2, 4]);
         let mut file = Vec::new();
         smf.write_std(&mut file).unwrap();
         let tracks = Smf::parse(&file).unwrap().tracks;

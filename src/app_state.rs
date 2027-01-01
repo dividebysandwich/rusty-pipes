@@ -845,7 +845,8 @@ impl AppState {
             }
             ConsoleAction::SetManualChannel { index, channel } => {
                 if index < self.console.manual_channels.len() {
-                    self.console.release_manual(index);
+                    // Other manuals can move to a free channel as well
+                    self.console.release_all_keys();
                     self.console.manual_channels[index] = channel.filter(|c| *c < 16);
                     self.console.separate_keyboard_channels();
                     self.update_recording_channels();
