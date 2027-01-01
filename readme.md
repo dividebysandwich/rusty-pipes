@@ -89,7 +89,7 @@ On the console, click a stop, coupler, tremulant or piston to operate it. Click 
 Both GrandOrgue and Hauptwerk sets are supported:
 
 * GrandOrgue: all panels, in the old and the new panel format. Elements without images of their own, which GrandOrgue draws with its built-in artwork, are placed by the same layout rules and drawn as plain knobs, pistons and keys.
-* Hauptwerk (uncompacted definitions of version 4 and later): all display pages, with all of their switches and sliders. That includes pages on which free combinations or the stages of a crescendo are programmed, and pages with settings: sliders for the levels of perspectives, divisions or noises change the volume of their ranks. Sliders for other things, such as detuning, can be moved but change nothing yet.
+* Hauptwerk (uncompacted definitions of version 4 and later): all display pages, with all of their switches and sliders. That includes pages on which free combinations or the stages of a crescendo are programmed, and pages with settings: sliders for the levels of perspectives, divisions or noises change the volume of their ranks, sliders for detuning change the pitch of their pipes, and sliders for the overtones their tone. Switches that follow others after a delay do so, and pipes speak as late after their keys as the definition says (some sets have a switch for that on a settings page).
 
 The web UI shows the graphical console too: on its Organ tab, choose "Console" next to "View". It works the same way, with a tap for a click and a long press for the MIDI-learn menu, and several keys can be held at once on a touch screen. The sound still comes from the computer running Rusty Pipes. The choice is remembered per browser.
 
@@ -104,7 +104,7 @@ Some sample sets contain the same pipes recorded from several positions (for exa
 * The graphical console is not shown by the terminal UI
 * On the graphical consoles of GrandOrgue sets, setter functions other than Set and general cancel (sequencer, crescendo, transposer) are shown but do nothing
 * The swell boxes of GrandOrgue sets change volume only, they do not filter the sound
-* In Hauptwerk sets the switches of the console act at once: delays that a definition asks for are left out, and so are the wind model, the registration sequencer ("stepper") that Hauptwerk itself provides, and sliders that change the pitch or the tone of pipes
+* In Hauptwerk sets the wind model is left out, and so are the registration sequencer ("stepper") that Hauptwerk itself provides and what a definition makes depend on the keys that are held, such as pipes that go out of tune while many of them sound
 * Does not work as a plugin in DAWs
 
 *Contributions to add the above or other features are welcome!*
