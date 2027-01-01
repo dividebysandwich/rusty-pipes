@@ -414,7 +414,7 @@ pub fn process_message(
         AppMessage::StartMidiRecording => {
             let mut guard = shared_midi_recorder.lock().unwrap();
             if guard.is_none() {
-                *guard = Some(MidiRecorder::new(organ.name.clone()));
+                *guard = Some(MidiRecorder::new(&organ));
                 let _ = tui_tx.send(TuiMessage::MidiLog("MIDI Recording Started".into()));
             }
         }

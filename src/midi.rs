@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 
 use crate::app::TuiMessage;
 use crate::config::{MidiDeviceConfig, MidiMappingMode};
-use crate::midi_keyboards::{KeyboardInput, MidiSource, RecordingChannels};
-use crate::midi_recorder::{MidiRecorder, RecordingTarget, is_keyboard_track};
+use crate::midi_keyboards::{
+    KeyboardInput, MidiSource, PedalInput, SharedAssignedInputs, is_pedal_controller,
+};
+use crate::midi_recorder::{MidiRecorder, RecordingTarget, RecordingTrack, source_of_track};
 
 /// Returns a list of all available MIDI input device names.
 pub fn get_midi_device_names() -> Result<Vec<String>> {
@@ -57,7 +59,7 @@ pub fn connect_to_midi(
     config: MidiDeviceConfig,
     shared_recorder: Arc<Mutex<Option<MidiRecorder>>>,
     held_notes: HeldNotes,
-    recording_channels: RecordingChannels,
+    assigned_inputs: SharedAssignedInputs,
 ) -> Result<midir::MidiInputConnection<()>> {
     let tx_clone = tui_tx.clone();
     let name_clone = device_name.to_string();
@@ -74,7 +76,7 @@ pub fn connect_to_midi(
                     &name_clone,
                     &shared_recorder,
                     &held_notes,
-                    &recording_channels,
+                    &assigned_inputs,
                 );
             },
             (),
@@ -90,7 +92,7 @@ fn process_live_midi_message(
     device_name: &str,
     shared_recorder: &Arc<Mutex<Option<MidiRecorder>>>,
     held_notes: &HeldNotes,
-    recording_channels: &RecordingChannels,
+    assigned_inputs: &SharedAssignedInputs,
 ) {
     if message.len() < 3 {
         return;
@@ -124,20 +126,33 @@ fn process_live_midi_message(
     };
 
     let keyboard = KeyboardInput::new(device_name, raw_channel);
-    let assigned = recording_channels.lock().ok().and_then(|channels| {
-        let mut channels = channels.iter();
-        channels.find(|(k, _)| *k == keyboard).map(|(_, c)| *c)
+    let assigned = assigned_inputs.lock().ok().and_then(|inputs| {
+        if msg_type == 0xB0 && is_pedal_controller(message[1]) {
+            let is_pedal = |p: &PedalInput| p.keyboard == keyboard && p.controller == message[1];
+            if let Some((_, index)) = inputs.pedals.iter().find(|(p, _)| is_pedal(p)) {
+                return Some((channel, RecordingTrack::Enclosure(*index)));
+            }
+        }
+        let manual = inputs.keyboards.iter().find(|(k, _)| *k == keyboard)?;
+        Some((manual.1, RecordingTrack::Keyboards))
     });
+    let learns_pedal = assigned_inputs.lock().is_ok_and(|inputs| {
+        let until = inputs.learns_pedal_until;
+        msg_type == 0xB0
+            && is_pedal_controller(message[1])
+            && until.is_some_and(|until| Instant::now() < until)
+    });
+    let (recording_channel, track) = assigned.unwrap_or((channel, RecordingTrack::Main));
     let target = HeldNote {
         channel,
         recording: RecordingTarget {
-            channel: assigned.unwrap_or(channel),
-            is_assigned: assigned.is_some(),
+            channel: recording_channel,
+            track,
         },
     };
     let (released, targets) = track_held_notes(held_notes, msg_type, raw_channel, target, message);
 
-    if let Ok(mut recorder_guard) = shared_recorder.lock() {
+    if let Some(mut recorder_guard) = shared_recorder.lock().ok().filter(|_| !learns_pedal) {
         if let Some(recorder) = recorder_guard.as_mut() {
             if let Some(target) = released {
                 recorder.record(target, 0x80 | raw_channel, message[1], 0);
@@ -152,6 +167,7 @@ fn process_live_midi_message(
         channel,
         keyboard: Some(keyboard),
         has_controls: true,
+        enclosure: None,
     };
     parse_and_send(message, tui_tx, source, targets[0].channel);
 }
@@ -368,8 +384,7 @@ pub fn play_midi_file(
 
             let mut micros_per_quarter = 500_000.0;
             let mut tracks: Vec<_> = smf.tracks.iter().map(|t| t.iter().peekable()).collect();
-            let has_controls: Vec<bool> =
-                smf.tracks.iter().map(|t| !is_keyboard_track(t)).collect();
+            let sources: Vec<_> = smf.tracks.iter().map(|t| source_of_track(t)).collect();
             let mut track_next_tick: Vec<u32> = vec![0; tracks.len()];
             let mut global_ticks = 0;
             let mut current_time_seconds = 0.0;
@@ -451,8 +466,8 @@ pub fn play_midi_file(
                 let event = tracks[idx].next().unwrap();
                 track_next_tick[idx] = next_event_tick;
                 let source = |channel| MidiSource {
-                    has_controls: has_controls[idx],
-                    ..MidiSource::from(channel)
+                    channel,
+                    ..sources[idx].clone()
                 };
 
                 let ticks_to_wait = next_event_tick - global_ticks;
@@ -657,7 +672,11 @@ mod tests {
     fn to(channel: u8) -> RecordingTarget {
         RecordingTarget {
             channel,
-            is_assigned: channel > 0,
+            track: if channel > 0 {
+                RecordingTrack::Keyboards
+            } else {
+                RecordingTrack::Main
+            },
         }
     }
 
@@ -708,8 +727,8 @@ mod tests {
     #[test]
     fn notes_tell_their_keyboard_and_are_recorded_for_its_manual() {
         let piano = KeyboardInput::new("Piano 24:0", 0);
-        let channels = RecordingChannels::default();
-        channels.lock().unwrap().push((piano.clone(), 5));
+        let inputs = SharedAssignedInputs::default();
+        inputs.lock().unwrap().keyboards.push((piano.clone(), 5));
         let play = |device: &str| {
             let (tui_tx, rx) = mpsc::channel();
             let held = HeldNotes::default();
@@ -720,7 +739,7 @@ mod tests {
                 device,
                 &Arc::default(),
                 &held,
-                &channels,
+                &inputs,
             );
             let source = rx.try_iter().find_map(|message| match message {
                 TuiMessage::MidiNoteOn(_, _, source) => Some(source),
@@ -733,5 +752,45 @@ mod tests {
         assert_eq!((source.channel, recorded), (0, to(5)));
         assert_eq!(source.keyboard, Some(piano));
         assert_eq!(play("Piano 28:0").1, to(0));
+    }
+
+    #[test]
+    fn assigned_pedals_are_recorded_for_their_swell_box() {
+        let keyboard = KeyboardInput::new("Piano 24:0", 0);
+        let inputs = SharedAssignedInputs::default();
+        let pedal = PedalInput {
+            keyboard: keyboard.clone(),
+            controller: 4,
+        };
+        inputs.lock().unwrap().keyboards.push((keyboard, 5));
+        inputs.lock().unwrap().pedals.push((pedal, 1));
+        let recorder = Arc::new(Mutex::new(Some(MidiRecorder::new(&Default::default()))));
+        let (tui_tx, _rx) = mpsc::channel();
+        let play = |message: [u8; 3]| {
+            process_live_midi_message(
+                &message,
+                &tui_tx,
+                &MidiDeviceConfig::default(),
+                "Piano 24:0",
+                &recorder,
+                &HeldNotes::default(),
+                &inputs,
+            );
+        };
+        play([0xB0, 4, 100]);
+        play([0xB0, 11, 100]);
+        // A movement that only assigns a pedal isn't music
+        let soon = Instant::now() + Duration::from_secs(60);
+        inputs.lock().unwrap().learns_pedal_until = Some(soon);
+        play([0xB0, 11, 50]);
+        play([0x90, 4, 100]);
+        let guard = recorder.lock().unwrap();
+        // Its other controllers belong to the manual, like the keys
+        let counts = guard.as_ref().unwrap().count_events();
+        let expected = [
+            (RecordingTrack::Keyboards, 2),
+            (RecordingTrack::Enclosure(1), 1),
+        ];
+        assert_eq!(counts, expected);
     }
 }

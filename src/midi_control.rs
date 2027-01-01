@@ -55,6 +55,8 @@ pub enum ConsoleTargetKind {
     Combination,
     /// The real keyboard that plays a manual, which is kept with the console settings.
     Manual,
+    /// The real pedal that moves a swell box, kept there as well.
+    Enclosure,
 }
 
 impl ConsoleTargetKind {
@@ -114,7 +116,7 @@ impl MidiControlMap {
                 self.console_combinations.insert(id.to_string(), event);
                 return;
             }
-            ConsoleTargetKind::Manual => return,
+            ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure => return,
         };
         let entry = controls.entry(id.to_string()).or_default();
         if is_enable_action {
@@ -135,7 +137,7 @@ impl MidiControlMap {
             ConsoleTargetKind::Combination => {
                 self.console_combinations.remove(id);
             }
-            ConsoleTargetKind::Manual => {}
+            ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure => {}
         }
     }
 
@@ -147,7 +149,7 @@ impl MidiControlMap {
             ConsoleTargetKind::Combination => {
                 return self.console_combinations.get(id).map(|e| e.to_string());
             }
-            ConsoleTargetKind::Manual => return None,
+            ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure => return None,
         };
         match (&control.enable_event, &control.disable_event) {
             (Some(on), Some(off)) => Some(format!("{} / {}", on, off)),

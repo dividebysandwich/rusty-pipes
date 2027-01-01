@@ -3,7 +3,7 @@
 use eframe::egui;
 use rust_i18n::t;
 
-use crate::console_state::{ConsoleAction, ConsoleView, ItemView, ManualView};
+use crate::console_state::{ConsoleAction, ConsoleView, ItemView};
 use crate::gui_theme::{Tone, pill, tab_toggle};
 use crate::midi_control::ConsoleTargetKind;
 
@@ -68,26 +68,31 @@ fn label_of(item: &ItemView) -> String {
     }
 }
 
-/// The real keyboard of a manual, which is assigned by pressing one of its keys.
-fn keyboard_row(ui: &mut egui::Ui, manual: &ManualView, actions: &mut Vec<ConsoleAction>) {
-    let (target, index) = (ConsoleTargetKind::Manual, manual.index);
+/// The real keyboard of a manual or pedal of a swell box, which is assigned by using it.
+fn assign_row(
+    ui: &mut egui::Ui,
+    (target, index): (ConsoleTargetKind, usize),
+    assigned: Option<&str>,
+    (assign, hint): (&str, &str),
+    actions: &mut Vec<ConsoleAction>,
+) {
     ui.horizontal(|ui| {
-        let text = match &manual.keyboard {
+        let text = match assigned {
             Some(name) => format!("{} ♪", name),
-            None => t!("console.keyboard_assign").to_string(),
+            None => assign.to_string(),
         };
-        let clear_width = if manual.keyboard.is_some() { 30.0 } else { 0.0 };
+        let clear_width = if assigned.is_some() { 30.0 } else { 0.0 };
         let size = egui::vec2(ui.available_width() - clear_width, 0.0);
         let button = egui::Button::new(text).truncate().min_size(size);
         let button = ui.add_sized([size.x, ui.spacing().interact_size.y], button);
-        if button.on_hover_text(t!("console.keyboard_hint")).clicked() {
+        if button.on_hover_text(hint).clicked() {
             actions.push(ConsoleAction::Learn {
                 target: target.clone(),
                 index,
                 enable: true,
             });
         }
-        if manual.keyboard.is_some() {
+        if assigned.is_some() {
             let button = ui.button("✖").on_hover_text(t!("console.learn_clear"));
             if button.clicked() {
                 actions.push(ConsoleAction::ClearBinding { target, index });
@@ -205,7 +210,13 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 }
                                 ui.label(title);
 
-                                keyboard_row(ui, manual, &mut response.actions);
+                                assign_row(
+                                    ui,
+                                    (ConsoleTargetKind::Manual, manual.index),
+                                    manual.keyboard.as_deref(),
+                                    (&t!("console.keyboard_assign"), &t!("console.keyboard_hint")),
+                                    &mut response.actions,
+                                );
                                 // An assigned keyboard plays its manual on any channel
                                 if manual.keyboard.is_none() {
                                     let channel_text = match manual.channel {
@@ -348,6 +359,13 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                                 position,
                                             });
                                         }
+                                        assign_row(
+                                            ui,
+                                            (ConsoleTargetKind::Enclosure, enclosure.index),
+                                            enclosure.pedal.as_deref(),
+                                            (&t!("console.pedal_assign"), &t!("console.pedal_hint")),
+                                            &mut response.actions,
+                                        );
                                     }
                                 });
                             }

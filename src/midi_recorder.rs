@@ -4,25 +4,49 @@ use midly::{
     Format, Header, MetaMessage, MidiMessage as MidlyMidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
     num::*,
 };
+use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Arc;
 use std::time::Instant;
+
+use crate::midi_keyboards::MidiSource;
+use crate::organ::Organ;
 
 /// Names the track with the notes of keyboards that are assigned to a manual. They are
 /// on the channel of the manual, where the learned controls of other devices may be.
-const KEYBOARD_TRACK: &[u8] = b"Assigned keyboards";
+const KEYBOARD_TRACK: &str = "Assigned keyboards";
+/// Starts the name of a track that moves a swell box. The ID of the box follows.
+const ENCLOSURE_TRACK: &str = "Swell box ";
 
-/// Whether a track has the notes of keyboards that were assigned to a manual.
-pub fn is_keyboard_track(track: &[TrackEvent]) -> bool {
-    let name = TrackEventKind::Meta(MetaMessage::TrackName(KEYBOARD_TRACK));
-    track.first().is_some_and(|event| event.kind == name)
+/// The part of a recording that an event belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RecordingTrack {
+    Main,
+    /// From a keyboard that is assigned to the manual that has the channel
+    Keyboards,
+    /// From the pedal that is assigned to this swell box
+    Enclosure(usize),
 }
 
 /// Where an event is recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordingTarget {
     pub channel: u8,
-    /// Its keyboard is assigned to the manual that has this channel.
-    pub is_assigned: bool,
+    pub track: RecordingTrack,
+}
+
+/// Finds out where the events of a track come from, if it's one of a recording.
+/// The channel is that of each event.
+pub fn source_of_track(track: &[TrackEvent]) -> MidiSource {
+    let mut source = MidiSource::from(0);
+    let Some(TrackEventKind::Meta(MetaMessage::TrackName(name))) = track.first().map(|e| e.kind)
+    else {
+        return source;
+    };
+    let name = String::from_utf8_lossy(name);
+    source.has_controls = name != KEYBOARD_TRACK;
+    source.enclosure = name.strip_prefix(ENCLOSURE_TRACK).map(Arc::from);
+    source
 }
 
 #[derive(Default)]
@@ -32,19 +56,19 @@ struct Track {
 }
 
 pub struct MidiRecorder {
-    main_track: Track,
-    keyboard_track: Track,
+    tracks: BTreeMap<RecordingTrack, Track>,
     started: Instant,
     organ_name: String,
+    enclosure_ids: Vec<String>,
 }
 
 impl MidiRecorder {
-    pub fn new(organ_name: String) -> Self {
+    pub fn new(organ: &Organ) -> Self {
         Self {
-            main_track: Track::default(),
-            keyboard_track: Track::default(),
+            tracks: BTreeMap::new(),
             started: Instant::now(),
-            organ_name,
+            organ_name: organ.name.clone(),
+            enclosure_ids: organ.enclosures.iter().map(|e| e.id.clone()).collect(),
         }
     }
 
@@ -85,11 +109,7 @@ impl MidiRecorder {
         };
 
         if let Some(kind) = kind {
-            let track = if target.is_assigned {
-                &mut self.keyboard_track
-            } else {
-                &mut self.main_track
-            };
+            let track = self.tracks.entry(target.track).or_default();
             let delta = tick - track.last_tick;
             track.last_tick = tick;
             track.events.push(TrackEvent {
@@ -99,24 +119,47 @@ impl MidiRecorder {
         }
     }
 
-    fn to_smf(&self) -> Smf<'static> {
-        let has_keyboards = !self.keyboard_track.events.is_empty();
-        let format = if has_keyboards {
-            Format::Parallel
-        } else {
+    #[cfg(test)]
+    pub fn count_events(&self) -> Vec<(RecordingTrack, usize)> {
+        let tracks = self.tracks.iter();
+        tracks.map(|(track, t)| (*track, t.events.len())).collect()
+    }
+
+    /// The names have to live as long as the file.
+    fn list_track_names(&self) -> Vec<String> {
+        let name = |track: &RecordingTrack| match track {
+            RecordingTrack::Main => String::new(),
+            RecordingTrack::Keyboards => KEYBOARD_TRACK.to_string(),
+            RecordingTrack::Enclosure(index) => {
+                let id = self.enclosure_ids.get(*index).map_or("", |id| id);
+                format!("{ENCLOSURE_TRACK}{id}")
+            }
+        };
+        self.tracks.keys().map(name).collect()
+    }
+
+    fn to_smf<'a>(&self, names: &'a [String]) -> Smf<'a> {
+        let is_plain = self
+            .tracks
+            .keys()
+            .all(|track| *track == RecordingTrack::Main);
+        let format = if is_plain {
             Format::SingleTrack
+        } else {
+            Format::Parallel
         };
         // Wrap timing (480) in u15
         let mut smf = Smf::new(Header::new(format, Timing::Metrical(u15::from(480))));
-        smf.tracks.push(self.main_track.events.clone());
-        if has_keyboards {
-            let name = TrackEvent {
+        for (track, name) in self.tracks.values().zip(names) {
+            let name = (!name.is_empty()).then(|| TrackEvent {
                 delta: u28::from(0),
-                kind: TrackEventKind::Meta(MetaMessage::TrackName(KEYBOARD_TRACK)),
-            };
-            let events = self.keyboard_track.events.iter().cloned();
-            smf.tracks
-                .push(std::iter::once(name).chain(events).collect());
+                kind: TrackEventKind::Meta(MetaMessage::TrackName(name.as_bytes())),
+            });
+            let events = track.events.iter().cloned();
+            smf.tracks.push(name.into_iter().chain(events).collect());
+        }
+        if smf.tracks.is_empty() {
+            smf.tracks.push(Vec::new());
         }
         // Some programs don't read a track without its end
         for track in &mut smf.tracks {
@@ -142,7 +185,7 @@ impl MidiRecorder {
         let filename = format!("{}_{}_virtual.mid", self.organ_name, timestamp);
         let path = recording_dir.join(&filename);
 
-        self.to_smf().save(&path)?;
+        self.to_smf(&self.list_track_names()).save(&path)?;
 
         log::info!("Saved MIDI file to {:?}", path);
         Ok(path.to_string_lossy().to_string())
@@ -152,26 +195,40 @@ impl MidiRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::organ::Enclosure;
 
     #[test]
-    fn assigned_keyboards_have_a_track_of_their_own() {
-        let mut recorder = MidiRecorder::new("Organ".to_string());
-        let target = |channel, is_assigned| RecordingTarget {
-            channel,
-            is_assigned,
-        };
-        recorder.record(target(1, false), 0x90, 36, 100);
-        assert_eq!(recorder.to_smf().header.format, Format::SingleTrack);
-        recorder.record(target(1, true), 0x90, 60, 100);
-        recorder.record(target(1, true), 0x80, 60, 0);
+    fn assigned_keyboards_and_pedals_have_tracks_of_their_own() {
+        let mut organ = Organ::default();
+        organ.enclosures = ["a", "swell 1"]
+            .map(|id| Enclosure {
+                id: id.to_string(),
+                name: "Swell".to_string(),
+                min_level: 0.0,
+            })
+            .to_vec();
+        let mut recorder = MidiRecorder::new(&organ);
+        let target = |channel, track| RecordingTarget { channel, track };
+        recorder.record(target(1, RecordingTrack::Main), 0x90, 36, 100);
+        let names = recorder.list_track_names();
+        assert_eq!(recorder.to_smf(&names).header.format, Format::SingleTrack);
+        recorder.record(target(1, RecordingTrack::Enclosure(1)), 0xB0, 4, 100);
+        recorder.record(target(1, RecordingTrack::Keyboards), 0x90, 60, 100);
+        recorder.record(target(1, RecordingTrack::Keyboards), 0x80, 60, 0);
 
-        let smf = recorder.to_smf();
+        let names = recorder.list_track_names();
+        let smf = recorder.to_smf(&names);
         assert_eq!(smf.header.format, Format::Parallel);
-        assert_eq!(smf.tracks.iter().map(Vec::len).collect::<Vec<_>>(), [2, 4]);
+        assert_eq!(
+            smf.tracks.iter().map(Vec::len).collect::<Vec<_>>(),
+            [2, 4, 3]
+        );
         let mut file = Vec::new();
         smf.write_std(&mut file).unwrap();
         let tracks = Smf::parse(&file).unwrap().tracks;
-        let are_keyboards = tracks.iter().map(|track| is_keyboard_track(track));
-        assert_eq!(are_keyboards.collect::<Vec<_>>(), [false, true]);
+        let sources = tracks.iter().map(|track| source_of_track(track));
+        let sources: Vec<_> = sources.map(|s| (s.has_controls, s.enclosure)).collect();
+        let swell = Some(Arc::from("swell 1"));
+        assert_eq!(sources, [(true, None), (false, None), (true, swell)]);
     }
 }

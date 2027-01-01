@@ -12,7 +12,7 @@ use crate::app::TuiMessage;
 use crate::app_state::{AppState, connect_to_midi};
 use crate::config::{MidiDeviceConfig, sync_midi_devices};
 use crate::midi;
-use crate::midi_keyboards::{KeyboardInput, MidiSource, RecordingChannels};
+use crate::midi_keyboards::{KeyboardInput, MidiSource, SharedAssignedInputs};
 use crate::midi_recorder::MidiRecorder;
 
 /// How often we look for devices that were switched on or off. Has to be shorter
@@ -47,7 +47,7 @@ impl MidiDeviceWatcher {
     ) -> Result<Self> {
         let scanner = MidiInput::new("Rusty Pipes - Device Scan")?;
         let (stop_tx, stop_rx) = mpsc::channel();
-        let recording_channels = Arc::clone(&app_state.lock().unwrap().recording_channels);
+        let assigned_inputs = Arc::clone(&app_state.lock().unwrap().assigned_inputs);
         let mut connections = DeviceConnections {
             devices,
             connections: HashMap::new(),
@@ -56,7 +56,7 @@ impl MidiDeviceWatcher {
             tui_tx,
             app_state,
             midi_recorder,
-            recording_channels,
+            assigned_inputs,
         };
 
         let thread = thread::spawn(move || {
@@ -105,7 +105,7 @@ struct DeviceConnections {
     tui_tx: Sender<TuiMessage>,
     app_state: Arc<Mutex<AppState>>,
     midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
-    recording_channels: RecordingChannels,
+    assigned_inputs: SharedAssignedInputs,
 }
 
 impl DeviceConnections {
@@ -166,7 +166,7 @@ impl DeviceConnections {
                     device,
                     Arc::clone(&self.midi_recorder),
                     Arc::clone(&held_notes),
-                    Arc::clone(&self.recording_channels),
+                    Arc::clone(&self.assigned_inputs),
                 )
             });
 
@@ -244,6 +244,7 @@ impl DeviceConnections {
                 channel: pressed.channel,
                 keyboard: Some(KeyboardInput::new(&name, raw_channel)),
                 has_controls: true,
+                enclosure: None,
             };
             let _ = self.tui_tx.send(TuiMessage::MidiNoteOff(note, source));
             let _ = self.tui_tx.send(TuiMessage::TuiNoteOff(note, channel, now));

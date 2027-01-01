@@ -41,7 +41,7 @@ enum Cell {
     Tremulant { id: String, name: String, on: bool },
     Switch { index: usize, name: String, on: bool },
     Combination { index: usize, name: String, bound: bool },
-    Enclosure { index: usize, name: String, position: f32 },
+    Enclosure { index: usize, name: String, position: f32, bound: bool },
     Perspective { index: usize, name: String, level: f32, loaded: bool, enabled: bool },
 }
 
@@ -94,6 +94,7 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
         index: e.index,
         name: e.name.clone(),
         position: e.position,
+        bound: e.pedal.is_some(),
     }));
     extras.extend(view.perspectives.iter().map(|p| Cell::Perspective {
         index: p.index,
@@ -173,11 +174,17 @@ fn cell_line(cell: &Cell) -> Line<'static> {
             format!("( ) {}{}", name, note_mark(*bound)),
             Style::default().fg(Color::Magenta),
         )),
-        Cell::Enclosure { name, position, .. } => {
+        Cell::Enclosure {
+            name,
+            position,
+            bound,
+            ..
+        } => {
             let filled = (position * 8.0).round() as usize;
             Line::from(format!(
-                "{} {}{} {:>3.0}%",
+                "{}{} {}{} {:>3.0}%",
                 name,
+                note_mark(*bound),
                 "█".repeat(filled),
                 "░".repeat(8 - filled.min(8)),
                 position * 100.0
@@ -338,6 +345,7 @@ pub fn handle_key(
                 Cell::Stop { index, .. } => (ConsoleTargetKind::Stop, *index),
                 Cell::Coupler { index, .. } => (ConsoleTargetKind::Coupler, *index),
                 Cell::Combination { index, .. } => (ConsoleTargetKind::Combination, *index),
+                Cell::Enclosure { index, .. } => (ConsoleTargetKind::Enclosure, *index),
                 _ => return None,
             };
             if code == KeyCode::Backspace {

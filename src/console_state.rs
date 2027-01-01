@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::midi_control::ConsoleTargetKind;
-use crate::midi_keyboards::{KeyboardInput, MidiSource};
+use crate::midi_keyboards::{AssignedInputs, KeyboardInput, MidiSource, PedalInput};
 use crate::organ::{
     CombinationKind, ConsoleElement, Coupler, CouplerKind, Division, Organ, PerspectiveSelection,
     Tremulant,
@@ -81,6 +81,23 @@ fn default_true() -> bool {
     true
 }
 
+/// The name of a device, with the channel or port number if it takes them to tell it from
+/// the others in `all`.
+fn describe_input<'a>(
+    input: &KeyboardInput,
+    all: impl Iterator<Item = &'a KeyboardInput>,
+) -> String {
+    let others = all.filter(|k| *k != input);
+    let mut equal = others.filter(|k| k.device_name() == input.device_name());
+    match equal.next() {
+        Some(other) if other.port == input.port => {
+            format!("{} ({})", input.device_name(), input.channel + 1)
+        }
+        Some(_) => input.port.clone(),
+        None => input.device_name().to_string(),
+    }
+}
+
 /// A MIDI-learn request that is waiting for its event.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LearnView {
@@ -95,6 +112,7 @@ impl LearnView {
     pub fn instruction(&self) -> String {
         match self.target {
             ConsoleTargetKind::Manual => t!("console.keyboard_waiting", name = self.name),
+            ConsoleTargetKind::Enclosure => t!("console.pedal_waiting", name = self.name),
             _ => t!("console.learn_waiting", name = self.name),
         }
         .to_string()
@@ -115,6 +133,8 @@ pub struct ConsoleSettings {
     pub manual_channels: HashMap<String, u8>,
     /// Manual id -> the real keyboard that plays it.
     pub keyboards: HashMap<String, KeyboardInput>,
+    /// Enclosure id -> the real pedal that moves it.
+    pub pedals: HashMap<String, PedalInput>,
     /// Names of the perspectives to load; empty means the default one.
     pub perspectives_enabled: Vec<String>,
     pub perspective_levels: HashMap<String, f32>,
@@ -149,6 +169,7 @@ impl Default for ConsoleSettings {
             separate_window: false,
             manual_channels: HashMap::new(),
             keyboards: HashMap::new(),
+            pedals: HashMap::new(),
             perspectives_enabled: Vec::new(),
             perspective_levels: HashMap::new(),
             engaged_stops: Vec::new(),
@@ -205,6 +226,8 @@ pub struct ConsoleState {
     pub engaged_switches: BTreeSet<usize>,
     /// 0.0 = closed, 1.0 = open, per enclosure.
     pub enclosure_positions: Vec<f32>,
+    /// The real pedals assigned to the enclosures.
+    pub pedals: Vec<Option<PedalInput>>,
     pub perspective_levels: Vec<f32>,
     /// Perspectives wanted at the next load (may differ from what is loaded).
     pub perspectives_enabled: Vec<bool>,
@@ -241,6 +264,7 @@ impl ConsoleState {
     pub fn new(organ: &Organ, settings: &ConsoleSettings) -> Self {
         let mut state = Self {
             enclosure_positions: vec![1.0; organ.enclosures.len()],
+            pedals: vec![None; organ.enclosures.len()],
             perspective_levels: vec![1.0; organ.perspectives.len()],
             perspectives_enabled: organ.perspectives.iter().map(|p| p.loaded).collect(),
             manual_channels: vec![None; organ.manuals.len()],
@@ -324,6 +348,7 @@ impl ConsoleState {
         }
         state.follow_switches(organ);
         for (i, enclosure) in organ.enclosures.iter().enumerate() {
+            state.pedals[i] = settings.pedals.get(&enclosure.id).cloned();
             if let Some(position) = settings.enclosures.get(&enclosure.id) {
                 state.enclosure_positions[i] = position.clamp(0.0, 1.0);
             }
@@ -376,6 +401,10 @@ impl ConsoleState {
             .map(|c| c.id.clone())
             .collect();
         settings.switches = list_switch_states(organ, &self.engaged_switches);
+        let pedals = organ.enclosures.iter().zip(&self.pedals);
+        settings.pedals = pedals
+            .filter_map(|(e, pedal)| Some((e.id.clone(), pedal.clone()?)))
+            .collect();
         settings.enclosures = organ
             .enclosures
             .iter()
@@ -485,27 +514,67 @@ impl ConsoleState {
         }
     }
 
-    /// The assigned keyboards with the channel of their manual.
-    pub fn list_keyboards(&self) -> Vec<(KeyboardInput, u8)> {
-        let keyboards = self.keyboards.iter().zip(&self.manual_channels);
-        keyboards
-            .filter_map(|(k, channel)| Some((k.clone()?, (*channel)?)))
-            .collect()
+    /// Lets a real pedal move this enclosure and no other one.
+    pub fn assign_pedal(&mut self, enclosure: usize, input: PedalInput) {
+        if enclosure >= self.pedals.len() {
+            return;
+        }
+        for pedal in &mut self.pedals {
+            pedal.take_if(|p| *p == input);
+        }
+        self.pedals[enclosure] = Some(input);
     }
 
-    /// The name of the keyboard of a manual, with the channel or port number if it
-    /// takes them to tell it from others.
+    /// The enclosure that a controller is assigned to, or that the track of a file is for.
+    pub fn find_enclosure(
+        &self,
+        organ: &Organ,
+        controller: u8,
+        source: &MidiSource,
+    ) -> Option<usize> {
+        if let Some(id) = &source.enclosure {
+            return organ.enclosures.iter().position(|e| *e.id == **id);
+        }
+        let keyboard = source.keyboard.as_ref()?;
+        let is_source = |p: &PedalInput| p.keyboard == *keyboard && p.controller == controller;
+        self.pedals
+            .iter()
+            .position(|p| p.as_ref().is_some_and(is_source))
+    }
+
+    pub fn list_assigned_inputs(&self) -> AssignedInputs {
+        let keyboards = self.keyboards.iter().zip(&self.manual_channels);
+        let pedals = self.pedals.iter().enumerate();
+        AssignedInputs {
+            keyboards: keyboards
+                .filter_map(|(k, channel)| Some((k.clone()?, (*channel)?)))
+                .collect(),
+            pedals: pedals.filter_map(|(i, p)| Some((p.clone()?, i))).collect(),
+            learns_pedal_until: None,
+        }
+    }
+
+    /// The ports of all assigned keyboards and pedals.
+    pub fn ports_mut(&mut self) -> Vec<&mut String> {
+        let keyboards = self.keyboards.iter_mut().flatten().map(|k| &mut k.port);
+        let pedals = self
+            .pedals
+            .iter_mut()
+            .flatten()
+            .map(|p| &mut p.keyboard.port);
+        keyboards.chain(pedals).collect()
+    }
+
     fn describe_keyboard(&self, manual: usize) -> Option<String> {
         let input = self.keyboards.get(manual)?.as_ref()?;
-        let others = self.keyboards.iter().flatten().filter(|k| *k != input);
-        let mut equal = others.filter(|k| k.device_name() == input.device_name());
-        Some(match equal.next() {
-            Some(other) if other.port == input.port => {
-                format!("{} ({})", input.device_name(), input.channel + 1)
-            }
-            Some(_) => input.port.clone(),
-            None => input.device_name().to_string(),
-        })
+        Some(describe_input(input, self.keyboards.iter().flatten()))
+    }
+
+    fn describe_pedal(&self, enclosure: usize) -> Option<String> {
+        let input = self.pedals.get(enclosure)?.as_ref()?;
+        let inputs = self.pedals.iter().flatten().map(|p| &p.keyboard);
+        let name = describe_input(&input.keyboard, inputs);
+        Some(format!("{}, CC {}", name, input.controller))
     }
 
     /// Manuals that a message is for: the one its keyboard is assigned to, else those
@@ -1016,6 +1085,8 @@ pub struct EnclosureView {
     pub index: usize,
     pub name: String,
     pub position: f32,
+    /// The real pedal that is assigned to it.
+    pub pedal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1141,6 +1212,7 @@ impl ConsoleState {
                     index,
                     name: e.name.clone(),
                     position: self.enclosure_positions.get(index).copied().unwrap_or(1.0),
+                    pedal: self.describe_pedal(index),
                 })
                 .collect(),
             engaged_switches: self.engaged_switches.iter().copied().collect(),
