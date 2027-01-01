@@ -109,6 +109,7 @@ impl<'a> Builder<'a> {
                 .get(id)
                 .map(|t| t.name.clone())
                 .unwrap_or_default(),
+            ConsoleElement::Switch(i) => self.organ.switches[*i].name.clone(),
         }
     }
 

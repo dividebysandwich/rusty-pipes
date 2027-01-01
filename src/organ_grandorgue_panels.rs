@@ -6,7 +6,6 @@
 //! layout rules (jambs left and right of the keyboards, pistons below the
 //! manuals) and drawn generically by the UI.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::console_graphics::{
@@ -32,13 +31,7 @@ pub(crate) struct ManualRefs {
 /// What the console model knows about the objects panels refer to.
 pub(crate) struct ConsoleRefs {
     pub manuals: Vec<ManualRefs>,
-    /// Switch number -> the elements it drives.
-    pub switch_users: HashMap<String, Vec<ConsoleElement>>,
 }
-
-/// A switch that drives more elements than this is not a control of its
-/// own (typically the blower) and is shown without being operable.
-const MAX_SWITCH_USERS: usize = 6;
 
 // Sizes of GrandOrgue's built-in artwork.
 const DRAWSTOP_SIZE: (i32, i32) = (65, 65);
@@ -569,11 +562,9 @@ impl<'a> Builder<'a> {
     }
 
     fn switch_target(&self, id: &str) -> PanelTarget {
-        match self.refs.switch_users.get(id) {
-            Some(users) if !users.is_empty() && users.len() <= MAX_SWITCH_USERS => {
-                PanelTarget::Elements(users.clone())
-            }
-            _ => Self::fixed(self.sec(&format!("Switch{}", id))),
+        match self.organ.switches.iter().position(|s| s.id == id) {
+            Some(index) => PanelTarget::Elements(vec![self.organ.switch_element(index)]),
+            None => Self::fixed(self.sec(&format!("Switch{}", id))),
         }
     }
 
@@ -1398,6 +1389,7 @@ pub(crate) fn build_panels(conf: &Ini, organ: &Organ, refs: &ConsoleRefs) -> Opt
 mod tests {
     use super::*;
     use crate::organ::{Combination, CombinationKind, Coupler, Enclosure, Stop};
+    use crate::organ_switches::Switch;
     use crate::test_support::TempDir;
 
     fn png(dir: &TempDir, name: &str, width: u32, height: u32) {
@@ -1414,7 +1406,7 @@ mod tests {
             id_str: id.to_string(),
             ..Default::default()
         };
-        let organ = Organ {
+        let mut organ = Organ {
             name: "Test".to_string(),
             base_path: dir.path().to_path_buf(),
             stops: vec![stop("001"), stop("002")],
@@ -1428,6 +1420,12 @@ mod tests {
                 name: "Swell".to_string(),
                 min_level: 0.2,
             }],
+            switches: ["001", "002"]
+                .map(|id| Switch {
+                    id: id.to_string(),
+                    ..Default::default()
+                })
+                .into(),
             combinations: vec![Combination {
                 id: "G001".to_string(),
                 name: "Tutti".to_string(),
@@ -1436,6 +1434,7 @@ mod tests {
             }],
             ..Default::default()
         };
+        organ.stops[1].knob = Some(0);
         let refs = ConsoleRefs {
             manuals: vec![ManualRefs {
                 number: 1,
@@ -1445,13 +1444,6 @@ mod tests {
                 first_midi: 36,
                 key_count: 5,
             }],
-            switch_users: HashMap::from([
-                ("001".to_string(), vec![ConsoleElement::Stop(1)]),
-                (
-                    "002".to_string(),
-                    (0..8).map(ConsoleElement::Stop).collect::<Vec<_>>(),
-                ),
-            ]),
         };
         (organ, refs)
     }
@@ -1628,9 +1620,12 @@ PositionY=90
         assert!(switch.image_on.is_some() && switch.image_off.is_some());
         assert_eq!(switch.text, None); // "DispLabelText=" means no text
 
-        // A switch that drives most of the organ is only shown.
+        // A switch that isn't the knob of anything stands for itself.
         let blower = button(main, "Blower");
-        assert_eq!(blower.target, PanelTarget::Fixed(true));
+        assert_eq!(
+            blower.target,
+            PanelTarget::Elements(vec![ConsoleElement::Switch(1)])
+        );
         assert_eq!((blower.rect.x, blower.rect.y), (1, 2));
 
         // Elements without a position are placed by the layout: the jambs

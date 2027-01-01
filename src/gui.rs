@@ -958,8 +958,7 @@ impl EguiApp {
                                             .app_state
                                             .lock()
                                             .unwrap()
-                                            .active_tremulants
-                                            .contains(*trem_id);
+                                            .is_tremulant_shown(trem_id);
 
                                         let button_text = if is_active {
                                             // Blue: a tremulant modifies the sound.

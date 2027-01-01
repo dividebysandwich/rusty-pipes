@@ -986,7 +986,7 @@ async fn get_tremulants(data: web::Data<ApiData>) -> impl Responder {
 
     for id in trem_ids {
         let trem = &state.organ.tremulants[id];
-        let active = state.active_tremulants.contains(id);
+        let active = state.is_tremulant_shown(id);
         list.push(TremulantResponse {
             id: id.clone(),
             name: trem.name.clone(),

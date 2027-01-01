@@ -15,6 +15,7 @@ use crate::organ::{
     WindchestGroup, plan_perspectives,
 };
 use crate::organ_grandorgue_panels::{ConsoleRefs, ManualRefs, build_panels};
+use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
 use crate::wav_converter;
 
 trait NonEmpty: Sized {
@@ -696,6 +697,7 @@ where
                     stop_rate,
                     amp_mod_depth,
                     switch_ids,
+                    ..Default::default()
                 },
             );
         }
@@ -1217,14 +1219,34 @@ fn numbered_list(props: &Props, count_key: &str, item_prefix: &str) -> Vec<(Stri
         .collect()
 }
 
+/// Reads which switches an element follows, if it does.
+fn read_switch_logic(props: &Props, index: &HashMap<String, usize>) -> Option<SwitchLogic> {
+    let function = match prop(props, "Function")?.trim().to_lowercase().as_str() {
+        "and" => SwitchFunction::And,
+        "or" => SwitchFunction::Or,
+        "not" => SwitchFunction::Not,
+        "nand" => SwitchFunction::Nand,
+        "nor" => SwitchFunction::Nor,
+        "xor" => SwitchFunction::Xor,
+        _ => return None, // "Input"
+    };
+    let ids = if function == SwitchFunction::Not {
+        // Has exactly one switch and no count
+        vec![object_ref(&prop(props, "Switch001")?)?]
+    } else {
+        numbered_list(props, "SwitchCount", "Switch")
+    };
+    let switches: Vec<usize> = ids
+        .iter()
+        .filter_map(|(id, _)| index.get(id).copied())
+        .collect();
+    (!switches.is_empty()).then_some(SwitchLogic { function, switches })
+}
+
 /// Builds the console model (manuals, divisions, couplers, enclosures,
 /// combinations, stop-to-rank key mapping) from the definition.
 ///
-/// GrandOrgue lets every stop, coupler and tremulant be driven by a boolean
-/// function of switches. Here each element is simply on or off: a switch
-/// that drives exactly one element is treated as that element's own control
-/// (its default state and its use in combinations carry over), while
-/// switches shared by many elements (typically "Blower") are taken as on.
+/// Stops, couplers and tremulants can follow switches, which can follow others.
 fn build_console(conf: &Ini, organ: &mut Organ) {
     let Some(organ_sec) = section(conf, "Organ") else {
         return;
@@ -1447,6 +1469,8 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                 chain_filter: chains.then_some(chain_filter),
                 unison_off,
                 default_engaged: prop_flag(sec, "DefaultToEngaged"),
+                follows: None,
+                knob: None,
             });
         }
     }
@@ -1488,45 +1512,72 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
         }
     }
 
-    // --- Switches: find each element's own switch ---
-    let mut switch_users: HashMap<String, Vec<ConsoleElement>> = HashMap::new();
-    let mut note_switches = |sec: &Props, element: ConsoleElement| {
-        for (switch_id, _) in numbered_list(sec, "SwitchCount", "Switch") {
-            switch_users.entry(switch_id).or_default().push(element.clone());
-        }
-    };
+    // --- Switches and what follows them ---
+    let mut switch_sections: Vec<(String, &Props)> = conf
+        .iter()
+        .filter_map(|(name, sec)| {
+            let number = name.to_lowercase().strip_prefix("switch")?.to_string();
+            Some((object_ref(&number)?.0, sec))
+        })
+        .collect();
+    switch_sections.sort_by(|a, b| a.0.cmp(&b.0));
+    let switch_index: HashMap<String, usize> = switch_sections
+        .iter()
+        .enumerate()
+        .map(|(i, (id, _))| (id.clone(), i))
+        .collect();
+    organ.switches = switch_sections
+        .iter()
+        .map(|(id, sec)| Switch {
+            id: id.clone(),
+            name: prop(sec, "Name").unwrap_or_else(|| format!("Switch {}", id)),
+            follows: read_switch_logic(sec, &switch_index),
+            manual: manual_lists.iter().position(|m| m.switches.contains(id)),
+            default_engaged: prop_flag(sec, "DefaultToEngaged"),
+            cancel_state: match prop_num(sec, "GCState", 0) {
+                -1 => None,
+                state => Some(state == 1),
+            },
+        })
+        .collect();
+    let read_logic = |name: String| read_switch_logic(section(conf, &name)?, &switch_index);
+    for stop in &mut organ.stops {
+        stop.follows = read_logic(format!("Stop{}", stop.id_str));
+    }
+    for coupler in &mut organ.couplers {
+        coupler.follows = read_logic(format!("Coupler{}", coupler.id));
+        coupler.default_engaged &= coupler.follows.is_none();
+    }
+    for (id, tremulant) in &mut organ.tremulants {
+        tremulant.follows = read_logic(format!("Tremulant{}", id));
+    }
+    organ.assign_knobs();
+
+    let mut elements: Vec<(String, ConsoleElement)> = Vec::new();
     for (i, stop) in organ.stops.iter().enumerate() {
-        if let Some(sec) = section(conf, &format!("Stop{}", stop.id_str)) {
-            note_switches(sec, ConsoleElement::Stop(i));
-        }
+        elements.push((format!("Stop{}", stop.id_str), ConsoleElement::Stop(i)));
     }
     for (i, coupler) in organ.couplers.iter().enumerate() {
-        if let Some(sec) = section(conf, &format!("Coupler{}", coupler.id)) {
-            note_switches(sec, ConsoleElement::Coupler(i));
-        }
+        elements.push((format!("Coupler{}", coupler.id), ConsoleElement::Coupler(i)));
     }
     for id in organ.tremulants.keys() {
-        if let Some(sec) = section(conf, &format!("Tremulant{}", id)) {
-            note_switches(sec, ConsoleElement::Tremulant(id.clone()));
-        }
+        elements.push((
+            format!("Tremulant{}", id),
+            ConsoleElement::Tremulant(id.clone()),
+        ));
     }
-    let switch_element = |switch_id: &str| -> Option<ConsoleElement> {
-        match switch_users.get(switch_id).map(|u| u.as_slice()) {
-            Some([only]) => Some(only.clone()),
-            _ => None,
+    for (i, switch) in organ.switches.iter().enumerate() {
+        elements.push((format!("Switch{}", switch.id), ConsoleElement::Switch(i)));
+    }
+    for (name, element) in elements {
+        let is_excluded = |key: &str| {
+            section(conf, &name).is_some_and(|sec| prop(sec, key).is_some() && !prop_flag(sec, key))
+        };
+        if is_excluded("StoreInGeneral") {
+            organ.unstored_in_generals.insert(element.clone());
         }
-    };
-    for (switch_id, users) in &switch_users {
-        if let [only] = users.as_slice() {
-            let engaged = section(conf, &format!("Switch{}", switch_id))
-                .is_some_and(|sec| prop_flag(sec, "DefaultToEngaged"));
-            if engaged {
-                match only {
-                    ConsoleElement::Stop(i) => organ.stops[*i].default_engaged = true,
-                    ConsoleElement::Coupler(i) => organ.couplers[*i].default_engaged = true,
-                    ConsoleElement::Tremulant(_) => {}
-                }
-            }
+        if is_excluded("StoreInDivisional") {
+            organ.unstored_in_divisionals.insert(element);
         }
     }
 
@@ -1540,7 +1591,7 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
             let Some(sec) = section(conf, &format!("Stop{}", id)) else {
                 continue;
             };
-            if prop_flag(sec, "DefaultToEngaged") {
+            if prop_flag(sec, "DefaultToEngaged") && organ.stops[si].follows.is_none() {
                 organ.stops[si].default_engaged = true;
             }
             let rank_count: usize = prop_num(sec, "NumberOfRanks", 0);
@@ -1637,7 +1688,7 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
             .then(|| ConsoleElement::Tremulant(reference.to_string()))
     };
     let organ_switch =
-        |_: usize, reference: &str| -> Option<ConsoleElement> { switch_element(reference) };
+        |_: usize, reference: &str| switch_index.get(reference).map(|&i| ConsoleElement::Switch(i));
 
     let mut combinations = Vec::new();
     let general_count: usize = prop_num(organ_sec, "NumberOfGenerals", 0);
@@ -1683,7 +1734,7 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                 nth(&lists.tremulants, r).and_then(|id| organ_tremulant(0, &id))
             };
             let own_switch =
-                |_: usize, r: &str| nth(&lists.switches, r).and_then(|id| switch_element(&id));
+                |_: usize, r: &str| nth(&lists.switches, r).and_then(|id| organ_switch(0, &id));
             let mut elements = state_list(sec, "NumberOfStops", "Stop", None, &own_stop);
             elements.extend(state_list(sec, "NumberOfCouplers", "Coupler", None, &own_coupler));
             elements.extend(state_list(
@@ -1720,7 +1771,6 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                 key_count: manual.key_count as i32,
             })
             .collect(),
-        switch_users: switch_users.clone(),
     };
     organ.console_graphics = build_panels(conf, organ, &refs);
 }
@@ -1933,6 +1983,54 @@ Pipe001=samples\p1.wav
         let extended = "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfAccessibleKeys=61\n\
                         FirstAccessibleKeyLogicalKeyNumber=13\nNumberOfLogicalKeys=85";
         assert_eq!(range(extended, ""), (24, 85));
+    }
+
+    #[test]
+    fn stops_follow_their_switches() {
+        let conf = inistr!(
+            "[Organ]\nNumberOfManuals=1\nHasPedals=N\n\
+             [Manual001]\nNumberOfStops=3\nStop001=001\nStop002=002\nStop003=003\n\
+             NumberOfSwitches=2\nSwitch001=002\nSwitch002=003\n\
+             [Stop001]\nFunction=And\nSwitchCount=2\nSwitch001=005\nSwitch002=001\n\
+             [Stop002]\nFunction=And\nSwitchCount=2\nSwitch001=003\nSwitch002=001\n\
+             [Stop003]\nFunction=Nor\nSwitchCount=2\nSwitch001=002\nSwitch002=003\nDefaultToEngaged=Y\n\
+             [Switch001]\nName=Blower\nDefaultToEngaged=Y\nGCState=-1\nStoreInGeneral=N\n\
+             [Switch002]\nName=Aeoline\nGCState=0\n\
+             [Switch003]\nName=Vox coelestis\n\
+             [Switch004]\nFunction=Not\nSwitch001=3\n\
+             [Switch005]\nFunction=And\nSwitchCount=2\nSwitch001=002\nSwitch002=4\n"
+        );
+        let stop = |id: &str| Stop {
+            id_str: id.to_string(),
+            ..Default::default()
+        };
+        let mut organ = Organ {
+            stops: vec![stop("001"), stop("002"), stop("003")],
+            ..Default::default()
+        };
+        build_console(&conf, &mut organ);
+
+        let blower = &organ.switches[0];
+        assert!(blower.default_engaged && blower.cancel_state.is_none());
+        assert_eq!(blower.manual, None);
+        let aeoline = &organ.switches[1];
+        assert_eq!(
+            (aeoline.manual, aeoline.cancel_state),
+            (Some(0), Some(false))
+        );
+        let inverted = organ.switches[3].follows.as_ref().unwrap();
+        assert_eq!(
+            (inverted.function, &*inverted.switches),
+            (SwitchFunction::Not, &[2][..])
+        );
+        let knobs: Vec<_> = organ.stops.iter().map(|s| s.knob).collect();
+        assert_eq!(knobs, [Some(1), Some(2), None]);
+        assert_eq!(organ.shared_switches, [0]);
+        let unstored = HashSet::from([ConsoleElement::Switch(0)]);
+        assert_eq!(organ.unstored_in_generals, unstored);
+        assert!(organ.unstored_in_divisionals.is_empty());
+        // Only the switches decide
+        assert!(!organ.stops[2].default_engaged);
     }
 
     #[test]

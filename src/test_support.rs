@@ -303,7 +303,7 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
             start_rate: 8.0,
             stop_rate: 8.0,
             amp_mod_depth: 30.0,
-            switch_ids: Vec::new(),
+            ..Default::default()
         },
     );
 

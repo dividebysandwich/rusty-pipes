@@ -17,6 +17,7 @@ use crate::console_graphics::ConsoleGraphics;
 use crate::organ_flac::{self, FlacSample};
 use crate::organ_grandorgue;
 use crate::organ_hauptwerk;
+use crate::organ_switches::{Switch, SwitchLogic, find_knobs, find_shared_switches};
 
 /// Top-level structure for the entire organ definition.
 #[derive(Debug, Default)]
@@ -35,6 +36,12 @@ pub struct Organ {
     pub manuals: Vec<Manual>,
     pub divisions: Vec<Division>,
     pub couplers: Vec<Coupler>,
+    pub switches: Vec<Switch>,
+    /// Switches that the player operates apart from the knobs, e.g. the blower.
+    pub shared_switches: Vec<usize>,
+    /// What the definition keeps out of generals and divisionals.
+    pub unstored_in_generals: HashSet<ConsoleElement>,
+    pub unstored_in_divisionals: HashSet<ConsoleElement>,
     pub enclosures: Vec<Enclosure>,
     pub perspectives: Vec<Perspective>,
     pub combinations: Vec<Combination>,
@@ -56,6 +63,10 @@ pub struct Stop {
     pub links: Vec<StopRankLink>,
     /// Whether the definition wants this stop drawn when the organ loads.
     pub default_engaged: bool,
+    /// The switches it follows, or `None` if the player operates it directly.
+    pub follows: Option<SwitchLogic>,
+    /// The switch (index into `Organ::switches`) that the player uses for it.
+    pub knob: Option<usize>,
 }
 
 /// One rank sounded by a stop, over part or all of the keyboard.
@@ -186,6 +197,10 @@ pub struct Coupler {
     /// "Unison off": silences the source manual's own divisions while engaged.
     pub unison_off: bool,
     pub default_engaged: bool,
+    /// The switches it follows, or `None` if the player operates it directly.
+    pub follows: Option<SwitchLogic>,
+    /// The switch (index into `Organ::switches`) that the player uses for it.
+    pub knob: Option<usize>,
 }
 
 impl Coupler {
@@ -221,6 +236,7 @@ pub enum ConsoleElement {
     Stop(usize),
     Coupler(usize),
     Tremulant(String),
+    Switch(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -313,6 +329,10 @@ pub struct Tremulant {
     pub stop_rate: f32,
     pub amp_mod_depth: f32,      // Amplitude modulation depth
     pub switch_ids: Vec<String>, // Switches that activate this tremulant
+    /// The switches it follows, or `None` if the player operates it directly.
+    pub follows: Option<SwitchLogic>,
+    /// The switch (index into `Organ::switches`) that the player uses for it.
+    pub knob: Option<usize>,
 }
 
 /// Represents a single pipe with its attack and release samples.
@@ -490,6 +510,42 @@ pub struct ConversionTask {
 }
 
 impl Organ {
+    /// Finds the knobs of everything that follows switches, and the switches left over.
+    pub fn assign_knobs(&mut self) {
+        let mut tremulants: Vec<&mut Tremulant> = self.tremulants.values_mut().collect();
+        tremulants.sort_by(|a, b| a.id_str.cmp(&b.id_str));
+        let stops = self.stops.iter_mut().map(|s| (&s.follows, &mut s.knob));
+        let couplers = self.couplers.iter_mut().map(|c| (&c.follows, &mut c.knob));
+        let tremulants = tremulants.into_iter().map(|t| (&t.follows, &mut t.knob));
+        let (logics, knobs): (Vec<_>, Vec<_>) = stops
+            .chain(couplers)
+            .chain(tremulants)
+            .map(|(follows, knob)| (follows.as_ref(), knob))
+            .unzip();
+        let found = find_knobs(&self.switches, &logics);
+        self.shared_switches = find_shared_switches(&self.switches, &logics, &found);
+        for (knob, found) in knobs.into_iter().zip(found) {
+            *knob = found;
+        }
+    }
+
+    /// What a button that operates a switch stands for: the first element whose
+    /// knob it is, else the switch itself.
+    pub fn switch_element(&self, index: usize) -> ConsoleElement {
+        let is_knob = |knob: Option<usize>| knob == Some(index);
+        if let Some(i) = self.stops.iter().position(|s| is_knob(s.knob)) {
+            return ConsoleElement::Stop(i);
+        }
+        if let Some(i) = self.couplers.iter().position(|c| is_knob(c.knob)) {
+            return ConsoleElement::Coupler(i);
+        }
+        let tremulants = self.tremulants.iter().filter(|(_, t)| is_knob(t.knob));
+        match tremulants.map(|(id, _)| id).min() {
+            Some(id) => ConsoleElement::Tremulant(id.clone()),
+            None => ConsoleElement::Switch(index),
+        }
+    }
+
     /// True when the definition carried enough information to play the
     /// organ through its own manuals (organ mode).
     pub fn has_console(&self) -> bool {

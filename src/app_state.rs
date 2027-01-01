@@ -5,14 +5,15 @@ use crate::{
     midi,
     midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
     midi_recorder::MidiRecorder,
-    organ::Organ,
+    organ::{Organ, Tremulant},
     console_graphics::PanelState,
     console_state::{
         ConsoleAction, ConsoleSettings, ConsoleState, ConsoleView, LearnView, Registration,
-        SavedRegistration,
+        SavedRegistration, list_switch_states,
     },
     organ::ConsoleElement,
     organ_state::{OrganState, SavedStop, start_organ_state_writer},
+    organ_switches::{Switch, set_member},
 };
 
 use tokio::sync::broadcast;
@@ -228,15 +229,6 @@ struct ConsoleLearn {
 /// How long a learn request waits for a MIDI event.
 const CONSOLE_LEARN_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Adds or removes `value` from a set.
-fn set_member<T: Ord>(set: &mut BTreeSet<T>, value: T, on: bool) {
-    if on {
-        set.insert(value);
-    } else {
-        set.remove(&value);
-    }
-}
-
 impl AppState {
     pub fn new(
         organ: Arc<Organ>,
@@ -325,10 +317,20 @@ impl AppState {
             }
         }
         for id in saved.tremulants {
-            if self.organ.tremulants.contains_key(&id) {
-                self.set_tremulant_active(id, true, audio_tx);
+            let Some(tremulant) = self.organ.tremulants.get(&id) else {
+                continue;
+            };
+            let follows = tremulant.follows.is_some();
+            if follows && !self.console.has_saved_switches {
+                let organ = Arc::clone(&self.organ);
+                self.console.turn_on_tremulant(&organ, &id);
+            }
+            // In organ mode the switches of the console decide
+            if !(self.organ_mode && follows) {
+                self.switch_tremulant(id, true, audio_tx);
             }
         }
+        self.follow_switches(audio_tx);
         Ok(())
     }
 
@@ -485,6 +487,20 @@ impl AppState {
         active: bool,
         audio_tx: &Sender<AppMessage>,
     ) {
+        // Direct mode plays without the console and its switches
+        let follows = |t: &Tremulant| self.organ_mode && t.follows.is_some();
+        if !self.organ.tremulants.get(&trem_id).is_some_and(follows) {
+            self.switch_tremulant(trem_id, active, audio_tx);
+            return;
+        }
+        // It has a knob on the console, which can change more than the tremulant
+        self.set_console_tremulant(trem_id, active, audio_tx);
+        self.sync_console(audio_tx);
+        self.save_console_settings();
+        self.ws_broadcast(WsMessage::ConsoleChanged);
+    }
+
+    fn switch_tremulant(&mut self, trem_id: String, active: bool, audio_tx: &Sender<AppMessage>) {
         if active {
             self.active_tremulants.insert(trem_id.clone());
         } else {
@@ -606,6 +622,7 @@ impl AppState {
         self.channel_active_notes.clear();
         self.handle_tui_all_notes_off();
         self.organ_mode = on;
+        self.follow_switches(audio_tx);
         self.add_midi_log(if on { "Organ mode" } else { "Direct mode" }.to_string());
         self.save_console_settings();
         self.ws_broadcast(WsMessage::ConsoleChanged);
@@ -661,9 +678,20 @@ impl AppState {
     /// What the graphical console needs to draw the state of its controls.
     pub fn panel_state(&self) -> PanelState {
         PanelState {
-            stops: self.console.engaged_stops.clone(),
-            couplers: self.console.engaged_couplers.clone(),
-            tremulants: self.active_tremulants.clone(),
+            stops: (0..self.organ.stops.len())
+                .filter(|&i| self.console.is_stop_drawn(&self.organ, i))
+                .collect(),
+            couplers: (0..self.organ.couplers.len())
+                .filter(|&i| self.console.is_coupler_drawn(&self.organ, i))
+                .collect(),
+            tremulants: self
+                .organ
+                .tremulants
+                .keys()
+                .filter(|id| self.is_tremulant_shown(id))
+                .cloned()
+                .collect(),
+            switches: self.console.engaged_switches.clone(),
             capture_armed: self.console.capture_armed,
             held: (0..self.organ.manuals.len())
                 .map(|manual| self.console.held_keys(manual).collect())
@@ -704,20 +732,28 @@ impl AppState {
     /// Applies one console action (from any UI, the web API or MIDI).
     pub fn console_action(&mut self, action: ConsoleAction, audio_tx: &Sender<AppMessage>) {
         match action {
-            ConsoleAction::SetStop { index, on } => self.set_console_stop(index, on),
+            ConsoleAction::SetStop { index, on } => self.set_console_stop(index, on, audio_tx),
             ConsoleAction::ToggleStop { index } => {
-                let on = !self.console.engaged_stops.contains(&index);
-                self.set_console_stop(index, on);
+                let on = !self.console.is_stop_drawn(&self.organ, index);
+                self.set_console_stop(index, on, audio_tx);
             }
-            ConsoleAction::SetCoupler { index, on } => self.set_console_coupler(index, on),
+            ConsoleAction::SetCoupler { index, on } => {
+                self.set_console_coupler(index, on, audio_tx)
+            }
             ConsoleAction::ToggleCoupler { index } => {
-                let on = !self.console.engaged_couplers.contains(&index);
-                self.set_console_coupler(index, on);
+                let on = !self.console.is_coupler_drawn(&self.organ, index);
+                self.set_console_coupler(index, on, audio_tx);
             }
             ConsoleAction::ToggleTremulant { id } => {
                 if self.organ.tremulants.contains_key(&id) {
-                    let on = !self.active_tremulants.contains(&id);
-                    self.set_tremulant_active(id, on, audio_tx);
+                    let on = !self.is_tremulant_shown(&id);
+                    self.set_console_tremulant(id, on, audio_tx);
+                }
+            }
+            ConsoleAction::SetSwitch { index, on } => {
+                if let Some(switch) = self.organ.switches.get(index) {
+                    self.last_stop_change_name = self.get_stop_activity_label(on) + &switch.name;
+                    self.set_console_switch(index, on, audio_tx);
                 }
             }
             ConsoleAction::Combination { index } => {
@@ -740,6 +776,9 @@ impl AppState {
                             ConsoleElement::Tremulant(id) => {
                                 set_member(&mut registration.tremulants, id, on)
                             }
+                            ConsoleElement::Switch(i) => {
+                                set_member(&mut registration.switches, i, on)
+                            }
                         }
                     }
                     self.apply_registration(&registration, audio_tx);
@@ -753,6 +792,12 @@ impl AppState {
                 for (i, stop) in self.organ.stops.iter().enumerate() {
                     if stop.default_engaged {
                         registration.stops.insert(i);
+                    }
+                }
+                for (i, switch) in self.organ.switches.iter().enumerate() {
+                    let current = self.console.engaged_switches.contains(&i);
+                    if switch.cancel_state.unwrap_or(current) {
+                        registration.switches.insert(i);
                     }
                 }
                 self.apply_registration(&registration, audio_tx);
@@ -816,20 +861,78 @@ impl AppState {
         self.ws_broadcast(WsMessage::ConsoleChanged);
     }
 
-    fn set_console_stop(&mut self, index: usize, on: bool) {
+    /// Turns on a switch that the player operates and everything that follows it.
+    fn set_console_switch(&mut self, index: usize, on: bool, audio_tx: &Sender<AppMessage>) {
+        let is_operated = |s: &Switch| s.follows.is_none();
+        if self.organ.switches.get(index).is_some_and(is_operated) {
+            set_member(&mut self.console.engaged_switches, index, on);
+            self.follow_switches(audio_tx);
+        }
+    }
+
+    fn follow_switches(&mut self, audio_tx: &Sender<AppMessage>) {
+        let organ = Arc::clone(&self.organ);
+        self.console.follow_switches(&organ);
+        if organ.tremulants.values().any(|t| t.follows.is_some()) {
+            // Their knobs can change without the sound
+            self.ws_broadcast(WsMessage::TremulantsChanged);
+        }
+        if !self.organ_mode {
+            return;
+        }
+        for (id, tremulant) in &organ.tremulants {
+            if let Some(logic) = &tremulant.follows {
+                let on = logic.is_on(&self.console.engaged_switches);
+                if on != self.active_tremulants.contains(id) {
+                    self.switch_tremulant(id.clone(), on, audio_tx);
+                }
+            }
+        }
+    }
+
+    /// Whether the player sees a tremulant as on.
+    pub fn is_tremulant_shown(&self, id: &str) -> bool {
+        let active = &self.active_tremulants;
+        self.console
+            .is_tremulant_drawn(&self.organ, self.organ_mode, id, active)
+    }
+
+    fn set_console_tremulant(&mut self, id: String, on: bool, audio_tx: &Sender<AppMessage>) {
+        let Some(tremulant) = self.organ.tremulants.get(&id) else {
+            return;
+        };
+        match (tremulant.knob, &tremulant.follows) {
+            _ if !self.organ_mode => self.switch_tremulant(id, on, audio_tx),
+            (Some(knob), _) => self.set_console_switch(knob, on, audio_tx),
+            (None, Some(_)) => {} // Only switches that the player doesn't see as its knob
+            (None, None) => self.switch_tremulant(id, on, audio_tx),
+        }
+    }
+
+    fn set_console_stop(&mut self, index: usize, on: bool, audio_tx: &Sender<AppMessage>) {
         let Some(stop) = self.organ.stops.get(index) else {
             return;
         };
-        set_member(&mut self.console.engaged_stops, index, on);
+        let (knob, follows) = (stop.knob, stop.follows.is_some());
         self.last_stop_change_name = self.get_stop_activity_label(on) + &stop.name;
+        if let Some(knob) = knob {
+            self.set_console_switch(knob, on, audio_tx);
+        } else if !follows {
+            set_member(&mut self.console.engaged_stops, index, on);
+        }
     }
 
-    fn set_console_coupler(&mut self, index: usize, on: bool) {
+    fn set_console_coupler(&mut self, index: usize, on: bool, audio_tx: &Sender<AppMessage>) {
         let Some(coupler) = self.organ.couplers.get(index) else {
             return;
         };
-        set_member(&mut self.console.engaged_couplers, index, on);
+        let (knob, follows) = (coupler.knob, coupler.follows.is_some());
         self.last_stop_change_name = self.get_stop_activity_label(on) + &coupler.name;
+        if let Some(knob) = knob {
+            self.set_console_switch(knob, on, audio_tx);
+        } else if !follows {
+            set_member(&mut self.console.engaged_couplers, index, on);
+        }
     }
 
     /// Sets stops, couplers and tremulants to exactly the given registration.
@@ -846,12 +949,24 @@ impl AppState {
             .copied()
             .filter(|&i| i < self.organ.couplers.len())
             .collect();
-        let mut ids: Vec<String> = self.organ.tremulants.keys().cloned().collect();
+        self.console.engaged_switches = registration
+            .switches
+            .iter()
+            .copied()
+            .filter(|&i| i < self.organ.switches.len())
+            .collect();
+        self.follow_switches(audio_tx);
+        let operated = self
+            .organ
+            .tremulants
+            .iter()
+            .filter(|(_, t)| t.follows.is_none() || !self.organ_mode);
+        let mut ids: Vec<String> = operated.map(|(id, _)| id.clone()).collect();
         ids.sort();
         for id in ids {
             let on = registration.tremulants.contains(&id);
             if on != self.active_tremulants.contains(&id) {
-                self.set_tremulant_active(id, on, audio_tx);
+                self.switch_tremulant(id, on, audio_tx);
             }
         }
         self.sync_console(audio_tx);
@@ -866,6 +981,7 @@ impl AppState {
                 .engaged_stops
                 .iter()
                 .filter_map(|&i| self.organ.stops.get(i))
+                .filter(|s| s.follows.is_none())
                 .map(|s| s.id_str.clone())
                 .collect(),
             couplers: self
@@ -873,9 +989,21 @@ impl AppState {
                 .engaged_couplers
                 .iter()
                 .filter_map(|&i| self.organ.couplers.get(i))
+                .filter(|c| c.follows.is_none())
                 .map(|c| c.id.clone())
                 .collect(),
-            tremulants: self.active_tremulants.iter().cloned().collect(),
+            tremulants: self
+                .active_tremulants
+                .iter()
+                .filter(|id| {
+                    self.organ
+                        .tremulants
+                        .get(*id)
+                        .is_some_and(|t| t.follows.is_none())
+                })
+                .cloned()
+                .collect(),
+            switches: list_switch_states(&self.organ, &self.console.engaged_switches),
         }
     }
 
@@ -898,6 +1026,7 @@ impl AppState {
                 .map(|(i, _)| i)
                 .collect(),
             tremulants: saved.tremulants.iter().cloned().collect(),
+            switches: saved.find_switches(&self.organ, &self.console.engaged_switches),
         }
     }
 
@@ -1723,6 +1852,8 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::organ::{Combination, CombinationKind, Coupler, Division, Manual};
+    use crate::organ_switches::{SwitchFunction, SwitchLogic};
     use crate::test_support::*;
     use std::sync::mpsc;
 
@@ -2174,5 +2305,328 @@ mod tests {
         state.console_action(learn(ConsoleTargetKind::Stop, 1, true), &tx);
         state.console_action(ConsoleAction::CancelLearn, &tx);
         assert!(state.console_view().learning.is_none());
+    }
+
+    /// Stop A has a knob, stop B is on while the knob is off, the tremulant
+    /// follows the knob as well. All but stop B need the blower.
+    fn organ_with_switches() -> Organ {
+        let logic = |function, switches: &[usize]| {
+            let switches = switches.to_vec();
+            Some(SwitchLogic { function, switches })
+        };
+        let switch = |id: &str, on: bool| Switch {
+            id: id.to_string(),
+            name: id.to_string(),
+            default_engaged: on,
+            cancel_state: (!on).then_some(false),
+            ..Default::default()
+        };
+        let dir = TempDir::new("switches");
+        let mut organ = build_fixture_organ(dir.path(), FixtureMode::Streaming);
+        organ.switches = vec![switch("blower", true), switch("knob", false)];
+        organ.stops[0].follows = logic(SwitchFunction::And, &[0, 1]);
+        organ.stops[1].follows = logic(SwitchFunction::Nor, &[1]);
+        organ.tremulants.get_mut("001").unwrap().follows = logic(SwitchFunction::And, &[0, 1]);
+        organ.assign_knobs();
+        organ
+    }
+
+    #[test]
+    fn stops_and_tremulants_follow_switches() {
+        let (tx, _rx) = mpsc::channel();
+        let mut state = AppState::for_tests(organ_with_switches());
+        state.organ_mode = true;
+        let stops = |state: &AppState| state.console.engaged_stops.clone();
+        let has_tremulant = |state: &AppState| state.active_tremulants.contains("001");
+        assert_eq!(stops(&state), BTreeSet::from([1]));
+
+        // Switching the stop turns its knob
+        state.console_action(ConsoleAction::ToggleStop { index: 0 }, &tx);
+        assert_eq!(stops(&state), BTreeSet::from([0]));
+        assert!(has_tremulant(&state));
+
+        // Without the blower it stays drawn but is silent
+        state.console_action(
+            ConsoleAction::SetSwitch {
+                index: 0,
+                on: false,
+            },
+            &tx,
+        );
+        assert!(stops(&state).is_empty() && !has_tremulant(&state));
+        assert!(state.panel_state().stops.contains(&0));
+        state.console_action(ConsoleAction::SetSwitch { index: 0, on: true }, &tx);
+        assert_eq!(stops(&state), BTreeSet::from([0]));
+
+        // A stop without a knob can't be switched
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
+        assert_eq!(stops(&state), BTreeSet::from([0]));
+
+        // Direct mode doesn't need the blower
+        state.console_action(
+            ConsoleAction::SetSwitch {
+                index: 0,
+                on: false,
+            },
+            &tx,
+        );
+        state.organ_mode = false;
+        state.set_tremulant_active("001".to_string(), true, &tx);
+        assert!(has_tremulant(&state) && state.is_tremulant_shown("001"));
+        state.organ_mode = true;
+        state.console_action(ConsoleAction::SetSwitch { index: 0, on: true }, &tx);
+
+        // The cancel button leaves the blower on
+        state.console_action(ConsoleAction::Cancel, &tx);
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0]));
+        assert!(!has_tremulant(&state));
+
+        // The tremulant shares the knob
+        state.set_tremulant_active("001".to_string(), true, &tx);
+        assert_eq!(stops(&state), BTreeSet::from([0]));
+        let saved = state.console_saved_registration();
+        assert!(saved.stops.is_empty() && saved.tremulants.is_empty());
+        let on = [("blower", true), ("knob", true)].map(|(id, on)| (id.to_string(), on));
+        assert_eq!(saved.switches, Some(on.into()));
+    }
+
+    #[test]
+    fn registrations_of_older_versions_turn_the_knobs() {
+        let organ = organ_with_switches();
+        let saved = SavedRegistration {
+            stops: vec!["001".to_string()],
+            ..Default::default()
+        };
+        let blower = BTreeSet::from([0]);
+        assert_eq!(saved.find_switches(&organ, &blower), BTreeSet::from([0, 1]));
+        let settings = ConsoleSettings {
+            engaged_stops: saved.stops,
+            ..Default::default()
+        };
+        let console = ConsoleState::new(&organ, &settings);
+        assert_eq!(console.engaged_stops, BTreeSet::from([0]));
+
+        // What is saved now comes back, even if nothing but the blower is off
+        let mut settings = ConsoleSettings::default();
+        ConsoleState::default().store(&organ, &mut settings);
+        let off = [("blower", false), ("knob", false)].map(|(id, on)| (id.to_string(), on));
+        assert_eq!(settings.switches, Some(off.into()));
+        let console = ConsoleState::new(&organ, &settings);
+        assert!(console.engaged_switches.is_empty());
+    }
+
+    #[test]
+    fn saved_switches_survive_other_versions_of_the_organ() {
+        let mut organ = organ_with_switches();
+        // A new switch gets its default, and captures without a combination are kept
+        let registration = SavedRegistration {
+            switches: Some([("knob".to_string(), true)].into()),
+            ..Default::default()
+        };
+        let current = BTreeSet::from([0]);
+        assert_eq!(
+            registration.find_switches(&organ, &current),
+            BTreeSet::from([0, 1])
+        );
+        let settings = ConsoleSettings {
+            captured: [("gone".to_string(), registration)].into(),
+            ..Default::default()
+        };
+        let mut stored = ConsoleSettings::default();
+        ConsoleState::new(&organ, &settings).store(&organ, &mut stored);
+        assert_eq!(stored.captured, settings.captured);
+
+        // Older versions: a coupler that is on by default was turned off
+        organ.switches[1].default_engaged = true;
+        organ.stops[0].follows = None;
+        organ.tremulants.get_mut("001").unwrap().follows = None;
+        organ.couplers = vec![Coupler {
+            id: "c1".to_string(),
+            follows: Some(SwitchLogic {
+                function: SwitchFunction::And,
+                switches: vec![1],
+            }),
+            ..Default::default()
+        }];
+        organ.assign_knobs();
+        let old = SavedRegistration::default();
+        assert_eq!(
+            old.find_switches(&organ, &BTreeSet::from([0, 1])),
+            BTreeSet::from([0])
+        );
+    }
+
+    #[test]
+    fn combinations_leave_out_what_the_definition_excludes() {
+        let mut organ = organ_with_switches();
+        organ.unstored_in_generals = [ConsoleElement::Switch(0)].into();
+        organ.combinations.push(Combination {
+            id: "g1".to_string(),
+            name: "1".to_string(),
+            kind: CombinationKind::General,
+            elements: Vec::new(),
+        });
+        let (tx, _rx) = mpsc::channel();
+        let mut state = AppState::for_tests(organ);
+        state.organ_mode = true;
+        state.console_action(
+            ConsoleAction::SetSwitch {
+                index: 0,
+                on: false,
+            },
+            &tx,
+        );
+        state.console_action(ConsoleAction::SetCapture { on: true }, &tx);
+        state.console_action(ConsoleAction::Combination { index: 0 }, &tx);
+        state.console_action(ConsoleAction::SetSwitch { index: 0, on: true }, &tx);
+        state.console_action(ConsoleAction::ToggleStop { index: 0 }, &tx);
+        state.console_action(ConsoleAction::Combination { index: 0 }, &tx);
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0]));
+    }
+
+    #[test]
+    fn older_files_keep_the_blower_on() {
+        let mut organ = organ_with_switches();
+        organ.switches[0].default_engaged = false;
+        organ.combinations.push(Combination {
+            id: "g1".to_string(),
+            name: "1".to_string(),
+            kind: CombinationKind::General,
+            elements: Vec::new(),
+        });
+        let old = SavedRegistration {
+            stops: vec!["001".to_string()],
+            ..Default::default()
+        };
+        let settings = ConsoleSettings {
+            engaged_stops: old.stops.clone(),
+            captured: [("g1".to_string(), old.clone())].into(),
+            ..Default::default()
+        };
+        let console = ConsoleState::new(&organ, &settings);
+        assert_eq!(console.engaged_stops, BTreeSet::from([0]));
+        // Combinations and presets don't touch it
+        let knob = (ConsoleElement::Switch(1), true);
+        assert_eq!(console.combination_elements(&organ, 0), [knob]);
+        assert_eq!(
+            old.find_switches(&organ, &BTreeSet::new()),
+            BTreeSet::from([1])
+        );
+
+        let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        console.turn_on_tremulant(&organ, "001");
+        assert_eq!(console.engaged_switches, BTreeSet::from([0, 1]));
+    }
+
+    #[test]
+    fn older_combinations_keep_stops_off_that_are_on_by_default() {
+        let mut organ = organ_with_switches();
+        organ.switches[1].default_engaged = true;
+        organ.stops[0].follows.as_mut().unwrap().switches = vec![1];
+        organ.stops[1].follows = None;
+        organ.tremulants.get_mut("001").unwrap().follows = None;
+        organ.assign_knobs();
+        organ.combinations.push(Combination {
+            id: "g1".to_string(),
+            name: "1".to_string(),
+            kind: CombinationKind::General,
+            elements: Vec::new(),
+        });
+        let old = SavedRegistration::default();
+        // Presets couldn't turn them off
+        assert_eq!(
+            old.find_switches(&organ, &BTreeSet::new()),
+            BTreeSet::from([1])
+        );
+        let settings = ConsoleSettings {
+            captured: [("g1".to_string(), old)].into(),
+            ..Default::default()
+        };
+        let elements = ConsoleState::new(&organ, &settings).combination_elements(&organ, 0);
+        assert!(elements.contains(&(ConsoleElement::Switch(1), false)));
+    }
+
+    #[test]
+    fn divisionals_store_the_knobs_of_their_manual() {
+        let mut organ = organ_with_switches();
+        let manual = |id: &str, division: usize| Manual {
+            id: id.to_string(),
+            division_indices: vec![division],
+            ..Default::default()
+        };
+        organ.manuals = vec![manual("a", 0), manual("b", 1)];
+        organ.divisions = vec![
+            Division {
+                stop_indices: vec![0],
+                ..Default::default()
+            },
+            Division::default(),
+        ];
+        organ.combinations = (0..2)
+            .map(|m| Combination {
+                id: m.to_string(),
+                name: m.to_string(),
+                kind: CombinationKind::Divisional(m),
+                elements: Vec::new(),
+            })
+            .collect();
+        let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        console.capture(&organ, 0, &BTreeSet::new());
+        console.capture(&organ, 1, &BTreeSet::new());
+        let knob = (ConsoleElement::Switch(1), false);
+        assert_eq!(console.combination_elements(&organ, 0), [knob]);
+        assert!(console.combination_elements(&organ, 1).is_empty());
+    }
+
+    #[test]
+    fn knobs_react_while_another_switch_turns_their_stop_on() {
+        let mut organ = organ_with_switches();
+        let logic = |switches: &[usize]| SwitchLogic {
+            function: SwitchFunction::Or,
+            switches: switches.to_vec(),
+        };
+        organ.stops[0].follows = Some(logic(&[0, 1]));
+        organ.stops[1].follows = Some(logic(&[0]));
+        organ.assign_knobs();
+        let (tx, _rx) = mpsc::channel();
+        let mut state = AppState::for_tests(organ);
+        state.organ_mode = true;
+        assert!(state.console.engaged_stops.contains(&0));
+        assert!(!state.panel_state().stops.contains(&0));
+        state.console_action(ConsoleAction::ToggleStop { index: 0 }, &tx);
+        assert!(state.panel_state().stops.contains(&0));
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0, 1]));
+    }
+
+    #[test]
+    fn the_console_plays_tremulants_in_direct_mode() {
+        let (tx, _rx) = mpsc::channel();
+        let (ws_tx, mut ws_rx) = tokio::sync::broadcast::channel(16);
+        let mut state = AppState::for_tests(organ_with_switches());
+        state.ws_broadcaster = Some(ws_tx);
+        let toggle = || ConsoleAction::ToggleTremulant {
+            id: "001".to_string(),
+        };
+        assert!(!state.organ_mode);
+        state.console_action(toggle(), &tx);
+        assert!(state.active_tremulants.contains("001"));
+        state.console_action(toggle(), &tx);
+        assert!(state.active_tremulants.is_empty());
+        state.console_action(toggle(), &tx);
+        state.console_action(ConsoleAction::Cancel, &tx);
+        assert!(state.active_tremulants.is_empty());
+
+        // The pages hear of a knob that turns without the blower
+        state.organ_mode = true;
+        let blower_off = ConsoleAction::SetSwitch {
+            index: 0,
+            on: false,
+        };
+        state.console_action(blower_off, &tx);
+        while ws_rx.try_recv().is_ok() {}
+        state.console_action(toggle(), &tx);
+        assert!(state.is_tremulant_shown("001") && state.active_tremulants.is_empty());
+        let mut messages = std::iter::from_fn(|| ws_rx.try_recv().ok());
+        assert!(messages.any(|m| matches!(m, WsMessage::TremulantsChanged)));
     }
 }

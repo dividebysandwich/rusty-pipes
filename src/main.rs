@@ -54,6 +54,7 @@ mod organ_hauptwerk_display;
 mod organ_library;
 mod organ_pallets;
 mod organ_state;
+mod organ_switches;
 #[cfg(test)]
 mod test_support;
 mod tui;

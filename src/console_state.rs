@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 
 use crate::midi_control::ConsoleTargetKind;
 use crate::organ::{
-    CombinationKind, ConsoleElement, Coupler, CouplerKind, Organ, PerspectiveSelection,
+    CombinationKind, ConsoleElement, Coupler, CouplerKind, Division, Organ, PerspectiveSelection,
+    Tremulant,
 };
+use crate::organ_switches::{set_member, turn_on, update_engaged};
 
 /// How deep coupler chains without a filter are followed (manual -> coupler
 /// -> manual -> ...).
@@ -38,6 +40,11 @@ pub enum ConsoleAction {
     SetCoupler { index: usize, on: bool },
     ToggleCoupler { index: usize },
     ToggleTremulant { id: String },
+    /// A switch of the console that isn't the knob of a stop, coupler or tremulant.
+    SetSwitch {
+        index: usize,
+        on: bool,
+    },
     /// Recalls a combination, or stores the current registration into it
     /// when capture is armed.
     Combination { index: usize },
@@ -98,6 +105,9 @@ pub struct ConsoleSettings {
     pub perspective_levels: HashMap<String, f32>,
     pub engaged_stops: Vec<String>,
     pub engaged_couplers: Vec<String>,
+    /// Switch id -> on. Missing if the organ has none or the file is from an older
+    /// version, which saved the stops and couplers that follow switches instead.
+    pub switches: Option<BTreeMap<String, bool>>,
     /// Enclosure id -> position (0 closed, 1 open).
     pub enclosures: HashMap<String, f32>,
     /// Combination id -> registration captured by the user.
@@ -111,6 +121,9 @@ pub struct SavedRegistration {
     pub stops: Vec<String>,
     pub couplers: Vec<String>,
     pub tremulants: Vec<String>,
+    /// See `ConsoleSettings::switches`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switches: Option<BTreeMap<String, bool>>,
 }
 
 impl Default for ConsoleSettings {
@@ -124,6 +137,7 @@ impl Default for ConsoleSettings {
             perspective_levels: HashMap::new(),
             engaged_stops: Vec::new(),
             engaged_couplers: Vec::new(),
+            switches: None,
             enclosures: HashMap::new(),
             captured: HashMap::new(),
         }
@@ -169,8 +183,10 @@ impl ConsoleSettings {
 /// State of the console while an organ is loaded.
 #[derive(Debug, Clone, Default)]
 pub struct ConsoleState {
+    /// What is on, including what follows switches.
     pub engaged_stops: BTreeSet<usize>,
     pub engaged_couplers: BTreeSet<usize>,
+    pub engaged_switches: BTreeSet<usize>,
     /// 0.0 = closed, 1.0 = open, per enclosure.
     pub enclosure_positions: Vec<f32>,
     pub perspective_levels: Vec<f32>,
@@ -184,6 +200,11 @@ pub struct ConsoleState {
     sounding: BTreeSet<(usize, u8)>,
     /// Registrations the user stored into combinations.
     pub captured: HashMap<String, Vec<(ConsoleElement, bool)>>,
+    /// Those of combinations that the definition doesn't have (any more). They
+    /// are only kept for the file.
+    unknown_captures: HashMap<String, SavedRegistration>,
+    /// Whether the switches come from the file, not from what followed them.
+    pub has_saved_switches: bool,
     pub capture_armed: bool,
 }
 
@@ -193,6 +214,7 @@ pub struct Registration {
     pub stops: BTreeSet<usize>,
     pub couplers: BTreeSet<usize>,
     pub tremulants: BTreeSet<String>,
+    pub switches: BTreeSet<usize>,
 }
 
 impl ConsoleState {
@@ -229,7 +251,9 @@ impl ConsoleState {
         }
 
         // Registration: saved one if there is any, else the defaults.
-        let has_saved = !settings.engaged_stops.is_empty() || !settings.engaged_couplers.is_empty();
+        let has_saved = !settings.engaged_stops.is_empty()
+            || !settings.engaged_couplers.is_empty()
+            || settings.switches.is_some();
         for (i, stop) in organ.stops.iter().enumerate() {
             let on = if has_saved {
                 stop.default_engaged || settings.engaged_stops.contains(&stop.id_str)
@@ -250,6 +274,33 @@ impl ConsoleState {
                 state.engaged_couplers.insert(i);
             }
         }
+        state.has_saved_switches = settings.switches.is_some();
+        let switches = organ.switches.iter().enumerate();
+        let on_by_default = switches.filter(|(_, s)| s.default_engaged);
+        state.engaged_switches = on_by_default.map(|(i, _)| i).collect();
+        if has_saved {
+            let saved = SavedRegistration {
+                stops: settings.engaged_stops.clone(),
+                couplers: settings.engaged_couplers.clone(),
+                tremulants: Vec::new(),
+                switches: settings.switches.clone(),
+            };
+            state.engaged_switches = saved.find_switches(organ, &state.engaged_switches);
+            if !state.has_saved_switches {
+                // What was on also needs the switches that older versions ignored
+                let stops = organ
+                    .stops
+                    .iter()
+                    .filter(|s| saved.stops.contains(&s.id_str));
+                let stops = stops.filter_map(|s| s.follows.as_ref());
+                let couplers = organ.couplers.iter();
+                let couplers = couplers.filter(|c| saved.couplers.contains(&c.id));
+                for logic in stops.chain(couplers.filter_map(|c| c.follows.as_ref())) {
+                    turn_on(&organ.switches, logic, &mut state.engaged_switches);
+                }
+            }
+        }
+        state.follow_switches(organ);
         for (i, enclosure) in organ.enclosures.iter().enumerate() {
             if let Some(position) = settings.enclosures.get(&enclosure.id) {
                 state.enclosure_positions[i] = position.clamp(0.0, 1.0);
@@ -266,9 +317,12 @@ impl ConsoleState {
             state.perspectives_enabled = selection.resolve(&names, 0);
         }
         for (id, saved) in &settings.captured {
-            state
-                .captured
-                .insert(id.clone(), registration_elements(organ, saved));
+            if let Some(combination) = organ.combinations.iter().find(|c| c.id == *id) {
+                let elements = registration_elements(organ, &combination.kind, saved);
+                state.captured.insert(id.clone(), elements);
+            } else {
+                state.unknown_captures.insert(id.clone(), saved.clone());
+            }
         }
         state
     }
@@ -285,15 +339,17 @@ impl ConsoleState {
             .engaged_stops
             .iter()
             .filter_map(|&i| organ.stops.get(i))
-            .filter(|s| !s.default_engaged)
+            .filter(|s| !s.default_engaged && s.follows.is_none())
             .map(|s| s.id_str.clone())
             .collect();
         settings.engaged_couplers = self
             .engaged_couplers
             .iter()
             .filter_map(|&i| organ.couplers.get(i))
+            .filter(|c| c.follows.is_none())
             .map(|c| c.id.clone())
             .collect();
+        settings.switches = list_switch_states(organ, &self.engaged_switches);
         settings.enclosures = organ
             .enclosures
             .iter()
@@ -317,7 +373,64 @@ impl ConsoleState {
             .captured
             .iter()
             .map(|(id, elements)| (id.clone(), saved_registration(organ, elements)))
+            .chain(self.unknown_captures.clone())
             .collect();
+    }
+
+    /// Brings everything that follows switches up to date.
+    pub fn follow_switches(&mut self, organ: &Organ) {
+        update_engaged(&organ.switches, &mut self.engaged_switches);
+        for (i, stop) in organ.stops.iter().enumerate() {
+            if let Some(logic) = &stop.follows {
+                let on = logic.is_on(&self.engaged_switches);
+                set_member(&mut self.engaged_stops, i, on);
+            }
+        }
+        for (i, coupler) in organ.couplers.iter().enumerate() {
+            if let Some(logic) = &coupler.follows {
+                let on = logic.is_on(&self.engaged_switches);
+                set_member(&mut self.engaged_couplers, i, on);
+            }
+        }
+    }
+
+    /// Turns on a tremulant that an older version saved without its switches.
+    pub fn turn_on_tremulant(&mut self, organ: &Organ, id: &str) {
+        let Some(tremulant) = organ.tremulants.get(id) else {
+            return;
+        };
+        self.engaged_switches.extend(tremulant.knob);
+        if let Some(logic) = &tremulant.follows {
+            turn_on(&organ.switches, logic, &mut self.engaged_switches);
+        }
+    }
+
+    /// Whether the player sees an element as on. That is the state of its knob,
+    /// which can be on while the element is silent, e.g. without the blower.
+    fn is_drawn(&self, knob: Option<usize>, engaged: bool) -> bool {
+        knob.map_or(engaged, |switch| self.engaged_switches.contains(&switch))
+    }
+
+    pub fn is_stop_drawn(&self, organ: &Organ, index: usize) -> bool {
+        let knob = organ.stops.get(index).and_then(|s| s.knob);
+        self.is_drawn(knob, self.engaged_stops.contains(&index))
+    }
+
+    pub fn is_coupler_drawn(&self, organ: &Organ, index: usize) -> bool {
+        let knob = organ.couplers.get(index).and_then(|c| c.knob);
+        self.is_drawn(knob, self.engaged_couplers.contains(&index))
+    }
+
+    /// `active` are the tremulants that are on. Direct mode plays them without the console.
+    pub fn is_tremulant_drawn(
+        &self,
+        organ: &Organ,
+        organ_mode: bool,
+        id: &str,
+        active: &BTreeSet<String>,
+    ) -> bool {
+        let knob = organ.tremulants.get(id).and_then(|t| t.knob);
+        self.is_drawn(knob.filter(|_| organ_mode), active.contains(id))
     }
 
     /// Manuals that listen to a MIDI channel.
@@ -410,6 +523,7 @@ impl ConsoleState {
             stops: self.engaged_stops.clone(),
             couplers: self.engaged_couplers.clone(),
             tremulants: tremulants.clone(),
+            switches: self.engaged_switches.clone(),
         }
     }
 
@@ -431,38 +545,18 @@ impl ConsoleState {
         let Some(combination) = organ.combinations.get(index) else {
             return;
         };
-        let mut elements: Vec<(ConsoleElement, bool)> = Vec::new();
-        let scope: Option<usize> = match combination.kind {
-            CombinationKind::General => None,
-            CombinationKind::Divisional(manual) => Some(manual),
-        };
-        let divisions: Option<&Vec<usize>> =
-            scope.and_then(|m| organ.manuals.get(m)).map(|m| &m.division_indices);
-        for (i, _) in organ.stops.iter().enumerate() {
-            let in_scope = divisions.is_none_or(|ds| {
-                ds.iter()
-                    .any(|&d| organ.divisions.get(d).is_some_and(|d| d.stop_indices.contains(&i)))
-            });
-            if in_scope {
-                elements.push((ConsoleElement::Stop(i), self.engaged_stops.contains(&i)));
-            }
-        }
-        for (i, coupler) in organ.couplers.iter().enumerate() {
-            if scope.is_none_or(|m| coupler.source_manual == m) {
-                elements.push((ConsoleElement::Coupler(i), self.engaged_couplers.contains(&i)));
-            }
-        }
-        let mut tremulant_ids: Vec<&String> = organ.tremulants.keys().collect();
-        tremulant_ids.sort();
-        for id in tremulant_ids {
-            let in_scope = divisions.is_none_or(|ds| {
-                ds.iter()
-                    .any(|&d| organ.divisions.get(d).is_some_and(|d| d.tremulant_ids.contains(id)))
-            });
-            if in_scope {
-                elements.push((ConsoleElement::Tremulant(id.clone()), tremulants.contains(id)));
-            }
-        }
+        let elements = list_elements(organ, &combination.kind)
+            .into_iter()
+            .map(|element| {
+                let on = match &element {
+                    ConsoleElement::Stop(i) => self.engaged_stops.contains(i),
+                    ConsoleElement::Coupler(i) => self.engaged_couplers.contains(i),
+                    ConsoleElement::Tremulant(id) => tremulants.contains(id),
+                    ConsoleElement::Switch(i) => self.engaged_switches.contains(i),
+                };
+                (element, on)
+            })
+            .collect();
         self.captured.insert(combination.id.clone(), elements);
     }
 
@@ -622,23 +716,159 @@ fn is_midi_note(note: i16) -> bool {
     (0..=127).contains(&note)
 }
 
-fn registration_elements(organ: &Organ, saved: &SavedRegistration) -> Vec<(ConsoleElement, bool)> {
+/// Everything that the player operates and a combination of this kind stores.
+fn list_elements(organ: &Organ, kind: &CombinationKind) -> Vec<ConsoleElement> {
+    let scope: Option<usize> = match kind {
+        CombinationKind::General => None,
+        CombinationKind::Divisional(manual) => Some(*manual),
+    };
+    let divisions: Option<&Vec<usize>> = scope
+        .and_then(|m| organ.manuals.get(m))
+        .map(|m| &m.division_indices);
+    let in_division = |is_member: &dyn Fn(&Division) -> bool| {
+        divisions.is_none_or(|ds| {
+            ds.iter()
+                .any(|&d| organ.divisions.get(d).is_some_and(is_member))
+        })
+    };
     let mut elements = Vec::new();
     for (i, stop) in organ.stops.iter().enumerate() {
-        elements.push((ConsoleElement::Stop(i), saved.stops.contains(&stop.id_str)));
+        if stop.follows.is_none() && in_division(&|d| d.stop_indices.contains(&i)) {
+            elements.push(ConsoleElement::Stop(i));
+        }
     }
     for (i, coupler) in organ.couplers.iter().enumerate() {
-        elements.push((ConsoleElement::Coupler(i), saved.couplers.contains(&coupler.id)));
+        if coupler.follows.is_none() && scope.is_none_or(|m| coupler.source_manual == m) {
+            elements.push(ConsoleElement::Coupler(i));
+        }
     }
-    for id in organ.tremulants.keys() {
-        elements.push((ConsoleElement::Tremulant(id.clone()), saved.tremulants.contains(id)));
+    let mut tremulants: Vec<(&String, &Tremulant)> = organ.tremulants.iter().collect();
+    tremulants.sort_by_key(|(id, _)| *id);
+    for (id, tremulant) in tremulants {
+        if tremulant.follows.is_none() && in_division(&|d| d.tremulant_ids.contains(id)) {
+            elements.push(ConsoleElement::Tremulant(id.clone()));
+        }
     }
+    // Some definitions don't tell the manual of a switch, only that of what it turns on
+    let is_knob_of = |index: usize, manual: usize| {
+        let is_knob = |knob: Option<usize>| knob == Some(index);
+        let has_stop = |d: &Division| d.stop_indices.iter().any(|&s| is_knob(organ.stops[s].knob));
+        let is_tremulant_knob =
+            |id: &String| organ.tremulants.get(id).is_some_and(|t| is_knob(t.knob));
+        let has_tremulant = |d: &Division| d.tremulant_ids.iter().any(is_tremulant_knob);
+        let mut couplers = organ.couplers.iter().filter(|c| c.source_manual == manual);
+        in_division(&|d| has_stop(d) || has_tremulant(d)) || couplers.any(|c| is_knob(c.knob))
+    };
+    for (i, switch) in organ.switches.iter().enumerate() {
+        let is_in_scope = scope.is_none_or(|m| match switch.manual {
+            Some(manual) => manual == m,
+            None => is_knob_of(i, m),
+        });
+        if switch.follows.is_none() && is_in_scope {
+            elements.push(ConsoleElement::Switch(i));
+        }
+    }
+    let unstored = match kind {
+        CombinationKind::General => &organ.unstored_in_generals,
+        CombinationKind::Divisional(_) => &organ.unstored_in_divisionals,
+    };
+    elements.retain(|element| !unstored.contains(element));
     elements
 }
 
+/// The states of the switches that the player operates, if the organ has any.
+pub fn list_switch_states(
+    organ: &Organ,
+    engaged: &BTreeSet<usize>,
+) -> Option<BTreeMap<String, bool>> {
+    let switches = organ.switches.iter().enumerate();
+    let states = switches
+        .filter(|(_, s)| s.follows.is_none())
+        .map(|(i, s)| (s.id.clone(), engaged.contains(&i)));
+    (!organ.switches.is_empty()).then(|| states.collect())
+}
+
+impl SavedRegistration {
+    /// The switches that are on after this is recalled. Those that it doesn't know
+    /// stay as in `current`.
+    pub fn find_switches(&self, organ: &Organ, current: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut engaged = current.clone();
+        for (index, on) in self.list_known_switches(organ) {
+            set_member(&mut engaged, index, on);
+        }
+        if self.switches.is_none() {
+            // Older versions kept stops on whose own switch is on by default
+            let logics = organ.stops.iter().filter_map(|s| s.follows.as_ref());
+            let logics: Vec<_> = logics
+                .chain(organ.couplers.iter().filter_map(|c| c.follows.as_ref()))
+                .chain(organ.tremulants.values().filter_map(|t| t.follows.as_ref()))
+                .collect();
+            let is_own = |knob: &usize| {
+                let users = logics.iter().filter(|l| l.switches.contains(knob));
+                organ.switches[*knob].default_engaged && users.count() == 1
+            };
+            let knobs = organ.stops.iter().filter_map(|s| s.knob);
+            engaged.extend(knobs.filter(is_own));
+        }
+        engaged
+    }
+
+    /// The states of the switches. Older versions only saved what follows them, so
+    /// the knobs tell their states, and nothing tells those of the others.
+    fn list_known_switches(&self, organ: &Organ) -> BTreeMap<usize, bool> {
+        if let Some(saved) = &self.switches {
+            let switches = organ.switches.iter().enumerate();
+            return switches
+                .filter_map(|(i, s)| Some((i, *saved.get(&s.id)?)))
+                .collect();
+        }
+        let stops = organ.stops.iter();
+        let stops = stops.filter_map(|s| Some((s.knob?, self.stops.contains(&s.id_str))));
+        let couplers = organ.couplers.iter();
+        let couplers = couplers.filter_map(|c| Some((c.knob?, self.couplers.contains(&c.id))));
+        let tremulants = organ.tremulants.iter();
+        let tremulants =
+            tremulants.filter_map(|(id, t)| Some((t.knob?, self.tremulants.contains(id))));
+        let mut states = BTreeMap::new();
+        for (knob, on) in stops.chain(couplers).chain(tremulants) {
+            *states.entry(knob).or_insert(false) |= on;
+        }
+        states
+    }
+}
+
+fn registration_elements(
+    organ: &Organ,
+    kind: &CombinationKind,
+    saved: &SavedRegistration,
+) -> Vec<(ConsoleElement, bool)> {
+    let switches = saved.list_known_switches(organ);
+    list_elements(organ, kind)
+        .into_iter()
+        .filter_map(|element| {
+            let on = match &element {
+                ConsoleElement::Stop(i) => saved.stops.contains(&organ.stops[*i].id_str),
+                ConsoleElement::Coupler(i) => saved.couplers.contains(&organ.couplers[*i].id),
+                ConsoleElement::Tremulant(id) => saved.tremulants.contains(id),
+                // A combination leaves switches alone that it didn't know when it was stored
+                ConsoleElement::Switch(i) => *switches.get(i)?,
+            };
+            Some((element, on))
+        })
+        .collect()
+}
+
 fn saved_registration(organ: &Organ, elements: &[(ConsoleElement, bool)]) -> SavedRegistration {
-    let mut saved = SavedRegistration::default();
+    let mut saved = SavedRegistration {
+        switches: (!organ.switches.is_empty()).then(BTreeMap::new),
+        ..Default::default()
+    };
     for (element, on) in elements {
+        if let ConsoleElement::Switch(i) = element {
+            if let (Some(states), Some(switch)) = (&mut saved.switches, organ.switches.get(*i)) {
+                states.insert(switch.id.clone(), *on);
+            }
+        }
         if !on {
             continue;
         }
@@ -654,6 +884,7 @@ fn saved_registration(organ: &Organ, elements: &[(ConsoleElement, bool)]) -> Sav
                 }
             }
             ConsoleElement::Tremulant(id) => saved.tremulants.push(id.clone()),
+            ConsoleElement::Switch(_) => {}
         }
     }
     saved
@@ -721,6 +952,10 @@ pub struct ConsoleView {
     pub generals: Vec<ItemView>,
     pub enclosures: Vec<EnclosureView>,
     pub perspectives: Vec<PerspectiveView>,
+    /// Indices of all switches that are on.
+    pub engaged_switches: Vec<usize>,
+    /// Switches apart from the knobs of stops, couplers and tremulants.
+    pub switches: Vec<ItemView>,
     pub capture_armed: bool,
     pub needs_reload: bool,
     /// Set while a MIDI-learn request waits for its event.
@@ -750,7 +985,7 @@ impl ConsoleState {
                         stops.push(ItemView {
                             index: si,
                             name: organ.stops[si].name.clone(),
-                            active: self.engaged_stops.contains(&si),
+                            active: self.is_stop_drawn(organ, si),
                             binding: None,
                         });
                     }
@@ -774,7 +1009,7 @@ impl ConsoleState {
                         .map(|(i, c)| ItemView {
                             index: i,
                             name: c.name.clone(),
-                            active: self.engaged_couplers.contains(&i),
+                            active: self.is_coupler_drawn(organ, i),
                             binding: None,
                         })
                         .collect(),
@@ -784,7 +1019,7 @@ impl ConsoleState {
                             Some(TremulantView {
                                 id: id.clone(),
                                 name: organ.tremulants.get(id)?.name.clone(),
-                                active: tremulants.contains(id),
+                                active: self.is_tremulant_drawn(organ, organ_mode, id, tremulants),
                             })
                         })
                         .collect(),
@@ -818,6 +1053,17 @@ impl ConsoleState {
                     index,
                     name: e.name.clone(),
                     position: self.enclosure_positions.get(index).copied().unwrap_or(1.0),
+                })
+                .collect(),
+            engaged_switches: self.engaged_switches.iter().copied().collect(),
+            switches: organ
+                .shared_switches
+                .iter()
+                .map(|&index| ItemView {
+                    index,
+                    name: organ.switches[index].name.clone(),
+                    active: self.engaged_switches.contains(&index),
+                    binding: None,
                 })
                 .collect(),
             perspectives: organ
