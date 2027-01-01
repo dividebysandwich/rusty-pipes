@@ -72,6 +72,7 @@ Rusty Pipes can be played in two ways. Organ mode is the default whenever the or
 * The consoles of Hauptwerk sets work the way their definitions wire them: fixed and free combinations, a crescendo pedal, "reeds off" and the like act on the stops as on the real console, and their lamps show what is on. The buttons of the main page are listed next to "Cancel", and the crescendo pedal is listed with the swell boxes. A stop that such a device has turned on sounds without its knob being drawn, as on the organ itself.
 * Hauptwerk sets also have a registration stepper with frames 0 to 999: "Stepper next" and "Stepper previous" (the buttons of the console for it, or two buttons in the lists if it has none) move from frame to frame and recall the registration stored there. With "Set" armed, they store the current registration in the frame they move to instead. The number of the current frame is shown on the "next" button.
 * Hauptwerk sets that describe their wind are played with it: the blower fills the bellows and chests, every sounding pipe takes its share, and large chords make the pipes of a chest a little softer, lower and duller. Turning the blower off lets the organ run out of wind. Ranks that were recorded with a tremulant fade in and out under held keys when the tremulant is switched, and what a definition lets follow the keys does so, for example pipes that waver in pitch as they are played. Where a definition says so, the wind of each pipe and the speed and depth of a tremulant waver a little at random, and a key that goes down slowly lets the wind into its pipes more slowly, so that they speak more softly at first.
+* With "original tuning" off, the pipes of a Hauptwerk set whose definition gives the pitch of its samples are tuned to equal temperament while they sound, each with the small random tuning error that the definition asks for. It is the same every time the organ is loaded. With "original tuning" on, the pipes keep the tuning that they were recorded with.
 * The F1-F12 presets also remember the organ-mode registration.
 
 Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do.
@@ -106,7 +107,7 @@ Some sample sets contain the same pipes recorded from several positions (for exa
 * The graphical console is not shown by the terminal UI
 * On the graphical consoles of GrandOrgue sets, setter functions other than Set and general cancel (sequencer, crescendo, transposer) are shown but do nothing
 * The swell boxes of GrandOrgue sets change volume only, they do not filter the sound
-* In Hauptwerk sets, the random tuning error that a definition gives each pipe for tempered tunings is left out
+* Hauptwerk sets are tuned to equal temperament only (with "original tuning" off), and only if their definition gives the pitch of each sample; other temperaments are left out
 * Does not work as a plugin in DAWs
 
 *Contributions to add the above or other features are welcome!*
