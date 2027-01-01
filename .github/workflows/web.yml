@@ -1,0 +1,24 @@
+name: Web UI
+
+on:
+  push:
+    paths: ["web/**", "assets/web/**", ".github/workflows/web.yml"]
+  pull_request:
+    paths: ["web/**", "assets/web/**", ".github/workflows/web.yml"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run verify
+      - run: bun run build
+      - name: Check that the committed page was built from this source
+        run: git diff --exit-code --stat ../assets/web

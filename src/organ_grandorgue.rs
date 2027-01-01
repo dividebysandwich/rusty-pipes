@@ -31,7 +31,7 @@ impl NonEmpty for String {
 /// names with an abbreviation like "HW Principal 8'" or "P Subbaß 16'".
 /// Returns an empty string when no recognised prefix is found.
 fn infer_division_from_name(name: &str) -> String {
-    // Keep in sync with the labels in assets/web/app.js::DIVISION_LABELS
+    // Keep in sync with the labels in web/src/lib/format.ts::DIVISION_NAMES
     // and organ_hauptwerk.rs::get_division_prefix. Longest-first so
     // "Pos" isn't shadowed by "P", "PT" not by "P", "GO" before "G".
     const PREFIXES: &[&str] = &[

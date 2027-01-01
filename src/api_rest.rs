@@ -2185,26 +2185,13 @@ fn format_host(ip: &std::net::IpAddr) -> String {
 
 // --- Embedded Web UI ---
 
+/// The whole web interface in one file, built from `web/` with `bun run build`.
 const WEB_UI_HTML: &str = include_str!("../assets/web/index.html");
-const WEB_UI_CSS: &str = include_str!("../assets/web/app.css");
-const WEB_UI_JS: &str = include_str!("../assets/web/app.js");
 
 async fn web_ui_index() -> impl Responder {
     HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
         .body(WEB_UI_HTML)
-}
-
-async fn web_ui_css() -> impl Responder {
-    HttpResponse::Ok()
-        .content_type("text/css; charset=utf-8")
-        .body(WEB_UI_CSS)
-}
-
-async fn web_ui_js() -> impl Responder {
-    HttpResponse::Ok()
-        .content_type("application/javascript; charset=utf-8")
-        .body(WEB_UI_JS)
 }
 
 // --- Server Launcher ---
@@ -2291,8 +2278,6 @@ pub fn start_api_server(
                 // Embedded Web UI
                 .route("/ui", web::get().to(web_ui_index))
                 .route("/ui/", web::get().to(web_ui_index))
-                .route("/ui/app.css", web::get().to(web_ui_css))
-                .route("/ui/app.js", web::get().to(web_ui_js))
                 // Mode discovery
                 .route("/mode", web::get().to(get_mode))
                 .route("/i18n", web::get().to(i18n))
