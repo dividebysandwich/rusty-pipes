@@ -17,7 +17,6 @@ midir = "0.10.3"
 ratatui = { version = "0.30.0", features = ["crossterm"] }
 ringbuf = "0.4"
 rubato = "1.0.1"
-rodio = "0.22.2"
 hound = "3.5.1"
 byteorder = "1.5.0"
 itertools = "0.14.0"
