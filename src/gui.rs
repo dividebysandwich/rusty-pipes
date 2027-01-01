@@ -775,7 +775,7 @@ impl EguiApp {
 
                         // Update the style locally for this frame.
                         // Subtract ~50px to leave room for the value text (e.g. "1.00").
-                        ui.spacing_mut().slider_width = ui.available_width() - 50.0;
+                        ui.spacing_mut().slider_width = ui.available_width() - 80.0;
 
                         ui.label(t!("gui.reverb_mix_label"));
                         if ui.add(egui::Slider::new(&mut reverb_mix, 0.0..=1.0).show_value(true)).changed() {
