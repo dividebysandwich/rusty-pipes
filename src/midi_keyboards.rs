@@ -1,8 +1,10 @@
-//! Real keyboards, which are told apart to play the manuals they are assigned to.
+//! Real keyboards and pedals, which are told apart to play the manuals and move the swell
+//! boxes they are assigned to.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::config::stable_midi_name;
 
@@ -29,6 +31,21 @@ impl KeyboardInput {
     }
 }
 
+/// A real swell pedal.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PedalInput {
+    /// The device and channel it sends on.
+    #[serde(flatten)]
+    pub keyboard: KeyboardInput,
+    pub controller: u8,
+}
+
+/// Whether a controller can be a pedal. Bank and parameter numbers, the fine halves of
+/// other controllers, the fine half of a velocity and channel modes can't.
+pub fn is_pedal_controller(controller: u8) -> bool {
+    !matches!(controller, 0 | 6 | 32..=63 | 88 | 96..=101 | 120..)
+}
+
 /// Where a MIDI message comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MidiSource {
@@ -38,6 +55,8 @@ pub struct MidiSource {
     pub keyboard: Option<KeyboardInput>,
     /// Whether its notes can switch learned controls.
     pub has_controls: bool,
+    /// The ID of the swell box that the track of a MIDI file is for.
+    pub enclosure: Option<Arc<str>>,
 }
 
 impl From<u8> for MidiSource {
@@ -46,25 +65,33 @@ impl From<u8> for MidiSource {
             channel,
             keyboard: None,
             has_controls: true,
+            enclosure: None,
         }
     }
 }
 
-/// The channel that the notes of assigned keyboards are recorded on, which is the one
-/// of their manual. Shared with the MIDI inputs.
-pub type RecordingChannels = Arc<Mutex<Vec<(KeyboardInput, u8)>>>;
+/// What recordings have to know about the assigned keyboards and pedals.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct AssignedInputs {
+    /// With the channel that they are recorded on, which is the one of their manual.
+    pub keyboards: Vec<(KeyboardInput, u8)>,
+    /// With the index of their swell box.
+    pub pedals: Vec<(PedalInput, usize)>,
+    /// Until then, a pedal may be moved only to assign it.
+    pub learns_pedal_until: Option<Instant>,
+}
 
-/// Finds devices again that got another port number. `ports` are all connected ones,
-/// `new_ports` those that were connected just now. Returns whether anything changed.
-pub fn sync_keyboards(
-    keyboards: &mut [Option<KeyboardInput>],
-    ports: &[String],
-    new_ports: &[String],
-) -> bool {
-    let assigned: BTreeSet<&String> = keyboards.iter().flatten().map(|k| &k.port).collect();
-    let is_gone = |port: &&&String| !ports.contains(port);
-    let mut gone: Vec<&String> = assigned.iter().filter(is_gone).copied().collect();
-    let mut found: Vec<&String> = new_ports.iter().filter(|p| !assigned.contains(p)).collect();
+/// Shared with the MIDI inputs.
+pub type SharedAssignedInputs = Arc<Mutex<AssignedInputs>>;
+
+/// Finds devices again that got another port number. `assigned` are the ports of the
+/// keyboards and pedals, `ports` all connected ones and `new_ports` those that were
+/// connected just now. Returns whether anything changed.
+pub fn sync_ports(mut assigned: Vec<&mut String>, ports: &[String], new_ports: &[String]) -> bool {
+    let old: BTreeSet<String> = assigned.iter().map(|port| port.to_string()).collect();
+    let is_gone = |port: &&String| !ports.contains(port);
+    let mut gone: Vec<&String> = old.iter().filter(is_gone).collect();
+    let mut found: Vec<&String> = new_ports.iter().filter(|p| !old.contains(*p)).collect();
     // Equal devices usually keep their order
     gone.sort_by_key(|port| port_number(port));
     found.sort_by_key(|port| port_number(port));
@@ -75,9 +102,9 @@ pub fn sync_keyboards(
             renamed.insert(gone.remove(index).clone(), port.clone());
         }
     }
-    for keyboard in keyboards.iter_mut().flatten() {
-        if let Some(port) = renamed.get(&keyboard.port) {
-            keyboard.port = port.clone();
+    for port in &mut assigned {
+        if let Some(new) = renamed.get(*port) {
+            **port = new.clone();
         }
     }
     !renamed.is_empty()
@@ -92,6 +119,15 @@ fn port_number(port: &str) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sync_keyboards(
+        keyboards: &mut [Option<KeyboardInput>],
+        ports: &[String],
+        new_ports: &[String],
+    ) -> bool {
+        let assigned = keyboards.iter_mut().flatten().map(|k| &mut k.port);
+        sync_ports(assigned.collect(), ports, new_ports)
+    }
 
     #[test]
     fn finds_reconnected_keyboards_again() {

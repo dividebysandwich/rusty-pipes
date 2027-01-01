@@ -4,7 +4,10 @@ use crate::{
     input::KeyboardLayout,
     midi,
     midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
-    midi_keyboards::{KeyboardInput, MidiSource, RecordingChannels, sync_keyboards},
+    midi_keyboards::{
+        AssignedInputs, KeyboardInput, MidiSource, PedalInput, SharedAssignedInputs,
+        is_pedal_controller, sync_ports,
+    },
     midi_recorder::MidiRecorder,
     organ::{Organ, Tremulant},
     console_graphics::PanelState,
@@ -68,7 +71,7 @@ pub fn connect_to_midi(
     config: MidiDeviceConfig, // New Argument
     shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
     held_notes: midi::HeldNotes,
-    recording_channels: RecordingChannels,
+    assigned_inputs: SharedAssignedInputs,
 ) -> Result<MidiInputConnection<()>> {
     // We delegate to the logic in midi.rs, which sets up the callback
     // with the specific channel mapping rules found in `config`.
@@ -80,7 +83,7 @@ pub fn connect_to_midi(
         config,
         shared_midi_recorder,
         held_notes,
-        recording_channels,
+        assigned_inputs,
     )
 }
 
@@ -168,7 +171,7 @@ pub struct AppState {
     pub organ_file: PathBuf,
     /// Organ-mode MIDI learn waiting for its event.
     console_learn: Option<ConsoleLearn>,
-    pub recording_channels: RecordingChannels,
+    pub assigned_inputs: SharedAssignedInputs,
 
     /// ID of the organ in the library
     pub organ_id: String,
@@ -228,6 +231,8 @@ struct ConsoleLearn {
     enable: bool,
     name: String,
     started: Instant,
+    /// What a waiting swell box has received so far, with the first value of each.
+    moved_controllers: Vec<(PedalInput, u8)>,
 }
 
 /// How long a learn request waits for a MIDI event.
@@ -303,11 +308,11 @@ impl AppState {
             keyboard_manual,
             organ_file: PathBuf::new(),
             console_learn: None,
-            recording_channels: RecordingChannels::default(),
+            assigned_inputs: SharedAssignedInputs::default(),
             organ_id: organ_id.to_string(),
             organ_state_tx,
         };
-        state.update_recording_channels();
+        state.update_assigned_inputs();
         Ok(state)
     }
 
@@ -629,7 +634,7 @@ impl AppState {
         self.channel_active_notes.clear();
         self.handle_tui_all_notes_off();
         self.organ_mode = on;
-        self.update_recording_channels();
+        self.update_assigned_inputs();
         self.follow_switches(audio_tx);
         self.add_midi_log(if on { "Organ mode" } else { "Direct mode" }.to_string());
         self.save_console_settings();
@@ -838,7 +843,7 @@ impl AppState {
                     self.console.release_manual(index);
                     self.console.manual_channels[index] = channel.filter(|c| *c < 16);
                     self.console.separate_keyboard_channels();
-                    self.update_recording_channels();
+                    self.update_assigned_inputs();
                 }
             }
             ConsoleAction::Learn {
@@ -854,10 +859,15 @@ impl AppState {
                         enable,
                         name,
                         started: Instant::now(),
+                        moved_controllers: Vec::new(),
                     });
+                    self.update_assigned_inputs();
                 }
             }
-            ConsoleAction::CancelLearn => self.console_learn = None,
+            ConsoleAction::CancelLearn => {
+                self.console_learn = None;
+                self.update_assigned_inputs();
+            }
             ConsoleAction::ClearBinding {
                 target: ConsoleTargetKind::Manual,
                 index,
@@ -865,7 +875,16 @@ impl AppState {
                 if let Some(keyboard) = self.console.keyboards.get_mut(index) {
                     *keyboard = None;
                     self.console.release_all_keys();
-                    self.update_recording_channels();
+                    self.update_assigned_inputs();
+                }
+            }
+            ConsoleAction::ClearBinding {
+                target: ConsoleTargetKind::Enclosure,
+                index,
+            } => {
+                if let Some(pedal) = self.console.pedals.get_mut(index) {
+                    *pedal = None;
+                    self.update_assigned_inputs();
                 }
             }
             ConsoleAction::ClearBinding { target, index } => {
@@ -881,15 +900,19 @@ impl AppState {
         self.ws_broadcast(WsMessage::ConsoleChanged);
     }
 
-    /// Has to be called after every change of the keyboards or channels of the manuals.
+    /// Has to be called after every change of the keyboards, pedals or channels of the manuals.
     /// Direct mode has no manuals.
-    fn update_recording_channels(&self) {
-        let keyboards = if self.organ_mode {
-            self.console.list_keyboards()
+    fn update_assigned_inputs(&self) {
+        let mut inputs = if self.organ_mode {
+            self.console.list_assigned_inputs()
         } else {
-            Vec::new()
+            AssignedInputs::default()
         };
-        *self.recording_channels.lock().unwrap() = keyboards;
+        let learn = self.console_learn.as_ref();
+        inputs.learns_pedal_until = learn
+            .filter(|l| l.target == ConsoleTargetKind::Enclosure)
+            .map(|l| l.started + CONSOLE_LEARN_TIMEOUT);
+        *self.assigned_inputs.lock().unwrap() = inputs;
     }
 
     /// Lets the real keyboard play the manual that waits for it.
@@ -899,7 +922,18 @@ impl AppState {
         self.console.assign_keyboard(manual, input);
         // The keys that are down would be released on another manual
         self.console.release_all_keys();
-        self.update_recording_channels();
+        self.update_assigned_inputs();
+        self.save_console_settings();
+        self.ws_broadcast(WsMessage::ConsoleChanged);
+    }
+
+    /// Lets the real pedal move the swell box that waits for it.
+    fn assign_pedal(&mut self, enclosure: usize, input: PedalInput) {
+        let name = self.organ.enclosures[enclosure].name.clone();
+        let device = input.keyboard.device_name();
+        self.add_midi_log(format!("{}: {}, CC {}", name, device, input.controller));
+        self.console.assign_pedal(enclosure, input);
+        self.update_assigned_inputs();
         self.save_console_settings();
         self.ws_broadcast(WsMessage::ConsoleChanged);
     }
@@ -910,10 +944,13 @@ impl AppState {
         new_ports: &[String],
         audio_tx: &Sender<AppMessage>,
     ) {
-        if sync_keyboards(&mut self.console.keyboards, ports, new_ports) {
-            self.console.release_all_keys();
-            self.sync_console(audio_tx);
-            self.update_recording_channels();
+        let keyboards = self.console.keyboards.clone();
+        if sync_ports(self.console.ports_mut(), ports, new_ports) {
+            if self.console.keyboards != keyboards {
+                self.console.release_all_keys();
+                self.sync_console(audio_tx);
+            }
+            self.update_assigned_inputs();
             self.save_console_settings();
             self.ws_broadcast(WsMessage::ConsoleChanged);
         }
@@ -1090,6 +1127,35 @@ impl AppState {
 
     /// Expression and volume pedals (CC 11 and CC 7) move the swell box of
     /// the manual their channel is assigned to, or the only box there is.
+    /// Assigns a pedal to the swell box that waits for one. It has to move clearly, because
+    /// other pedals can jitter.
+    fn learn_pedal(&mut self, controller: u8, value: u8, source: &MidiSource) {
+        const MIN_MOVEMENT: u8 = 8;
+        let Some(keyboard) = &source.keyboard else {
+            return;
+        };
+        let learn = self.console_learn.as_mut().filter(|l| {
+            l.target == ConsoleTargetKind::Enclosure && l.started.elapsed() < CONSOLE_LEARN_TIMEOUT
+        });
+        let Some(learn) = learn.filter(|_| is_pedal_controller(controller)) else {
+            return;
+        };
+        let pedal = PedalInput {
+            keyboard: keyboard.clone(),
+            controller,
+        };
+        let mut moved = learn.moved_controllers.iter();
+        match moved.find(|(p, _)| *p == pedal) {
+            Some((_, first)) if first.abs_diff(value) >= MIN_MOVEMENT => {
+                let index = learn.index;
+                self.console_learn = None;
+                self.assign_pedal(index, pedal);
+            }
+            Some(_) => {}
+            None => learn.moved_controllers.push((pedal, value)),
+        }
+    }
+
     fn handle_control_change(
         &mut self,
         controller: u8,
@@ -1097,7 +1163,17 @@ impl AppState {
         source: &MidiSource,
         audio_tx: &Sender<AppMessage>,
     ) {
-        if !self.organ_mode || !matches!(controller, 7 | 11) || self.organ.enclosures.is_empty() {
+        self.learn_pedal(controller, value, source);
+        if !self.organ_mode || self.organ.enclosures.is_empty() {
+            return;
+        }
+        let position = value as f32 / 127.0;
+        if let Some(index) = self.console.find_enclosure(&self.organ, controller, source) {
+            self.move_enclosure(index, position, audio_tx);
+            return;
+        }
+        // The track of a box that this organ doesn't have
+        if !matches!(controller, 7 | 11) || source.enclosure.is_some() {
             return;
         }
         let organ = Arc::clone(&self.organ);
@@ -1118,13 +1194,16 @@ impl AppState {
             .find_map(enclosure_of_manual)
             .or((organ.enclosures.len() == 1).then_some(0));
         if let Some(index) = target {
-            let position = value as f32 / 127.0;
-            if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
-                *slot = position;
-                let gain = self.console.enclosure_gain(&organ, index);
-                let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
-                self.ws_broadcast(WsMessage::ConsoleChanged);
-            }
+            self.move_enclosure(index, position, audio_tx);
+        }
+    }
+
+    fn move_enclosure(&mut self, index: usize, position: f32, audio_tx: &Sender<AppMessage>) {
+        if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
+            *slot = position;
+            let gain = self.console.enclosure_gain(&self.organ, index);
+            let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
+            self.ws_broadcast(WsMessage::ConsoleChanged);
         }
     }
 
@@ -1164,7 +1243,8 @@ impl AppState {
             // A key release right after starting to learn (e.g. of the key
             // that was being played) is not what the user wants to bind.
             let is_release = matches!(spec, MidiEventSpec::Note { is_note_off: true, .. });
-            if learn.enable && is_release {
+            let is_pedal = learn.target == ConsoleTargetKind::Enclosure;
+            if is_pedal || learn.enable && is_release {
                 self.console_learn = Some(learn);
             } else if learn.target == ConsoleTargetKind::Manual {
                 if let Some(input) = keyboard {
@@ -1251,6 +1331,7 @@ impl AppState {
                 self.organ.combinations.get(index).map(|c| c.id.clone())
             }
             ConsoleTargetKind::Manual => self.organ.manuals.get(index).map(|m| m.id.clone()),
+            ConsoleTargetKind::Enclosure => self.organ.enclosures.get(index).map(|e| e.id.clone()),
         }
     }
 
@@ -1262,6 +1343,9 @@ impl AppState {
                 self.organ.combinations.get(index).map(|c| c.name.clone())
             }
             ConsoleTargetKind::Manual => self.organ.manuals.get(index).map(|m| m.name.clone()),
+            ConsoleTargetKind::Enclosure => {
+                self.organ.enclosures.get(index).map(|e| e.name.clone())
+            }
         }
     }
 
@@ -2716,6 +2800,7 @@ mod tests {
                 channel: 9,
                 keyboard: Some(KeyboardInput::new(port, 0)),
                 has_controls: true,
+                enclosure: None,
             };
             let message = if is_down {
                 TuiMessage::MidiNoteOn(note, 100, source)
@@ -2784,10 +2869,129 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_pedal_assigns_it_to_a_swell_box() {
+        let (_d, mut state, rx, tx) = console_setup();
+        let organ = Arc::get_mut(&mut state.organ).unwrap();
+        let mut second = organ.enclosures[0].clone();
+        second.id = "second".to_string();
+        organ.enclosures.push(second);
+        state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
+        state.set_organ_mode(true, &tx);
+        let source = MidiSource {
+            channel: 1,
+            keyboard: Some(KeyboardInput::new("Pedals 20:0", 3)),
+            has_controls: true,
+            enclosure: None,
+        };
+        let move_pedal = |state: &mut AppState, controller, value, source: &MidiSource| {
+            let message = TuiMessage::MidiControlChange(controller, value, source.clone());
+            state.handle_tui_message(message, &tx).unwrap();
+            state.console.enclosure_positions.clone()
+        };
+        let assign = |state: &mut AppState, index| {
+            let learn = ConsoleAction::Learn {
+                target: ConsoleTargetKind::Enclosure,
+                index,
+                enable: true,
+            };
+            state.console_action(learn, &tx);
+        };
+        assign(&mut state, 1);
+        // Keys, files and the fine half of another controller aren't pedals
+        note_on(&mut state, &tx, 60, 0);
+        move_pedal(&mut state, 11, 0, &0.into());
+        // A pedal that only jitters isn't the one
+        for (controller, values) in [(36, [0, 127]), (88, [0, 127]), (11, [60, 62])] {
+            for value in values {
+                move_pedal(&mut state, controller, value, &source);
+            }
+        }
+        assert!(state.console_view().learning.is_some());
+        assert!(
+            state
+                .assigned_inputs
+                .lock()
+                .unwrap()
+                .learns_pedal_until
+                .is_some()
+        );
+        move_pedal(&mut state, 4, 20, &source);
+        state.console.enclosure_positions = vec![1.0, 1.0];
+        drain(&rx);
+        assert_eq!(move_pedal(&mut state, 4, 0, &source), [1.0, 0.0]);
+        assert_eq!(drain(&rx), ["SetEnclosureLevel(1, 0.5)"]);
+        assert!(state.console_view().learning.is_none());
+        assert!(
+            state
+                .assigned_inputs
+                .lock()
+                .unwrap()
+                .learns_pedal_until
+                .is_none()
+        );
+        let pedals = |state: &AppState| -> Vec<Option<String>> {
+            let enclosures = state.console_view().enclosures.into_iter();
+            enclosures.map(|e| e.pedal).collect()
+        };
+        assert_eq!(pedals(&state), [None, Some("Pedals, CC 4".to_string())]);
+
+        // Only this pedal, others go by their channel
+        assert_eq!(move_pedal(&mut state, 5, 127, &source), [1.0, 0.0]);
+        assert_eq!(move_pedal(&mut state, 11, 0, &source), [0.0, 0.0]);
+
+        // A recording tells the box, whatever the controller is
+        let track = MidiSource {
+            enclosure: Some("second".into()),
+            ..MidiSource::from(0)
+        };
+        assert_eq!(move_pedal(&mut state, 4, 127, &track), [0.0, 1.0]);
+        let unknown = MidiSource {
+            enclosure: Some("other".into()),
+            ..MidiSource::from(1)
+        };
+        assert_eq!(move_pedal(&mut state, 11, 127, &unknown), [0.0, 1.0]);
+
+        // It only moves one box
+        assign(&mut state, 0);
+        move_pedal(&mut state, 4, 0, &source);
+        assert_eq!(move_pedal(&mut state, 4, 127, &source), [1.0, 0.0]);
+        assert_eq!(pedals(&state), [Some("Pedals, CC 4".to_string()), None]);
+        assert_eq!(state.assigned_inputs.lock().unwrap().pedals[0].1, 0);
+        let ports = vec!["Pedals 24:0".to_string()];
+        let reconnected = TuiMessage::MidiPortsChanged(ports.clone(), ports);
+        state.handle_tui_message(reconnected, &tx).unwrap();
+        // The key from the beginning is still down
+        assert_eq!(state.console.held_keys(0).count(), 1);
+        let mut settings = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut settings);
+        let saved = serde_json::to_string(&settings).unwrap();
+        let settings: ConsoleSettings = serde_json::from_str(&saved).unwrap();
+        let restored = ConsoleState::new(&state.organ, &settings);
+        assert_eq!(restored.pedals, state.console.pedals);
+        assert_eq!(
+            restored.pedals[0].as_ref().unwrap().keyboard.port,
+            "Pedals 24:0"
+        );
+
+        let clear = ConsoleAction::ClearBinding {
+            target: ConsoleTargetKind::Enclosure,
+            index: 0,
+        };
+        state.console_action(clear, &tx);
+        assert_eq!(pedals(&state), [None, None]);
+
+        state.set_organ_mode(false, &tx);
+        assign(&mut state, 1);
+        move_pedal(&mut state, 4, 0, &source);
+        move_pedal(&mut state, 4, 127, &source);
+        assert!(pedals(&state)[1].is_some());
+    }
+
+    #[test]
     fn recordings_keep_the_manuals_of_assigned_keyboards() {
         let (_d, mut state, _rx, tx) = console_setup();
         state.set_organ_mode(true, &tx);
-        let recorded = |state: &AppState| state.recording_channels.lock().unwrap().clone();
+        let recorded = |state: &AppState| state.assigned_inputs.lock().unwrap().keyboards.clone();
         let piano = KeyboardInput::new("Console 20:0", 1);
         state.assign_keyboard(1, piano.clone());
         assert_eq!(recorded(&state), [(piano.clone(), 1)]);
@@ -2795,6 +2999,7 @@ mod tests {
             channel: 4,
             keyboard: Some(piano),
             has_controls: true,
+            enclosure: None,
         };
         let press = TuiMessage::MidiNoteOn(60, 100, source);
         state.handle_tui_message(press, &tx).unwrap();
@@ -2817,6 +3022,7 @@ mod tests {
             channel: 1,
             keyboard: Some(KeyboardInput::new("Panel", 0)),
             has_controls: true,
+            enclosure: None,
         };
         let press = |state: &mut AppState, source: MidiSource| {
             let message = TuiMessage::MidiNoteOn(36, 100, source);
