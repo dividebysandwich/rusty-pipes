@@ -383,8 +383,9 @@ impl App for EguiApp {
                 }
             }
 
-            // Number key toggling (for selected stop)
-            if let Some(stop_idx) = self.selected_stop_index {
+            // Number key toggling (for selected stop; direct mode only)
+            let organ_mode_now = self.app_state.lock().unwrap().organ_mode;
+            if let (false, Some(stop_idx)) = (organ_mode_now, self.selected_stop_index) {
                 let mut channel_to_toggle: Option<u8> = None;
 
                 if key_pressed(egui::Key::Num1) {
@@ -534,8 +535,57 @@ impl EguiApp {
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(root_ui, |ui| {
-                ui.heading(egui::RichText::new(organ.name.clone()).heading().strong());
+                // One short lock for everything the console view needs.
+                let (organ_mode, console_view, keyboard_manual) = {
+                    let state = self.app_state.lock().unwrap();
+                    let has_console = organ.has_console();
+                    (
+                        state.organ_mode,
+                        (has_console && state.organ_mode).then(|| state.console_view()),
+                        state.keyboard_manual,
+                    )
+                };
+
+                ui.horizontal(|ui| {
+                    ui.heading(egui::RichText::new(organ.name.clone()).heading().strong());
+                    ui.add_space(16.0);
+                    // Mode switch: direct (stops mapped to MIDI channels) or
+                    // organ (played through the organ's own console).
+                    let mut wanted = organ_mode;
+                    ui.selectable_value(&mut wanted, false, t!("console.mode_direct"));
+                    ui.add_enabled_ui(organ.has_console(), |ui| {
+                        ui.selectable_value(&mut wanted, true, t!("console.mode_organ"))
+                            .on_hover_text(t!("console.mode_hint"))
+                            .on_disabled_hover_text(t!("console.unavailable"));
+                    });
+                    if wanted != organ_mode {
+                        self.app_state
+                            .lock()
+                            .unwrap()
+                            .set_organ_mode(wanted, &self.audio_tx);
+                    }
+                });
                 ui.separator();
+
+                if let Some(view) = console_view {
+                    let response = crate::gui_console::draw_console(ui, &view, keyboard_manual);
+                    if !response.actions.is_empty() || response.keyboard_manual.is_some() {
+                        let mut state = self.app_state.lock().unwrap();
+                        for action in response.actions {
+                            state.console_action(action, &self.audio_tx);
+                        }
+                        if let Some(manual) = response.keyboard_manual {
+                            state.keyboard_manual = manual;
+                        }
+                    }
+                    if response.reload {
+                        let file = self.app_state.lock().unwrap().organ_file.clone();
+                        *self.exit_action.lock().unwrap() = MainLoopAction::ReloadOrgan { file };
+                        self.gui_is_running.store(false, Ordering::SeqCst);
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    return;
+                }
 
                 self.draw_stop_controls(ui, organ.clone());
 

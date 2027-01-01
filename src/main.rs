@@ -30,6 +30,7 @@ mod config;
 mod console_state;
 mod gui;
 mod gui_config;
+mod gui_console;
 mod gui_filepicker;
 mod gui_midi;
 mod gui_midi_learn;
