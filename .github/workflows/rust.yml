@@ -150,7 +150,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ./target
-          key: build-cargo-registry-${{ matrix.TARGET }}-${{ steps.cargo-hash.outputs.hash }}
+          key: build-cargo-registry-${{ matrix.OS }}-${{ matrix.TARGET }}-${{ steps.cargo-hash.outputs.hash }}
 
       - name: Install dependencies
         if: runner.os == 'Linux'
@@ -333,7 +333,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ./target
-          key: deb-cargo-registry-${{ matrix.ARCH }}-${{ hashFiles('Cargo.lock') }}
+          key: deb-cargo-registry-${{ matrix.OS }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Install cargo-deb
         run: cargo install cargo-deb
@@ -375,7 +375,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ./target
-          key: appimage-cargo-registry-${{ matrix.ARCH }}-${{ hashFiles('Cargo.lock') }}
+          key: appimage-cargo-registry-${{ matrix.OS }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Build the binary
         run: cargo build --release --verbose
