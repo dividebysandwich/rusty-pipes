@@ -917,26 +917,13 @@ impl AppState {
                     self.console.capture_armed = false;
                     self.add_midi_log(format!("Stored registration in '{}'", name));
                 } else {
-                    let mut registration = self.console.registration(&self.active_tremulants);
-                    for (element, on) in self.console.combination_elements(&self.organ, index) {
-                        match element {
-                            ConsoleElement::Stop(i) => set_member(&mut registration.stops, i, on),
-                            ConsoleElement::Coupler(i) => {
-                                set_member(&mut registration.couplers, i, on)
-                            }
-                            ConsoleElement::Tremulant(id) => {
-                                set_member(&mut registration.tremulants, id, on)
-                            }
-                            ConsoleElement::Switch(i) => {
-                                set_member(&mut registration.switches, i, on)
-                            }
-                        }
-                    }
-                    self.apply_registration(&registration, false, audio_tx);
+                    let elements = self.console.combination_elements(&self.organ, index);
+                    self.recall(elements, audio_tx);
                     self.last_stop_change_name = name;
                 }
             }
             ConsoleAction::SetCapture { on } => self.console.capture_armed = on,
+            ConsoleAction::Step { by } => self.step_console(by, audio_tx),
             ConsoleAction::Cancel => {
                 let mut registration = Registration::default();
                 // Stops the definition keeps on (e.g. key action noise) stay on.
@@ -1098,9 +1085,56 @@ impl AppState {
         }
     }
 
+    /// Sets what a combination has stored and leaves the rest as it is.
+    fn recall(&mut self, elements: Vec<(ConsoleElement, bool)>, audio_tx: &Sender<AppMessage>) {
+        let mut registration = self.console.registration(&self.active_tremulants);
+        for (element, on) in elements {
+            match element {
+                ConsoleElement::Stop(i) => set_member(&mut registration.stops, i, on),
+                ConsoleElement::Coupler(i) => set_member(&mut registration.couplers, i, on),
+                ConsoleElement::Tremulant(id) => set_member(&mut registration.tremulants, id, on),
+                ConsoleElement::Switch(i) => set_member(&mut registration.switches, i, on),
+            }
+        }
+        self.apply_registration(&registration, false, audio_tx);
+    }
+
+    /// Moves the registration stepper and recalls the registration of the
+    /// frame that it arrives at. With capture armed, the current registration
+    /// is stored there instead.
+    fn step_console(&mut self, by: i32, audio_tx: &Sender<AppMessage>) {
+        if self.organ.stepper.is_none() {
+            return;
+        }
+        let frame = self.console.stepper_frame as i64 + by as i64;
+        let frame = frame.clamp(0, crate::console_state::LAST_STEPPER_FRAME as i64) as usize;
+        self.console.stepper_frame = frame;
+        if self.console.capture_armed {
+            let organ = Arc::clone(&self.organ);
+            self.console.capture_step(&organ, &self.active_tremulants);
+            self.console.capture_armed = false;
+            self.add_midi_log(format!("Stored registration in frame {} of the stepper", frame));
+        } else if let Some(elements) = self.console.step_elements() {
+            self.recall(elements, audio_tx);
+        }
+        self.last_stop_change_name = format!("Stepper {}", frame);
+    }
+
     /// Turns on a switch that the player operates and everything that follows it.
     fn set_console_switch(&mut self, index: usize, on: bool, audio_tx: &Sender<AppMessage>) {
         let organ = Arc::clone(&self.organ);
+        // The buttons of the stepper
+        let step = organ.stepper.and_then(|stepper| match index {
+            _ if stepper.next == index => Some(1),
+            _ if stepper.previous == index => Some(-1),
+            _ => None,
+        });
+        if let Some(by) = step {
+            if on {
+                self.step_console(by, audio_tx);
+            }
+            return;
+        }
         let Some(switch) = organ.switches.get(index).filter(|s| s.is_operated()) else {
             return;
         };
@@ -2794,6 +2828,65 @@ mod tests {
         std::thread::sleep(Duration::from_millis(15));
         state.advance_console(&tx);
         assert!(!is_moving(&state) && state.console.engaged_stops.contains(&0));
+    }
+
+    #[test]
+    fn the_stepper_stores_and_recalls_registrations() {
+        let mut organ = organ_with_switches();
+        for name in ["Stepper previous", "Stepper next"] {
+            organ.switches.push(Switch {
+                id: name.to_lowercase(),
+                name: name.to_string(),
+                momentary: true,
+                ..Default::default()
+            });
+        }
+        organ.shared_switches = vec![2, 3];
+        organ.stepper = Some(crate::organ::Stepper {
+            previous: 2,
+            next: 3,
+        });
+        let (tx, _rx) = mpsc::channel();
+        let mut state = AppState::for_tests(organ);
+        state.organ_mode = true;
+        let press = |state: &mut AppState, index: usize| {
+            state.console_action(ConsoleAction::SetSwitch { index, on: true }, &tx);
+        };
+        let knob = |state: &AppState| state.console.engaged_switches.contains(&1);
+        let arm = ConsoleAction::SetCapture { on: true };
+
+        // The knob is drawn in the first frame and not in the second
+        state.console_action(ConsoleAction::SetSwitch { index: 1, on: true }, &tx);
+        state.console_action(arm.clone(), &tx);
+        press(&mut state, 3);
+        assert!(!state.console.capture_armed);
+        state.console_action(ConsoleAction::SetSwitch { index: 1, on: false }, &tx);
+        state.console_action(arm, &tx);
+        press(&mut state, 3);
+        assert_eq!(state.console.stepper_frame, 2);
+        let buttons = state.console_view().switches;
+        assert_eq!(buttons[1].name, "Stepper next [2]");
+
+        press(&mut state, 2);
+        assert!(knob(&state) && state.console.stepper_frame == 1);
+        press(&mut state, 3);
+        assert!(!knob(&state));
+        // A frame that nothing was stored in leaves everything as it is, and
+        // there is nothing before the first one
+        state.console_action(ConsoleAction::Step { by: 5 }, &tx);
+        assert!(!knob(&state) && state.console.stepper_frame == 7);
+        state.console_action(ConsoleAction::Step { by: -6 }, &tx);
+        assert!(knob(&state));
+        state.console_action(ConsoleAction::Step { by: -6 }, &tx);
+        assert!(knob(&state) && state.console.stepper_frame == 0);
+
+        // The frames are kept with the settings of the console
+        let mut settings = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut settings);
+        let mut console = ConsoleState::new(&state.organ, &settings);
+        console.stepper_frame = 2;
+        let stored = console.step_elements().unwrap();
+        assert!(stored.contains(&(ConsoleElement::Switch(1), false)));
     }
 
     #[test]

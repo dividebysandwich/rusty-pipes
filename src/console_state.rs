@@ -56,6 +56,10 @@ pub enum ConsoleAction {
     Combination { index: usize },
     /// Arms or disarms capture ("Set").
     SetCapture { on: bool },
+    /// Moves the registration stepper by so many frames and recalls the
+    /// registration of the frame it arrives at, or stores the current one
+    /// there when capture is armed.
+    Step { by: i32 },
     /// Switches all stops, couplers and tremulants off.
     Cancel,
     SetEnclosure { index: usize, position: f32 },
@@ -80,6 +84,13 @@ pub enum ConsoleAction {
         index: usize,
     },
 }
+
+/// What the registrations of the stepper are saved as, followed by the
+/// number of their frame.
+const STEPPER_PREFIX: &str = "stepper ";
+
+/// The last frame of the registration stepper.
+pub const LAST_STEPPER_FRAME: usize = 999;
 
 fn default_true() -> bool {
     true
@@ -281,6 +292,10 @@ pub struct ConsoleState {
     division_keys: BTreeSet<(usize, u8)>,
     /// Registrations the user stored into combinations.
     pub captured: HashMap<String, Vec<(ConsoleElement, bool)>>,
+    /// The frame that the registration stepper is at, and the registrations
+    /// that the user stored into its frames.
+    pub stepper_frame: usize,
+    stepper_frames: BTreeMap<usize, Vec<(ConsoleElement, bool)>>,
     /// Those of combinations that the definition doesn't have (any more). They
     /// are only kept for the file.
     unknown_captures: HashMap<String, SavedRegistration>,
@@ -418,7 +433,11 @@ impl ConsoleState {
             state.perspectives_enabled = selection.resolve(&names, 0);
         }
         for (id, saved) in &settings.captured {
-            if let Some(combination) = organ.combinations.iter().find(|c| c.id == *id) {
+            let frame = id.strip_prefix(STEPPER_PREFIX).and_then(|f| f.parse::<usize>().ok());
+            if let Some(frame) = frame.filter(|_| organ.stepper.is_some()) {
+                let elements = registration_elements(organ, &CombinationKind::General, saved);
+                state.stepper_frames.insert(frame, elements);
+            } else if let Some(combination) = organ.combinations.iter().find(|c| c.id == *id) {
                 let elements = registration_elements(organ, &combination.kind, saved);
                 state.captured.insert(id.clone(), elements);
             } else {
@@ -483,6 +502,9 @@ impl ConsoleState {
             .iter()
             .map(|(id, elements)| (id.clone(), saved_registration(organ, elements)))
             .chain(self.unknown_captures.clone())
+            .chain(self.stepper_frames.iter().map(|(frame, elements)| {
+                (format!("{}{}", STEPPER_PREFIX, frame), saved_registration(organ, elements))
+            }))
             .collect();
     }
 
@@ -953,7 +975,18 @@ impl ConsoleState {
         let Some(combination) = organ.combinations.get(index) else {
             return;
         };
-        let elements = list_elements(organ, &combination.kind)
+        let elements = self.list_states(organ, &combination.kind, tremulants);
+        self.captured.insert(combination.id.clone(), elements);
+    }
+
+    /// What a combination of a kind would store now.
+    fn list_states(
+        &self,
+        organ: &Organ,
+        kind: &CombinationKind,
+        tremulants: &BTreeSet<String>,
+    ) -> Vec<(ConsoleElement, bool)> {
+        list_elements(organ, kind)
             .into_iter()
             .map(|element| {
                 let on = match &element {
@@ -964,8 +997,18 @@ impl ConsoleState {
                 };
                 (element, on)
             })
-            .collect();
-        self.captured.insert(combination.id.clone(), elements);
+            .collect()
+    }
+
+    /// Stores the current registration into the frame that the stepper is at.
+    pub fn capture_step(&mut self, organ: &Organ, tremulants: &BTreeSet<String>) {
+        let elements = self.list_states(organ, &CombinationKind::General, tremulants);
+        self.stepper_frames.insert(self.stepper_frame, elements);
+    }
+
+    /// The registration of the frame that the stepper is at, if one was stored.
+    pub fn step_elements(&self) -> Option<Vec<(ConsoleElement, bool)>> {
+        self.stepper_frames.get(&self.stepper_frame).cloned()
     }
 
     /// Gain of an enclosure for its current position.
@@ -1378,6 +1421,8 @@ pub struct ConsoleView {
     /// Switches apart from the knobs of stops, couplers and tremulants.
     pub switches: Vec<ItemView>,
     pub capture_armed: bool,
+    /// Whether registrations can be stored into the frames of a stepper.
+    pub has_stepper: bool,
     pub needs_reload: bool,
     /// Set while a MIDI-learn request waits for its event.
     pub learning: Option<LearnView>,
@@ -1485,7 +1530,13 @@ impl ConsoleState {
                 .iter()
                 .map(|&index| ItemView {
                     index,
-                    name: organ.switches[index].name.clone(),
+                    // The button that steps on tells where the stepper is
+                    name: match organ.stepper {
+                        Some(stepper) if stepper.next == index => {
+                            format!("{} [{}]", organ.switches[index].name, self.stepper_frame)
+                        }
+                        _ => organ.switches[index].name.clone(),
+                    },
                     active: {
                         let lamp = organ.switches[index].lamp.unwrap_or(index);
                         self.engaged_switches.contains(&lamp)
@@ -1506,6 +1557,7 @@ impl ConsoleState {
                 })
                 .collect(),
             capture_armed: self.capture_armed,
+            has_stepper: organ.stepper.is_some(),
             needs_reload: self.needs_reload(organ),
             learning: None,
         }

@@ -13,7 +13,7 @@ use std::sync::{Arc, mpsc};
 
 use crate::organ::{
     AltRank, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division,
-    Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop,
+    Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stepper, Stop,
     StopRankLink, SwellFilter, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
 };
 use crate::organ_cache;
@@ -492,6 +492,11 @@ pub(crate) fn field<'a>(fields: &'a Fields, name: &str) -> Option<&'a str> {
 pub(crate) fn field_num<T: std::str::FromStr>(fields: &Fields, name: &str) -> Option<T> {
     field(fields, name)?.parse().ok()
 }
+
+/// What a switch is assigned to by default if it steps Hauptwerk's own
+/// registration stepper back or on.
+const STEPPER_PREVIOUS: &str = "900369";
+const STEPPER_NEXT: &str = "900366";
 
 /// The ID of a control, if one is given.
 fn control_id(id: &Option<String>) -> Option<&str> {
@@ -1225,6 +1230,34 @@ fn build_console(
                 elements,
             });
         }
+    }
+
+    // --- The stepper for registrations that Hauptwerk provides ---
+    // A console can have buttons for it. If it has none, they are added.
+    let general = list("_General").first();
+    let template = general.and_then(|g| field(g, "SpecialObjects_RegistrationSeqTemplateCombinationID"));
+    if template.is_some() && organ.has_console() {
+        let own = |code: &str| {
+            let has_code = |s: &&Fields| field(s, "DefaultInputOutputSwitchAsgnCode") == Some(code);
+            let id = list("Switch").iter().find(has_code).and_then(|s| field(s, "SwitchID"))?;
+            network.as_ref()?.switches.get(id).copied()
+        };
+        let mut button = |own: Option<usize>, id: &str, name: &str| {
+            own.unwrap_or_else(|| {
+                organ.switches.push(crate::organ_switches::Switch {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    momentary: true,
+                    ..Default::default()
+                });
+                organ.shared_switches.push(organ.switches.len() - 1);
+                organ.switches.len() - 1
+            })
+        };
+        organ.stepper = Some(Stepper {
+            previous: button(own(STEPPER_PREVIOUS), "stepper previous", "Stepper previous"),
+            next: button(own(STEPPER_NEXT), "stepper next", "Stepper next"),
+        });
     }
 
     // --- Display pages of the graphical console ---

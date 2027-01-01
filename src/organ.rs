@@ -55,6 +55,9 @@ pub struct Organ {
     pub enclosures: Vec<Enclosure>,
     /// Levels of ranks that sliders of the console set (`Organ::switch_network`).
     pub voicing: Voicing,
+    /// The buttons that step through registrations, if the organ has a
+    /// stepper. See `ConsoleState::stepper_frame`.
+    pub stepper: Option<Stepper>,
     /// The blower, bellows and chests, if the organ describes them.
     pub wind: Option<Arc<crate::wind::WindModel>>,
     pub perspectives: Vec<Perspective>,
@@ -316,6 +319,13 @@ pub enum CombinationKind {
     General,
     /// Acts on one manual (index into `Organ::manuals`).
     Divisional(usize),
+}
+
+/// The buttons of a registration stepper (indices into `Organ::switches`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stepper {
+    pub previous: usize,
+    pub next: usize,
 }
 
 /// A fixed registration defined by the organ file.

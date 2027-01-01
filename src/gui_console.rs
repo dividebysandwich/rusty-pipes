@@ -118,8 +118,9 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // --- Generals, Set, Cancel ---
-            let has_combinations =
-                !view.generals.is_empty() || view.manuals.iter().any(|m| !m.divisionals.is_empty());
+            let has_combinations = view.has_stepper
+                || !view.generals.is_empty()
+                || view.manuals.iter().any(|m| !m.divisionals.is_empty());
             ui.horizontal_wrapped(|ui| {
                 for general in &view.generals {
                     let button = pill(ui, &label_of(general), false, Tone::Sounding);

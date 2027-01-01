@@ -852,7 +852,7 @@ function renderConsole() {
     consoleLearnable("combination", g, false, () => consoleAction({ action: "combination", index: g.index }), "combination")
   );
   const hasCombinations =
-    view.generals.length > 0 || view.manuals.some((m) => m.divisionals.length > 0);
+    view.has_stepper || view.generals.length > 0 || view.manuals.some((m) => m.divisionals.length > 0);
   if (hasCombinations) {
     generalItems.push(
       consoleButton(t("console_set"), view.capture_armed, () =>
