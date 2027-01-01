@@ -638,7 +638,7 @@ fn play_through_state(organ_mode: bool, setup: impl Fn(&mut AppState, &mpsc::Sen
     setup(&mut state, &tx);
 
     let mut h = Harness::new(console_fixture(dir.path()), FIXTURE_RATE, 0.5);
-    let mut pump = |h: &mut Harness, blocks: usize| {
+    let pump = |h: &mut Harness, blocks: usize| {
         for msg in rx.try_iter() {
             h.send(msg);
         }
