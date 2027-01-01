@@ -733,17 +733,6 @@ fn main() -> Result<()> {
             println!("{}", t!("main.audio_running"));
         }
 
-        // --- Load IR file ---
-        if let Some(path) = &config.ir_file {
-            if path.exists() {
-                log::info!("Loading IR file: {}", path.display());
-                audio_tx.send(AppMessage::SetReverbIr(path.clone()))?;
-                audio_tx.send(AppMessage::SetReverbWetDry(config.reverb_mix))?;
-            } else {
-                log::warn!("IR file not found: {}", path.display());
-            }
-        }
-
         // --- Create thread-safe AppState ---
         let organ_id = organ_library::register_organ(&config.organ_file);
         // Only now that it has loaded, so that a damaged file can't stop the next start
@@ -764,6 +753,17 @@ fn main() -> Result<()> {
         // presets, tremulants, audio) to connected web clients.
         app_state.lock().unwrap().ws_broadcaster = Some(ws_broadcaster.clone());
 
+        {
+            let mut state = app_state.lock().unwrap();
+            state.reverb_mix = config.reverb_mix;
+            state.reverb_choice = config.ir_file.clone();
+            match &config.ir_file {
+                Some(path) if path.exists() => state.select_reverb(Some(path.clone()), &audio_tx),
+                Some(path) => log::warn!("IR file not found: {}", path.display()),
+                None => {}
+            }
+        }
+
         app_state.lock().unwrap().restore_organ_state(&audio_tx)?;
         app_state.lock().unwrap().init_console_audio(&audio_tx);
         app_state.lock().unwrap().organ_file = config.organ_file.clone();
@@ -783,7 +783,7 @@ fn main() -> Result<()> {
         // browser) and publish a fresh PlayContext to the web layer. The
         // long-lived server then exposes the play-mode routes and any
         // connected client refetches via the broadcast Refetch.
-        let reverb_files_for_play = Arc::new(config::get_available_ir_files());
+        let reverb_files_for_play = Arc::new(Mutex::new(config::get_available_ir_files()));
         *web_mode.lock().unwrap() = api_rest::Mode::Play(api_rest::PlayContext {
             app_state: app_state.clone(),
             audio_tx: audio_tx.clone(),
@@ -932,8 +932,6 @@ fn main() -> Result<()> {
                 organ,
                 gui_ctx_tx,
                 reverb_files,
-                config.ir_file.clone(),
-                config.reverb_mix,
                 gui_is_running.clone(),
                 exit_action.clone(),
             )?
@@ -941,6 +939,14 @@ fn main() -> Result<()> {
 
         gui_is_running.store(false, Ordering::SeqCst);
         drop(midi_device_watcher);
+        // May have been changed while this organ was loaded
+        {
+            let state = app_state.lock().unwrap();
+            config.gain = state.gain;
+            config.polyphony = state.polyphony;
+            config.reverb_mix = state.reverb_mix;
+            config.ir_file = state.reverb_choice.clone();
+        }
 
         match loop_action {
             app::MainLoopAction::ReloadOrgan { file } => {
@@ -977,6 +983,7 @@ fn main() -> Result<()> {
     if tui_mode {
         println!("{}", t!("main.shutting_down"));
     }
+    config::finish_saving_settings();
     log::info!("Shutting down...");
     Ok(())
 }

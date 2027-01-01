@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "音訊設定"
   reverb_label: "殘響 (Reverb):"
   no_reverb: "無殘響"
+  reverb_empty: "還沒有殘響檔案。請將脈衝響應（WAV、FLAC 或 MP3）放入此資料夾："
   reverb_mix_label: "殘響混合:"
   master_gain_label: "主增益 (Gain):"
   gain_keys_hint: "按鍵: +/-"

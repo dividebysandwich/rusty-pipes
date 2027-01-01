@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Roghainnean Fuaime"
   reverb_label: "Ath-fhuaim (Reverb):"
   no_reverb: "Gun Ath-fhuaim"
+  reverb_empty: "Chan eil faidhlichean ath-fhuaim ann fhathast. Cuir freagairtean impulse (WAV, FLAC no MP3) sa phasgan seo:"
   reverb_mix_label: "Measgachadh Ath-fhuaim:"
   master_gain_label: "Meudachadh Maighstir:"
   gain_keys_hint: "Iuchraichean: +/-"

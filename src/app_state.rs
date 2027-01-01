@@ -1,6 +1,6 @@
 use crate::{
     app::{AppMessage, TuiMessage, WsMessage},
-    config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings},
+    config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings_later},
     input::KeyboardLayout,
     midi,
     midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
@@ -116,7 +116,9 @@ pub struct AppState {
     pub keyboard_layout: KeyboardLayout,
     pub octave_offset: i8, // Octave offset for computer keyboard input
     pub reverb_mix: f32,
-    pub selected_reverb_index: Option<usize>,
+    pub reverb_file: Option<PathBuf>,
+    /// What the player chose, also if the file can't be used right now.
+    pub reverb_choice: Option<PathBuf>,
     /// Set of currently active tremulant IDs
     pub active_tremulants: BTreeSet<String>,
     pub is_recording_midi: bool,
@@ -279,7 +281,8 @@ impl AppState {
             keyboard_layout,
             octave_offset: 0,
             reverb_mix: 0.0,
-            selected_reverb_index: None,
+            reverb_file: None,
+            reverb_choice: None,
             active_tremulants: BTreeSet::new(),
             is_recording_midi: false,
             is_recording_audio: false,
@@ -384,23 +387,39 @@ impl AppState {
     }
 
     pub fn persist_settings(&self) {
-        // Snapshot the fields we want to persist, then perform load+save off-thread.
         // Callers typically hold the AppState mutex while invoking this; doing disk I/O
         // synchronously here would block the audio thread, REST handlers, and the UI.
         let gain = self.gain;
         let polyphony = self.polyphony;
+        let reverb_mix = self.reverb_mix;
         let lcd_displays = self.lcd_displays.clone();
 
-        std::thread::spawn(move || {
-            let result = update_settings(|settings| {
-                settings.gain = gain;
-                settings.polyphony = polyphony;
-                settings.lcd_displays = lcd_displays;
-            });
-            if let Err(e) = result {
-                log::error!("Failed to persist settings: {}", e);
-            }
+        update_settings_later(move |settings| {
+            settings.gain = gain;
+            settings.polyphony = polyphony;
+            settings.reverb_mix = reverb_mix;
+            settings.lcd_displays = lcd_displays;
         });
+    }
+
+    /// Chooses the reverb file, or no reverb, and remembers it for the next start.
+    pub fn choose_reverb(&mut self, file: Option<PathBuf>, audio_tx: &Sender<AppMessage>) {
+        // Without a mix, the chosen reverb would be silent
+        if file.is_some() && self.reverb_mix == 0.0 {
+            self.reverb_mix = 0.3;
+        }
+        self.reverb_choice = file.clone();
+        self.select_reverb(file.clone(), audio_tx);
+        self.persist_settings();
+        update_settings_later(move |settings| settings.ir_file = file);
+    }
+
+    /// Chooses the reverb file, or no reverb.
+    pub fn select_reverb(&mut self, file: Option<PathBuf>, audio_tx: &Sender<AppMessage>) {
+        let _ = audio_tx.send(AppMessage::SetReverbIr(file.clone()));
+        let _ = audio_tx.send(AppMessage::SetReverbWetDry(self.reverb_mix));
+        self.reverb_file = file;
+        self.ws_broadcast(WsMessage::AudioChanged);
     }
 
     pub fn modify_gain(&mut self, delta: f32, audio_tx: &Sender<AppMessage>) {
@@ -1542,6 +1561,19 @@ impl AppState {
             }
             TuiMessage::MidiPortsChanged(ports, new_ports) => {
                 self.find_keyboards_again(&ports, &new_ports, audio_tx);
+            }
+            TuiMessage::ReverbFailed(path, reason) => {
+                // Another one may have been chosen in the meantime
+                if self.reverb_file.as_ref() == Some(&path) {
+                    self.reverb_file = None;
+                    self.reverb_choice = None;
+                    update_settings_later(move |settings| {
+                        settings.ir_file.take_if(|file| *file == path);
+                    });
+                }
+                self.add_midi_log(format!("Reverb failed: {}", reason));
+                self.ws_broadcast(WsMessage::AudioChanged);
+                self.ws_broadcast(WsMessage::ReverbFailed { reason });
             }
             TuiMessage::MidiSysEx(data) => {
                 // Create Spec

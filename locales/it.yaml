@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Impostazioni Audio"
   reverb_label: "Riverbero:"
   no_reverb: "Nessun Riverbero"
+  reverb_empty: "Ancora nessun file di riverbero. Metti le risposte all'impulso (WAV, FLAC o MP3) in questa cartella:"
   reverb_mix_label: "Mix Riverbero:"
   master_gain_label: "Guadagno Master:"
   gain_keys_hint: "Tasti: +/-"

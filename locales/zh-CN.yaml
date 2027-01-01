@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "音频设置"
   reverb_label: "混响 (Reverb):"
   no_reverb: "无混响"
+  reverb_empty: "还没有混响文件。请将脉冲响应（WAV、FLAC 或 MP3）放入此文件夹："
   reverb_mix_label: "混响混合:"
   master_gain_label: "主增益 (Gain):"
   gain_keys_hint: "按键: +/-"

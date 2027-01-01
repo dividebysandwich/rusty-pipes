@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Constitutiones Auditionis"
   reverb_label: "Resonantia (Reverb):"
   no_reverb: "Sine Resonantia"
+  reverb_empty: "Nondum sunt tabellae resonantiae. Responsa impulsus (WAV, FLAC vel MP3) in hunc indicem pone:"
   reverb_mix_label: "Mixtura Resonantiae:"
   master_gain_label: "Lucrum Magistri:"
   gain_keys_hint: "Claves: +/-"

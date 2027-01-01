@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Ääniasetukset"
   reverb_label: "Kaiku (Reverb):"
   no_reverb: "Ei kaikua"
+  reverb_empty: "Kaikutiedostoja ei vielä ole. Laita impulssivasteita (WAV, FLAC tai MP3) tähän kansioon:"
   reverb_mix_label: "Kaikusekoitus (Mix):"
   master_gain_label: "Päävoimakkuus (Gain):"
   gain_keys_hint: "Näppäimet: +/-"

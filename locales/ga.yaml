@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Socruithe Fuaime"
   reverb_label: "Athshondas (Reverb):"
   no_reverb: "Gan Athshondas"
+  reverb_empty: "Níl aon chomhaid aisfhuaime ann fós. Cuir freagairtí ríge (WAV, FLAC nó MP3) san fhillteán seo:"
   reverb_mix_label: "Meascadh Athshondais:"
   master_gain_label: "Máistir-Ghnóthachan:"
   gain_keys_hint: "Eochracha: +/-"

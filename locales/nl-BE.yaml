@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Audio-instellingen"
   reverb_label: "Galm (Reverb):"
   no_reverb: "Geen Galm"
+  reverb_empty: "Nog geen galmbestanden. Zet impulsresponsies (WAV, FLAC of MP3) in deze map:"
   reverb_mix_label: "Galm Mix:"
   master_gain_label: "Hoofdversterking:"
   gain_keys_hint: "Toetsen: +/-"

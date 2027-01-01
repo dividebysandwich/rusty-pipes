@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Lydindstillinger"
   reverb_label: "Rumklang (Reverb):"
   no_reverb: "Ingen Rumklang"
+  reverb_empty: "Der er endnu ingen rumklangsfiler. Læg impulsresponser (WAV, FLAC eller MP3) i denne mappe:"
   reverb_mix_label: "Rumklang Mix:"
   master_gain_label: "Master Gain:"
   gain_keys_hint: "Taster: +/-"

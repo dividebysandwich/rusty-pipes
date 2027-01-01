@@ -4,7 +4,7 @@ use std::thread;
 
 use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
-use crate::audio_convolver::StereoConvolver;
+use crate::audio_convolver::{LoadedReverb, StereoConvolver};
 use crate::audio_event::{EngineClock, enforce_voice_limit, process_message, process_note_on};
 use crate::audio_loader::LoaderPool;
 use crate::audio_pipes::HeldPipes;
@@ -26,8 +26,10 @@ pub struct AudioEngine {
     tui_tx: mpsc::Sender<TuiMessage>,
     shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
 
-    ir_loader_tx: mpsc::Sender<anyhow::Result<StereoConvolver>>,
-    ir_loader_rx: mpsc::Receiver<anyhow::Result<StereoConvolver>>,
+    ir_loader_tx: mpsc::Sender<(u64, LoadedReverb)>,
+    ir_loader_rx: mpsc::Receiver<(u64, LoadedReverb)>,
+    /// Counts the reverbs that were asked for.
+    ir_request: u64,
     loader_pool: LoaderPool,
     /// Finished voices are dropped on their own thread, as freeing memory can take a while.
     finished_voice_tx: mpsc::Sender<Voice>,
@@ -82,7 +84,7 @@ impl AudioEngine {
         tui_tx: mpsc::Sender<TuiMessage>,
         shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
     ) -> Self {
-        let (ir_loader_tx, ir_loader_rx) = mpsc::channel::<anyhow::Result<StereoConvolver>>();
+        let (ir_loader_tx, ir_loader_rx) = mpsc::channel::<(u64, LoadedReverb)>();
         let loader_pool = LoaderPool::new();
 
         // Freeing memory can take a while, so finished voices are dropped on their own thread
@@ -112,6 +114,7 @@ impl AudioEngine {
             shared_midi_recorder,
             ir_loader_tx,
             ir_loader_rx,
+            ir_request: 0,
             loader_pool,
             finished_voice_tx,
             stop_name_to_index_map,
@@ -190,6 +193,7 @@ impl AudioEngine {
                 &mut self.system_gain,
                 &mut self.polyphony,
                 &self.ir_loader_tx,
+                &mut self.ir_request,
                 self.sample_rate,
                 self.buffer_size_frames,
                 &mut self.active_notes,
@@ -274,6 +278,11 @@ impl AudioEngine {
             StereoConvolver::from_file(path, self.sample_rate, self.buffer_size_frames).unwrap();
     }
 
+    #[cfg(test)]
+    pub fn has_reverb(&self) -> bool {
+        self.convolver.is_loaded
+    }
+
     /// Renders one block and returns it as interleaved stereo.
     pub fn process_block(&mut self) -> &[f32] {
         let sample_rate = self.sample_rate;
@@ -285,6 +294,8 @@ impl AudioEngine {
             organ,
             voices,
             ir_loader_rx,
+            ir_request,
+            tui_tx,
             convolver,
             wet_dry_ratio,
             mix_buffer,
@@ -308,11 +319,13 @@ impl AudioEngine {
         } = self;
 
         // Receive Reverb IR
-        if let Ok(Ok(conv)) = ir_loader_rx.try_recv() {
-            *convolver = conv;
-            if *wet_dry_ratio == 0.0 {
-                *wet_dry_ratio = 0.3;
-            }
+        if let Ok((request, loaded)) = ir_loader_rx.try_recv()
+            && request == *ir_request
+        {
+            *convolver = loaded.unwrap_or_else(|(path, reason)| {
+                let _ = tui_tx.send(TuiMessage::ReverbFailed(path, reason));
+                StereoConvolver::new(buffer_size_frames)
+            });
         }
 
         mix_buffer.fill(0.0);

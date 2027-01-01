@@ -37,6 +37,7 @@ gui:
   audio_settings_heading: "Audio Settings"
   reverb_label: "Reverb:"
   no_reverb: "No Reverb"
+  reverb_empty: "No reverb files yet. Put impulse responses (WAV, FLAC or MP3) into this folder:"
   reverb_mix_label: "Reverb Mix:"
   master_gain_label: "Master Gain:"
   gain_keys_hint: "Keys: +/-"

@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "QoywI' choHmey"
   reverb_label: "Qoyqa' (Reverb):"
   no_reverb: "Qoyqa' pagh"
+  reverb_empty: "wej pa' QoylaH teywI'mey. naDev teywI'mey yIlan (WAV, FLAC, MP3):"
   reverb_mix_label: "Qoyqa' DuD:"
   master_gain_label: "HoS'a' (Gain):"
   gain_keys_hint: "yu'mey: +/-"

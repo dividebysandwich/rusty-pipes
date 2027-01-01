@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Aŭd-Agordoj"
   reverb_label: "Reversono (Reverb):"
   no_reverb: "Sen Reversono"
+  reverb_empty: "Ankoraŭ neniuj resonaj dosieroj. Metu impulsajn respondojn (WAV, FLAC aŭ MP3) en ĉi tiun dosierujon:"
   reverb_mix_label: "Miksaĵo de Reversono:"
   master_gain_label: "Ĉefa Gajno:"
   gain_keys_hint: "Klavoj: +/-"

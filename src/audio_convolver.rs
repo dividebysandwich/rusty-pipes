@@ -1,10 +1,13 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use fft_convolver::FFTConvolver;
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error;
 
 use crate::wav::{WavSampleReader, parse_wav_metadata};
+use crate::wav_converter::open_symphonia_reader;
 
 /// Simple Linear Interpolation Resampler.
 pub fn resample_interleaved(
@@ -47,6 +50,91 @@ pub fn resample_interleaved(
     output
 }
 
+struct ImpulseResponse {
+    /// Interleaved
+    samples: Vec<f32>,
+    channels: usize,
+    sample_rate: u32,
+}
+
+fn read_impulse_response(path: &Path) -> Result<ImpulseResponse> {
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    match extension.to_lowercase().as_str() {
+        "flac" | "mp3" => read_compressed(path),
+        _ => read_wav(path),
+    }
+}
+
+fn read_wav(path: &Path) -> Result<ImpulseResponse> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let (fmt, _chunks, data_start, data_size) = parse_wav_metadata(&mut reader, path)?;
+    let decoder = WavSampleReader::new(reader, fmt, data_start, data_size)?;
+    Ok(ImpulseResponse {
+        samples: decoder.collect(),
+        channels: fmt.num_channels as usize,
+        sample_rate: fmt.sample_rate,
+    })
+}
+
+/// Takes what can be decoded, like the WAV reader: a damaged end only makes the reverb shorter.
+fn read_compressed(path: &Path) -> Result<ImpulseResponse> {
+    let (mut format, track_id, params) = open_symphonia_reader(path)?;
+    // Without this tag, the length of an MP3 is a guess from its first frames. Trimming to it
+    // would cut off the reverb.
+    let mut tracks = format.tracks().iter();
+    let has_exact_length = tracks.any(|track| track.id == track_id && track.delay.is_some());
+    let options = AudioDecoderOptions::default().gapless(has_exact_length);
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(&params, &options)?;
+
+    let mut ir = ImpulseResponse {
+        samples: Vec::new(),
+        channels: 0,
+        sample_rate: 0,
+    };
+    let mut packet_samples: Vec<f32> = Vec::new();
+    let mut skipped_packets = 0;
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            Err(e) if !ir.samples.is_empty() => {
+                log::warn!("[Convolver] {:?} ends early: {}", path, e);
+                break;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            Err(Error::DecodeError(_) | Error::IoError(_)) => {
+                skipped_packets += 1;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let (channels, sample_rate) = (decoded.spec().channels().count(), decoded.spec().rate());
+        if ir.channels == 0 {
+            (ir.channels, ir.sample_rate) = (channels, sample_rate);
+        } else if (ir.channels, ir.sample_rate) != (channels, sample_rate) {
+            // Other data after the sound can look like a packet
+            skipped_packets += 1;
+            continue;
+        }
+        decoded.copy_to_vec_interleaved(&mut packet_samples);
+        ir.samples.extend_from_slice(&packet_samples);
+    }
+    if skipped_packets > 0 {
+        log::warn!(
+            "[Convolver] Skipped {} damaged packets of {:?}",
+            skipped_packets,
+            path
+        );
+    }
+    Ok(ir)
+}
+
 /// A stereo FFT convolver for reverb processing.
 pub struct StereoConvolver {
     convolver_l: FFTConvolver<f32>,
@@ -54,6 +142,9 @@ pub struct StereoConvolver {
     pub is_loaded: bool,
     block_size: usize,
 }
+
+/// A reverb that is ready to use, or the file that can't be used with the reason.
+pub type LoadedReverb = Result<StereoConvolver, (PathBuf, String)>;
 
 impl StereoConvolver {
     pub fn new(block_size: usize) -> Self {
@@ -68,28 +159,9 @@ impl StereoConvolver {
     pub fn from_file(path: &Path, sample_rate: u32, block_size: usize) -> Result<Self> {
         log::info!("[Convolver] Loading IR from {:?}", path);
 
-        let file = File::open(path)
-            .map_err(|e| anyhow!("[Convolver] Failed to open IR {:?}: {}", path, e))?;
-        let mut reader = BufReader::new(file);
-
-        let (fmt, _chunks, data_start, data_size) =
-            parse_wav_metadata(&mut reader, path).map_err(|e| {
-                anyhow!(
-                    "[Convolver] Failed to parse IR metadata for {:?}: {}",
-                    path,
-                    e
-                )
-            })?;
-
-        let decoder = WavSampleReader::new(reader, fmt, data_start, data_size).map_err(|e| {
-            anyhow!(
-                "[Convolver] Failed to create IR reader for {:?}: {}",
-                path,
-                e
-            )
-        })?;
-
-        let mut ir_samples_interleaved: Vec<f32> = decoder.collect();
+        let ir = read_impulse_response(path)
+            .with_context(|| format!("[Convolver] Failed to read IR {:?}", path))?;
+        let mut ir_samples_interleaved = ir.samples;
         if ir_samples_interleaved.is_empty() {
             return Err(anyhow!(
                 "[Convolver] IR file {:?} contains no samples.",
@@ -97,23 +169,23 @@ impl StereoConvolver {
             ));
         }
 
-        if fmt.sample_rate != sample_rate {
+        if ir.sample_rate != sample_rate {
             log::warn!(
                 "[Convolver] IR Rate Mismatch (File: {}, Engine: {}). Resampling...",
-                fmt.sample_rate,
+                ir.sample_rate,
                 sample_rate
             );
             ir_samples_interleaved = resample_interleaved(
                 &ir_samples_interleaved,
-                fmt.num_channels as usize,
-                fmt.sample_rate,
+                ir.channels,
+                ir.sample_rate,
                 sample_rate,
             );
         }
 
         let mut ir_l: Vec<f32> = Vec::new();
         let mut ir_r: Vec<f32> = Vec::new();
-        let ir_channels = fmt.num_channels as usize;
+        let ir_channels = ir.channels;
 
         if ir_channels == 1 {
             ir_l = ir_samples_interleaved;
@@ -185,5 +257,66 @@ impl StereoConvolver {
 
         let _ = self.convolver_l.process(dry_l, wet_l);
         let _ = self.convolver_r.process(dry_r, wet_r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flac_codec::encode::FlacSampleWriter;
+
+    #[test]
+    fn reads_the_same_from_wav_and_flac() {
+        let folder = std::env::temp_dir();
+        let name = format!("rusty-pipes-reverb-{}", std::process::id());
+        let (wav, flac) = (
+            folder.join(format!("{}.wav", name)),
+            folder.join(format!("{}.FLAC", name)),
+        );
+        let samples: Vec<i32> = (0..20_000).map(|i| (i * 7919) % 60_000 - 30_000).collect();
+
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 44_100,
+            bits_per_sample: 24,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&wav, spec).unwrap();
+        samples
+            .iter()
+            .for_each(|s| writer.write_sample(*s).unwrap());
+        writer.finalize().unwrap();
+        let file = File::create(&flac).unwrap();
+        let options = flac_codec::encode::Options::default();
+        let mut writer = FlacSampleWriter::new(file, options, 44_100, 24, 2, None).unwrap();
+        writer.write(&samples).unwrap();
+        writer.finalize().unwrap();
+
+        let (a, b) = (
+            read_impulse_response(&wav).unwrap(),
+            read_impulse_response(&flac).unwrap(),
+        );
+        assert_eq!((a.channels, a.sample_rate), (2, 44_100));
+        assert_eq!((b.channels, b.sample_rate), (2, 44_100));
+        assert_eq!(a.samples.len(), b.samples.len());
+        let pairs = a.samples.iter().zip(&b.samples);
+        assert!(pairs.into_iter().all(|(a, b)| (a - b).abs() < 1e-6));
+        assert!(
+            StereoConvolver::from_file(&flac, 48_000, 256)
+                .unwrap()
+                .is_loaded
+        );
+
+        // A file that was cut off is a bit shorter
+        let bytes = std::fs::read(&flac).unwrap();
+        std::fs::write(&flac, &bytes[..bytes.len() * 3 / 4]).unwrap();
+        let cut = read_impulse_response(&flac).unwrap().samples;
+        assert!(!cut.is_empty() && cut.len() < b.samples.len());
+        assert!(cut == b.samples[..cut.len()]);
+
+        std::fs::write(&flac, "no sound").unwrap();
+        assert!(StereoConvolver::from_file(&flac, 48_000, 256).is_err());
+        std::fs::remove_file(wav).unwrap();
+        std::fs::remove_file(flac).unwrap();
     }
 }

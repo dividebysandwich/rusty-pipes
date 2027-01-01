@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Hangbeállítások"
   reverb_label: "Zengetés (Reverb):"
   no_reverb: "Nincs Zengetés"
+  reverb_empty: "Még nincsenek zengetőfájlok. Tegyél impulzusválaszokat (WAV, FLAC vagy MP3) ebbe a mappába:"
   reverb_mix_label: "Zengetés Mix:"
   master_gain_label: "Fő Erősítés (Gain):"
   gain_keys_hint: "Gombok: +/-"

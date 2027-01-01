@@ -38,6 +38,7 @@ gui:
   audio_settings_heading: "Setări Audio"
   reverb_label: "Reverberație:"
   no_reverb: "Fără Reverb"
+  reverb_empty: "Încă nu există fișiere de reverberație. Pune răspunsuri la impuls (WAV, FLAC sau MP3) în acest dosar:"
   reverb_mix_label: "Mix Reverb:"
   master_gain_label: "Câștig Principal (Gain):"
   gain_keys_hint: "Taste: +/-"
