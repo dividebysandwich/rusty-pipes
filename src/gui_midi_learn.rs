@@ -107,27 +107,34 @@ pub fn draw_midi_learn_modal(
         }
     }
 
+    use crate::gui_theme as theme;
     let window_title = t!(
         "midi_learn.window_title_fmt",
         name = learn_state.target_name
     );
 
+    // Listening states pulse only because something repaints them.
+    if learn_state.learning_slot.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+
     egui::Window::new(window_title)
         .open(&mut is_open)
+        .collapsible(false)
         .resizable(true)
-        .default_width(600.0)
-        .default_height(400.0)
+        .default_width(560.0)
+        .default_height(420.0)
         .show(ctx, |ui| {
-            ui.label(t!("midi_learn.description_1"));
+            let palette = theme::current(ui);
+            ui.label(egui::RichText::new(t!("midi_learn.description_1")).color(palette.text_muted));
+            ui.label(egui::RichText::new(t!("midi_learn.description_2")).color(palette.text_muted));
+            ui.add_space(8.0);
 
             // Clone to avoid borrow conflict
             let target = learn_state.target.clone();
 
             match target {
                 LearnTarget::Stop(idx) => {
-                    ui.label(t!("midi_learn.description_2"));
-                    ui.add_space(10.0);
-
                     // Fetch current map for rendering
                     let control_map = {
                         let state = app_state.lock().unwrap();
@@ -141,7 +148,6 @@ pub fn draw_midi_learn_modal(
                     draw_stop_grid(ui, learn_state, &control_map, app_state.clone(), idx);
                 }
                 LearnTarget::Tremulant(id) => {
-                    ui.add_space(10.0);
                     let control = {
                         let state = app_state.lock().unwrap();
                         state
@@ -154,7 +160,6 @@ pub fn draw_midi_learn_modal(
                     draw_tremulant_row(ui, learn_state, &id, &control, app_state.clone());
                 }
                 LearnTarget::Preset(slot) => {
-                    ui.add_space(10.0);
                     let trigger = {
                         let state = app_state.lock().unwrap();
                         state.midi_control_map.presets.get(&slot).cloned().flatten()
@@ -167,6 +172,85 @@ pub fn draw_midi_learn_modal(
     learn_state.is_open = is_open;
 }
 
+/// Draws the "on" and "off" slots of one row and starts learning when one
+/// is clicked. Returns true when the row's clear button was clicked.
+fn slot_row(
+    ui: &mut egui::Ui,
+    learn_state: &mut MidiLearnState,
+    channel: u8,
+    label: Option<String>,
+    enable: Option<String>,
+    disable: Option<Option<String>>,
+) -> bool {
+    use crate::gui_theme as theme;
+    let learn = t!("midi_learn.btn_learn").to_string();
+    let listening = t!("midi_learn.status_listening").to_string();
+    let mut cleared = false;
+    ui.horizontal(|ui| {
+        if let Some(label) = label {
+            ui.add_sized([90.0, 24.0], egui::Label::new(label).halign(egui::Align::Min));
+        }
+        if theme::learn_slot(
+            ui,
+            enable.as_deref(),
+            learn_state.learning_slot == Some((channel, true)),
+            &learn,
+            &listening,
+            theme::Tone::Sounding,
+        )
+        .clicked()
+        {
+            learn_state.last_interaction = Instant::now();
+            learn_state.learning_slot = Some((channel, true));
+        }
+        let mut has_binding = enable.is_some();
+        if let Some(disable) = disable {
+            has_binding |= disable.is_some();
+            if theme::learn_slot(
+                ui,
+                disable.as_deref(),
+                learn_state.learning_slot == Some((channel, false)),
+                &learn,
+                &listening,
+                theme::Tone::Linking,
+            )
+            .clicked()
+            {
+                learn_state.last_interaction = Instant::now();
+                learn_state.learning_slot = Some((channel, false));
+            }
+        }
+        if has_binding {
+            cleared = theme::icon_button(ui, "✖", &t!("midi_learn.btn_clear")).clicked();
+        }
+    });
+    cleared
+}
+
+fn slot_headers(ui: &mut egui::Ui, with_channel: bool, with_disable: bool) {
+    let palette = crate::gui_theme::current(ui);
+    let header = |ui: &mut egui::Ui, width: f32, text: String| {
+        ui.add_sized(
+            [width, 14.0],
+            egui::Label::new(
+                egui::RichText::new(text.to_uppercase())
+                    .small()
+                    .color(palette.text_muted),
+            )
+            .truncate(),
+        );
+    };
+    ui.horizontal(|ui| {
+        if with_channel {
+            header(ui, 90.0, t!("midi_learn.col_internal_channel").to_string());
+        }
+        header(ui, 170.0, t!("midi_learn.col_enable_event").to_string());
+        if with_disable {
+            header(ui, 170.0, t!("midi_learn.col_disable_event").to_string());
+        }
+    });
+}
+
 fn draw_tremulant_row(
     ui: &mut egui::Ui,
     learn_state: &mut MidiLearnState,
@@ -174,62 +258,20 @@ fn draw_tremulant_row(
     control: &crate::midi_control::StopChannelControl,
     app_state: Arc<Mutex<AppState>>,
 ) {
-    egui::Grid::new("trem_learn_grid")
-        .num_columns(3)
-        .striped(true)
-        .spacing([20.0, 8.0])
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(t!("midi_learn.col_enable_event")).strong());
-            ui.label(egui::RichText::new(t!("midi_learn.col_disable_event")).strong());
-            ui.label(egui::RichText::new(t!("midi_learn.col_actions")).strong());
-            ui.end_row();
-
-            // Enable
-            let enable_txt = if learn_state.learning_slot == Some((0, true)) {
-                t!("midi_learn.status_listening").to_string()
-            } else if let Some(evt) = &control.enable_event {
-                evt.to_string()
-            } else {
-                t!("midi_learn.btn_learn").to_string()
-            };
-            if ui
-                .add(
-                    egui::Button::new(enable_txt)
-                        .selected(learn_state.learning_slot == Some((0, true))),
-                )
-                .clicked()
-            {
-                learn_state.last_interaction = Instant::now();
-                learn_state.learning_slot = Some((0, true));
-            }
-
-            // Disable
-            let disable_txt = if learn_state.learning_slot == Some((0, false)) {
-                t!("midi_learn.status_listening").to_string()
-            } else if let Some(evt) = &control.disable_event {
-                evt.to_string()
-            } else {
-                t!("midi_learn.btn_learn").to_string()
-            };
-            if ui
-                .add(
-                    egui::Button::new(disable_txt)
-                        .selected(learn_state.learning_slot == Some((0, false))),
-                )
-                .clicked()
-            {
-                learn_state.last_interaction = Instant::now();
-                learn_state.learning_slot = Some((0, false));
-            }
-
-            // Clear
-            if ui.button(t!("midi_learn.btn_clear")).clicked() {
-                let mut state = app_state.lock().unwrap();
-                state.midi_control_map.clear_tremulant(trem_id);
-                let _ = state.midi_control_map.save(&state.organ_id);
-            }
-            ui.end_row();
-        });
+    slot_headers(ui, false, true);
+    let cleared = slot_row(
+        ui,
+        learn_state,
+        0,
+        None,
+        control.enable_event.as_ref().map(|e| e.to_string()),
+        Some(control.disable_event.as_ref().map(|e| e.to_string())),
+    );
+    if cleared {
+        let mut state = app_state.lock().unwrap();
+        state.midi_control_map.clear_tremulant(trem_id);
+        let _ = state.midi_control_map.save(&state.organ_id);
+    }
 }
 
 fn draw_preset_row(
@@ -239,40 +281,20 @@ fn draw_preset_row(
     trigger: Option<crate::config::MidiEventSpec>,
     app_state: Arc<Mutex<AppState>>,
 ) {
-    egui::Grid::new("preset_learn_grid")
-        .num_columns(2)
-        .striped(true)
-        .spacing([20.0, 8.0])
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(t!("midi_learn.col_enable_event")).strong());
-            ui.label(egui::RichText::new(t!("midi_learn.col_actions")).strong());
-            ui.end_row();
-
-            // Trigger Button
-            let txt = if learn_state.learning_slot == Some((0, true)) {
-                t!("midi_learn.status_listening").to_string()
-            } else if let Some(evt) = trigger {
-                evt.to_string()
-            } else {
-                t!("midi_learn.btn_learn").to_string()
-            };
-
-            if ui
-                .add(egui::Button::new(txt).selected(learn_state.learning_slot == Some((0, true))))
-                .clicked()
-            {
-                learn_state.last_interaction = Instant::now();
-                learn_state.learning_slot = Some((0, true)); // 0 = dummy internal channel, true = enable
-            }
-
-            // Clear Button
-            if ui.button(t!("midi_learn.btn_clear")).clicked() {
-                let mut state = app_state.lock().unwrap();
-                state.midi_control_map.clear_preset(slot);
-                let _ = state.midi_control_map.save(&state.organ_id);
-            }
-            ui.end_row();
-        });
+    slot_headers(ui, false, false);
+    let cleared = slot_row(
+        ui,
+        learn_state,
+        0, // presets only have a trigger
+        None,
+        trigger.map(|e| e.to_string()),
+        None,
+    );
+    if cleared {
+        let mut state = app_state.lock().unwrap();
+        state.midi_control_map.clear_preset(slot);
+        let _ = state.midi_control_map.save(&state.organ_id);
+    }
 }
 
 fn draw_stop_grid(
@@ -282,73 +304,31 @@ fn draw_stop_grid(
     app_state: Arc<Mutex<AppState>>,
     stop_idx: usize,
 ) {
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        egui::Grid::new("midi_learn_grid")
-            .num_columns(4)
-            .striped(true)
-            .spacing([20.0, 8.0])
-            .show(ui, |ui| {
-                ui.label(egui::RichText::new(t!("midi_learn.col_internal_channel")).strong());
-                ui.label(egui::RichText::new(t!("midi_learn.col_enable_event")).strong());
-                ui.label(egui::RichText::new(t!("midi_learn.col_disable_event")).strong());
-                ui.label(egui::RichText::new(t!("midi_learn.col_actions")).strong());
-                ui.end_row();
-
-                for channel in 0..16u8 {
-                    ui.label(t!("midi_learn.channel_fmt", num = channel + 1));
-
-                    let config = control_map.get(&channel);
-                    let enable_evt = config.and_then(|c| c.enable_event.as_ref());
-                    let disable_evt = config.and_then(|c| c.disable_event.as_ref());
-
-                    // Enable
-                    let enable_btn_text = if learn_state.learning_slot == Some((channel, true)) {
-                        t!("midi_learn.status_listening").to_string()
-                    } else if let Some(evt) = enable_evt {
-                        evt.to_string()
-                    } else {
-                        t!("midi_learn.btn_learn").to_string()
-                    };
-
-                    if ui
-                        .add(
-                            egui::Button::new(enable_btn_text)
-                                .selected(learn_state.learning_slot == Some((channel, true))),
-                        )
-                        .clicked()
-                    {
-                        learn_state.last_interaction = Instant::now();
-                        learn_state.learning_slot = Some((channel, true));
-                    }
-
-                    // Disable
-                    let disable_btn_text = if learn_state.learning_slot == Some((channel, false)) {
-                        t!("midi_learn.status_listening").to_string()
-                    } else if let Some(evt) = disable_evt {
-                        evt.to_string()
-                    } else {
-                        t!("midi_learn.btn_learn").to_string()
-                    };
-
-                    if ui
-                        .add(
-                            egui::Button::new(disable_btn_text)
-                                .selected(learn_state.learning_slot == Some((channel, false))),
-                        )
-                        .clicked()
-                    {
-                        learn_state.last_interaction = Instant::now();
-                        learn_state.learning_slot = Some((channel, false));
-                    }
-
-                    // Clear
-                    if ui.button(t!("midi_learn.btn_clear")).clicked() {
-                        let mut state = app_state.lock().unwrap();
-                        state.midi_control_map.clear_stop(stop_idx, channel);
-                        let _ = state.midi_control_map.save(&state.organ_id);
-                    }
-                    ui.end_row();
+    slot_headers(ui, true, true);
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for channel in 0..16u8 {
+                let config = control_map.get(&channel);
+                let cleared = slot_row(
+                    ui,
+                    learn_state,
+                    channel,
+                    Some(t!("midi_learn.channel_fmt", num = channel + 1).to_string()),
+                    config
+                        .and_then(|c| c.enable_event.as_ref())
+                        .map(|e| e.to_string()),
+                    Some(
+                        config
+                            .and_then(|c| c.disable_event.as_ref())
+                            .map(|e| e.to_string()),
+                    ),
+                );
+                if cleared {
+                    let mut state = app_state.lock().unwrap();
+                    state.midi_control_map.clear_stop(stop_idx, channel);
+                    let _ = state.midi_control_map.save(&state.organ_id);
                 }
-            });
-    });
+            }
+        });
 }

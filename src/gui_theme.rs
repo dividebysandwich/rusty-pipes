@@ -436,3 +436,53 @@ pub fn pipes_mark(ui: &mut egui::Ui, height: f32) {
         );
     }
 }
+
+/// One MIDI-learn slot. Shows "learn" when empty, the bound event as a
+/// tinted chip, or a red "listening" state. Clicking it starts learning.
+pub fn learn_slot(
+    ui: &mut egui::Ui,
+    bound: Option<&str>,
+    listening: bool,
+    learn_text: &str,
+    listening_text: &str,
+    tone: Tone,
+) -> egui::Response {
+    let p = current(ui);
+    let pill_shape = CornerRadius::same(255);
+    let width = 170.0;
+    let button = if listening {
+        egui::Button::new(
+            egui::RichText::new(format!("● {}", listening_text))
+                .strong()
+                .color(p.text_strong),
+        )
+        .fill(blend(p.surface, p.danger, 0.55))
+        .stroke(Stroke::new(1.0, p.danger))
+    } else if let Some(event) = bound {
+        egui::Button::new(egui::RichText::new(event).color(p.text_strong))
+            .fill(blend(p.surface, tone.color(p), 0.3))
+            .stroke(Stroke::new(1.0, blend(p.border, tone.color(p), 0.7)))
+    } else {
+        egui::Button::new(egui::RichText::new(learn_text).color(p.text_muted))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0, p.border))
+    };
+    ui.add_sized(
+        [width, 24.0],
+        button
+            .corner_radius(pill_shape)
+            .wrap_mode(egui::TextWrapMode::Truncate),
+    )
+}
+
+/// A quiet round button for a secondary action in a row (remove, clear).
+pub fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Response {
+    let p = current(ui);
+    ui.add(
+        egui::Button::new(egui::RichText::new(icon).color(p.text_muted))
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(CornerRadius::same(255))
+            .min_size(egui::vec2(24.0, 24.0)),
+    )
+    .on_hover_text(tooltip)
+}

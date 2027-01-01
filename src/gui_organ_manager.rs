@@ -74,94 +74,133 @@ impl OrganManagerUi {
             }
         }
 
+        use crate::gui_theme as theme;
+        let current_id = app_state.lock().unwrap().organ_id.clone();
+        if self.learning_id.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+
         egui::Window::new(t!("organ_manager.title"))
             .open(&mut open)
-            .resize(|r| r.fixed_size([600.0, 400.0]))
+            .collapsible(false)
+            .resizable(true)
+            .default_size([640.0, 440.0])
+            .min_width(420.0)
             .show(ctx, |ui| {
-                ui.label(t!("organ_manager.description"));
-                ui.add_space(10.0);
+                let palette = theme::current(ui);
+                ui.label(
+                    egui::RichText::new(t!("organ_manager.description")).color(palette.text_muted),
+                );
+                ui.add_space(8.0);
 
-                // --- List of Organs ---
                 let mut remove_id = None;
                 let mut clear_id = None;
+                let mut load_path = None;
+                let learn_text = t!("midi_learn.btn_learn").to_string();
+                let listening_text = t!("midi_learn.status_listening").to_string();
 
                 egui::ScrollArea::vertical()
-                    .max_height(300.0)
+                    .auto_shrink([false, false])
+                    .max_height((ui.available_height() - 48.0).max(120.0))
                     .show(ui, |ui| {
-                        egui::Grid::new("organ_list_grid")
-                            .striped(true)
-                            .num_columns(3)
-                            .show(ui, |ui| {
-                                for organ in &self.library.organs {
-                                    ui.label(&organ.name);
-                                    ui.label(
-                                        organ
-                                            .path
-                                            .file_name()
-                                            .unwrap_or_default()
-                                            .to_string_lossy(),
-                                    );
-
-                                    ui.horizontal(|ui| {
-                                        // Load/Switch Button
-                                        if ui.button(t!("organ_manager.load")).clicked() {
-                                            // Trigger Switch
-                                            *exit_action.lock().unwrap() =
-                                                MainLoopAction::ReloadOrgan {
-                                                    file: organ.path.clone(),
-                                                };
-                                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                        }
-
-                                        // Remove Button
-                                        if ui.button("❌").clicked() {
-                                            remove_id = Some(organ.id.clone());
-                                        }
-                                    });
-                                    ui.end_row();
-
-                                    // Row 2: MIDI/SysEx Trigger info
-                                    ui.horizontal(|ui| {
-                                        let trigger_str = organ
-                                            .activation_trigger
-                                            .as_ref()
-                                            .map(|t| t.to_string())
-                                            .unwrap_or_else(|| "-".to_string());
-
-                                        ui.label(format!("Trigger: {}", trigger_str));
-
-                                        if let Some(learning_id) = &self.learning_id {
-                                            if *learning_id == organ.id {
-                                                ui.add(
-                                                    egui::Button::new(t!(
-                                                        "midi_learn.status_listening"
-                                                    ))
-                                                    .fill(egui::Color32::ORANGE),
-                                                );
-                                            } else {
-                                                ui.add_enabled(
-                                                    false,
-                                                    egui::Button::new(t!("midi_learn.btn_learn")),
-                                                );
+                        for organ in &self.library.organs {
+                            let is_current = organ.id == current_id;
+                            theme::card(ui, "", |ui| {
+                                ui.horizontal(|ui| {
+                                    // Actions sit on the right; the name takes the rest.
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if theme::icon_button(ui, "🗑", &t!("web.config_btn_remove_organ")).clicked() {
+                                                remove_id = Some(organ.id.clone());
                                             }
-                                        } else {
-                                            if ui.button(t!("midi_learn.btn_learn")).clicked() {
+                                            if is_current {
+                                                theme::chip(
+                                                    ui,
+                                                    &t!("web.organ_badge_current"),
+                                                    Some(theme::Tone::Sounding),
+                                                );
+                                            } else if theme::pill(
+                                                ui,
+                                                &t!("organ_manager.load"),
+                                                false,
+                                                theme::Tone::Sounding,
+                                            )
+                                            .clicked()
+                                            {
+                                                load_path = Some(organ.path.clone());
+                                            }
+                                            ui.with_layout(
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| {
+                                                    let mut name = egui::RichText::new(&organ.name)
+                                                        .size(16.0)
+                                                        .strong();
+                                                    if is_current {
+                                                        name = name.color(palette.accent_text);
+                                                    }
+                                                    ui.add(egui::Label::new(name).truncate());
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(
+                                                                organ.path.display().to_string(),
+                                                            )
+                                                            .small()
+                                                            .color(palette.text_muted),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                            );
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                // MIDI trigger that switches to this organ.
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("MIDI").small().color(palette.text_muted),
+                                    );
+                                    let trigger =
+                                        organ.activation_trigger.as_ref().map(|t| t.to_string());
+                                    let listening =
+                                        self.learning_id.as_deref() == Some(organ.id.as_str());
+                                    let blocked = self.learning_id.is_some() && !listening;
+                                    ui.add_enabled_ui(!blocked, |ui| {
+                                        if theme::learn_slot(
+                                            ui,
+                                            trigger.as_deref(),
+                                            listening,
+                                            &learn_text,
+                                            &listening_text,
+                                            theme::Tone::Linking,
+                                        )
+                                        .clicked()
+                                        {
+                                            if listening {
+                                                self.learning_id = None;
+                                            } else {
                                                 self.learning_id = Some(organ.id.clone());
                                                 self.last_learn_interaction = Instant::now();
                                             }
                                         }
-
-                                        if organ.activation_trigger.is_some() {
-                                            if ui.button(t!("midi_learn.btn_clear")).clicked() {
-                                                clear_id = Some(organ.id.clone());
-                                            }
-                                        }
                                     });
-                                    ui.end_row();
-                                }
+                                    if trigger.is_some()
+                                        && theme::icon_button(ui, "✖", &t!("midi_learn.btn_clear"))
+                                            .clicked()
+                                    {
+                                        clear_id = Some(organ.id.clone());
+                                    }
+                                });
                             });
+                            ui.add_space(6.0);
+                        }
                     });
 
+                if let Some(path) = load_path {
+                    *exit_action.lock().unwrap() = MainLoopAction::ReloadOrgan { file: path };
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 if let Some(id) = remove_id {
                     self.change_library(|library| library.remove(&id));
                 }
@@ -169,14 +208,19 @@ impl OrganManagerUi {
                     self.change_library(|library| library.set_trigger(&id, None));
                 }
 
-                ui.separator();
-
-                // --- Add New Organ ---
-                if ui.button(t!("organ_manager.add_organ")).clicked() {
+                ui.add_space(6.0);
+                if theme::pill(
+                    ui,
+                    &format!("+  {}", t!("organ_manager.add_organ")),
+                    true,
+                    theme::Tone::Sounding,
+                )
+                .clicked()
+                {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter(
                             "Organ Definitions",
-                            &["organ", "json", "xml", "Organ_Hauptwerk_xml"],
+                            &["organ", "orgue", "json", "xml", "Organ_Hauptwerk_xml"],
                         )
                         .pick_file()
                     {
