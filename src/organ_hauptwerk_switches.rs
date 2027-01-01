@@ -635,6 +635,24 @@ pub(crate) fn build_switch_network(
         }
     }
     shared.truncate(MAX_SHARED_SWITCHES);
+    // A button that is only pressed shows what it did with a lamp
+    let find_lamp = |button: usize| {
+        let lights = |link: &&Link| {
+            let lamp = &organ.switches[link.dest];
+            link.source == button
+                && link.source_on
+                && link.on_activation == LinkAction::Engage
+                && lamp.is_indicator
+                && !lamp.momentary
+                && is_shown(rows[link.dest].1)
+        };
+        links.iter().find(lights).map(|link| link.dest)
+    };
+    let buttons = shared.iter().filter(|&&s| organ.switches[s].momentary);
+    let lamps: Vec<(usize, Option<usize>)> = buttons.map(|&s| (s, find_lamp(s))).collect();
+    for (button, lamp) in lamps {
+        organ.switches[button].lamp = lamp;
+    }
     organ.shared_switches = shared;
 
     // --- Pedals and sliders ---
@@ -902,6 +920,7 @@ mod tests {
         assert!(organ.switches[3].momentary && organ.switches[4].is_indicator);
         // The lists offer the buttons of the main page
         assert_eq!(organ.shared_switches, [3, 6]);
+        assert_eq!(organ.switches[3].lamp, Some(4));
         let pedal = &organ.enclosures[0];
         assert_eq!((pedal.name.as_str(), pedal.control), ("Crescendo", Some(0)));
         assert!(!pedal.is_unlisted && !pedal.is_fixed);
@@ -939,6 +958,14 @@ mod tests {
         assert!(turn(&mut console, 1, true));
         assert!(console.is_stop_drawn(&organ, 0));
         assert!(!turn(&mut console, 0, false));
+
+        // Cancelling turns the knob, and its twin follows
+        turn(&mut console, 0, true);
+        let mut wanted = console.engaged_switches.clone();
+        wanted.remove(&0);
+        console.turn_switches(&organ, &wanted);
+        assert!(!console.engaged_switches.contains(&0) && !console.engaged_switches.contains(&1));
+        console.follow_switches(&organ);
 
         // The combination does what it is programmed to
         turn(&mut console, 3, true);

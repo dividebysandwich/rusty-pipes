@@ -471,11 +471,14 @@ impl ConsoleState {
     /// Turns the switches that the player operates to the given states, one
     /// after the other, so that what they act on follows.
     pub fn turn_switches(&mut self, organ: &Organ, engaged: &BTreeSet<usize>) {
-        for (index, switch) in organ.switches.iter().enumerate() {
-            let on = engaged.contains(&index);
-            if switch.is_operated() && on != self.engaged_switches.contains(&index) {
-                self.set_switch(organ, index, on);
-            }
+        // Only those that are to change, as they can turn others of them
+        let is_wanted = |index: &usize| {
+            let on = engaged.contains(index);
+            organ.switches[*index].is_operated() && on != self.engaged_switches.contains(index)
+        };
+        let wanted: Vec<usize> = (0..organ.switches.len()).filter(is_wanted).collect();
+        for index in wanted {
+            self.set_switch(organ, index, engaged.contains(&index));
         }
     }
 
@@ -1347,7 +1350,10 @@ impl ConsoleState {
                 .map(|&index| ItemView {
                     index,
                     name: organ.switches[index].name.clone(),
-                    active: self.engaged_switches.contains(&index),
+                    active: {
+                        let lamp = organ.switches[index].lamp.unwrap_or(index);
+                        self.engaged_switches.contains(&lamp)
+                    },
                     binding: None,
                 })
                 .collect(),

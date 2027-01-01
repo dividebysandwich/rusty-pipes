@@ -21,6 +21,9 @@ pub struct Switch {
     pub is_driven: bool,
     /// Whether it only shows a state of the console, like a lamp.
     pub is_indicator: bool,
+    /// The switch that shows what a button has turned on, if it isn't the
+    /// button itself.
+    pub lamp: Option<usize>,
 }
 
 impl Switch {
