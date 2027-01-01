@@ -4,6 +4,7 @@ use eframe::egui;
 use rust_i18n::t;
 
 use crate::console_state::{ConsoleAction, ConsoleView, ItemView};
+use crate::gui_theme::{Tone, pill, tab_toggle};
 use crate::midi_control::ConsoleTargetKind;
 
 /// What the user did in the console view during one frame.
@@ -16,19 +17,6 @@ pub struct ConsoleResponse {
 }
 
 const MANUAL_WIDTH: f32 = 230.0;
-
-fn toggle_button(ui: &mut egui::Ui, name: &str, active: bool, fill: egui::Color32) -> egui::Response {
-    let text = if active {
-        egui::RichText::new(name).strong().color(egui::Color32::BLACK)
-    } else {
-        egui::RichText::new(name)
-    };
-    let mut button = egui::Button::new(text).wrap_mode(egui::TextWrapMode::Truncate);
-    if active {
-        button = button.fill(fill);
-    }
-    ui.add_sized([ui.available_width(), 24.0], button)
-}
 
 /// Adds the MIDI-learn context menu (right click) and the binding tooltip
 /// to a console button, and reports whether it was clicked.
@@ -89,14 +77,9 @@ fn group_label(ui: &mut egui::Ui, text: &str) {
 /// returned, and the caller applies it to the application state.
 pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usize) -> ConsoleResponse {
     let mut response = ConsoleResponse::default();
-    let dark = ui.visuals().dark_mode;
-    let stop_on = if dark {
-        egui::Color32::from_rgb(100, 210, 110)
-    } else {
-        egui::Color32::from_rgb(120, 200, 130)
-    };
-    let coupler_on = egui::Color32::from_rgb(240, 170, 40);
-    let set_on = egui::Color32::from_rgb(230, 90, 80);
+    let palette = crate::gui_theme::current(ui);
+    let playing = palette.accent_text;
+    let waiting = palette.danger;
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
@@ -106,7 +89,7 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                 !view.generals.is_empty() || view.manuals.iter().any(|m| !m.divisionals.is_empty());
             ui.horizontal_wrapped(|ui| {
                 for general in &view.generals {
-                    let button = ui.button(label_of(general));
+                    let button = pill(ui, &label_of(general), false, Tone::Sounding);
                     if with_learn_menu(
                         button,
                         general,
@@ -119,18 +102,16 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                     }
                 }
                 if has_combinations {
-                    let label = egui::RichText::new(t!("console.set"));
-                    let mut set = egui::Button::new(label);
-                    if view.capture_armed {
-                        set = set.fill(set_on);
-                    }
-                    if ui.add(set).on_hover_text(t!("console.set_hint")).clicked() {
+                    if pill(ui, &t!("console.set"), view.capture_armed, Tone::Alert)
+                        .on_hover_text(t!("console.set_hint"))
+                        .clicked()
+                    {
                         response.actions.push(ConsoleAction::SetCapture {
                             on: !view.capture_armed,
                         });
                     }
                 }
-                if ui.button(t!("console.cancel")).clicked() {
+                if pill(ui, &t!("console.cancel"), false, Tone::Sounding).clicked() {
                     response.actions.push(ConsoleAction::Cancel);
                 }
                 ui.separator();
@@ -161,7 +142,7 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                     ui.spinner();
                     ui.label(
                         egui::RichText::new(t!("console.learn_waiting", name = learning.name))
-                            .color(set_on)
+                            .color(waiting)
                             .strong(),
                     );
                     if ui.button(t!("console.learn_cancel")).clicked() {
@@ -184,7 +165,7 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 let mut title =
                                     egui::RichText::new(&manual.name).heading().strong();
                                 if !manual.held_keys.is_empty() {
-                                    title = title.color(coupler_on);
+                                    title = title.color(playing);
                                 }
                                 ui.label(title);
 
@@ -224,7 +205,7 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 group_label(ui, &t!("console.stops"));
                                 for stop in &manual.stops {
                                     let button =
-                                        toggle_button(ui, &label_of(stop), stop.active, stop_on);
+                                        tab_toggle(ui, &label_of(stop), stop.active, Tone::Sounding);
                                     if with_learn_menu(
                                         button,
                                         stop,
@@ -239,11 +220,11 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 if !manual.couplers.is_empty() {
                                     group_label(ui, &t!("console.couplers"));
                                     for coupler in &manual.couplers {
-                                        let button = toggle_button(
+                                        let button = tab_toggle(
                                             ui,
                                             &label_of(coupler),
                                             coupler.active,
-                                            coupler_on,
+                                            Tone::Linking,
                                         );
                                         if with_learn_menu(
                                             button,
@@ -260,11 +241,11 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 if !manual.tremulants.is_empty() {
                                     group_label(ui, &t!("console.tremulants"));
                                     for tremulant in &manual.tremulants {
-                                        if toggle_button(
+                                        if tab_toggle(
                                             ui,
                                             &tremulant.name,
                                             tremulant.active,
-                                            coupler_on,
+                                            Tone::Linking,
                                         )
                                         .clicked()
                                         {
@@ -278,7 +259,8 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                     group_label(ui, &t!("console.combinations"));
                                     ui.horizontal_wrapped(|ui| {
                                         for divisional in &manual.divisionals {
-                                            let button = ui.button(label_of(divisional));
+                                            let button =
+                                                pill(ui, &label_of(divisional), false, Tone::Sounding);
                                             if with_learn_menu(
                                                 button,
                                                 divisional,

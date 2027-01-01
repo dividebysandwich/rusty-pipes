@@ -185,6 +185,7 @@ pub fn run_gui_loop(
         Box::new(move |cc| {
             // Extract the Context and send it back to main logic thread
             let _ = gui_ctx_tx.send(cc.egui_ctx.clone());
+            crate::gui_theme::apply(&cc.egui_ctx, cc.egui_ctx.theme() == egui::Theme::Dark);
 
             Ok::<Box<dyn App>, Box<dyn std::error::Error + Send + Sync>>(Box::new(egui_app))
         }),
@@ -519,12 +520,7 @@ impl EguiApp {
         let t = self.stats.start();
 
         // Determine background based on theme
-        let is_dark = ctx.global_style().visuals.dark_mode;
-        let panel_fill = if is_dark {
-            egui::Color32::from_rgb(30, 30, 30) // Dark gray
-        } else {
-            ctx.global_style().visuals.panel_fill // Standard light mode background
-        };
+        let panel_fill = ctx.global_style().visuals.panel_fill;
 
         let panel_frame = egui::Frame {
             fill: panel_fill,
@@ -552,11 +548,18 @@ impl EguiApp {
                     // Mode switch: direct (stops mapped to MIDI channels) or
                     // organ (played through the organ's own console).
                     let mut wanted = organ_mode;
-                    ui.selectable_value(&mut wanted, false, t!("console.mode_direct"));
+                    use crate::gui_theme::{Tone, pill};
+                    if pill(ui, &t!("console.mode_direct"), !organ_mode, Tone::Sounding).clicked() {
+                        wanted = false;
+                    }
                     ui.add_enabled_ui(organ.has_console(), |ui| {
-                        ui.selectable_value(&mut wanted, true, t!("console.mode_organ"))
+                        if pill(ui, &t!("console.mode_organ"), organ_mode, Tone::Sounding)
                             .on_hover_text(t!("console.mode_hint"))
-                            .on_disabled_hover_text(t!("console.unavailable"));
+                            .on_disabled_hover_text(t!("console.unavailable"))
+                            .clicked()
+                        {
+                            wanted = true;
+                        }
                     });
                     if wanted != organ_mode {
                         self.app_state
@@ -610,11 +613,7 @@ impl EguiApp {
                 let theme_icon = if is_dark { "☀" } else { "🌙" };
 
                 if ui.button(theme_icon).clicked() {
-                    if is_dark {
-                        ctx.set_visuals(egui::Visuals::light());
-                    } else {
-                        ctx.set_visuals(egui::Visuals::dark());
-                    }
+                    crate::gui_theme::apply(ctx, !is_dark);
                 }
 
                 ui.separator();
@@ -647,7 +646,7 @@ impl EguiApp {
                         t!("gui.rec_wav_start")
                     };
                     let audio_btn = egui::Button::new(audio_btn_text).fill(if is_rec_audio {
-                        egui::Color32::RED
+                        crate::gui_theme::current(ui).danger
                     } else {
                         default_btn_color
                     });
@@ -671,7 +670,7 @@ impl EguiApp {
                         t!("gui.rec_midi_start")
                     };
                     let midi_btn = egui::Button::new(midi_btn_text).fill(if is_rec_midi {
-                        egui::Color32::RED
+                        crate::gui_theme::current(ui).danger
                     } else {
                         default_btn_color
                     });
@@ -690,7 +689,7 @@ impl EguiApp {
                         ui.add_space(5.0);
                         ui.label(
                             egui::RichText::new(t!("gui.recording_active"))
-                                .color(egui::Color32::RED)
+                                .color(crate::gui_theme::current(ui).danger)
                                 .strong(),
                         );
                     }
@@ -810,7 +809,10 @@ impl EguiApp {
                                             .contains(*trem_id);
 
                                         let button_text = if is_active {
-                                            egui::RichText::new(&trem.name).color(egui::Color32::GREEN)
+                                            // Blue: a tremulant modifies the sound.
+                                            egui::RichText::new(&trem.name)
+                                                .strong()
+                                                .color(crate::gui_theme::current(ui).blue)
                                         } else {
                                             egui::RichText::new(&trem.name)
                                         };
@@ -984,7 +986,7 @@ impl EguiApp {
 
                             // Play / Stop button
                             if is_playing {
-                                if ui.add_sized(ctrl_btn_size, egui::Button::new("⏹").fill(egui::Color32::RED)).on_hover_text(t!("gui.midi_player_stop")).clicked() {
+                                if ui.add_sized(ctrl_btn_size, egui::Button::new("⏹").fill(crate::gui_theme::current(ui).danger)).on_hover_text(t!("gui.midi_player_stop")).clicked() {
                                     let mut state = self.app_state.lock().unwrap();
 
                                     state.midi_file_stop_signal.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1103,7 +1105,7 @@ impl EguiApp {
                         if is_underrun {
                             ui.add_sized(status_btn_size, egui::Button::new(
                             egui::RichText::new(t!("gui.underrun_alert")).color(egui::Color32::WHITE).strong(),
-                            ).fill(egui::Color32::RED));
+                            ).fill(crate::gui_theme::current(ui).danger));
                         } else {
                             // Use the theme's faint background or noninteractive fill
                             let bg = ui.visuals().widgets.noninteractive.bg_fill;
@@ -1118,12 +1120,13 @@ impl EguiApp {
                         // --- CPU Load Bar ---
                         ui.label(t!("gui.cpu_load_fmt", load = format!("{:.1}", cpu_load * 100.0)));
 
+                        let palette = crate::gui_theme::current(ui);
                         let load_color = if cpu_load < 0.5 {
-                            egui::Color32::GREEN
+                            palette.blue
                         } else if cpu_load < 0.9 {
-                            egui::Color32::YELLOW
+                            palette.accent
                         } else {
-                            egui::Color32::RED
+                            palette.danger
                         };
 
                         ui.add(egui::ProgressBar::new(cpu_load).fill(load_color).animate(false));
@@ -1207,12 +1210,9 @@ impl EguiApp {
             return;
         }
 
-        let visuals = ui.visuals().clone();
-        let active_text_color = if visuals.dark_mode {
-            egui::Color32::from_rgb(100, 255, 100) // Bright green for dark mode
-        } else {
-            egui::Color32::from_rgb(0, 120, 0) // Dark forest green for light mode
-        };
+        // Copper marks a stop that sounds on at least one channel.
+        let palette = crate::gui_theme::current(ui);
+        let active_text_color = palette.accent_text;
         let name_font = egui::FontId::new(
             18.0,
             egui::TextStyle::Heading.resolve(ui.style()).family.clone(),
@@ -1281,11 +1281,11 @@ impl EguiApp {
 
                 // --- Stop name (click selects the stop and opens MIDI learn) ---
                 let name_color = if is_selected {
-                    visuals.selection.stroke.color
+                    palette.on_accent
                 } else if is_active {
                     active_text_color
                 } else {
-                    visuals.strong_text_color()
+                    palette.text_strong
                 };
                 let galley = painter.layout_no_wrap(stop.name.clone(), name_font.clone(), name_color);
                 let name_rect = egui::Rect::from_min_size(
@@ -1295,9 +1295,9 @@ impl EguiApp {
                 let name_response =
                     ui.interact(name_rect, grid_id.with(("name", i)), egui::Sense::click());
                 if is_selected {
-                    painter.rect_filled(name_rect, 4.0, visuals.selection.bg_fill);
+                    painter.rect_filled(name_rect, crate::gui_theme::TAB_SHAPE, palette.accent);
                 } else if name_response.hovered() {
-                    painter.rect_filled(name_rect, 4.0, visuals.widgets.hovered.weak_bg_fill);
+                    painter.rect_filled(name_rect, crate::gui_theme::TAB_SHAPE, palette.surface_hover);
                 }
                 painter.galley(
                     egui::pos2(
@@ -1320,11 +1320,10 @@ impl EguiApp {
                     min + egui::vec2(0.0, NAME_HEIGHT + NAME_GAP),
                     egui::vec2(col_width, strip_height),
                 );
-                painter.rect_stroke(
+                painter.rect_filled(
                     strip_rect,
-                    4.0,
-                    visuals.widgets.noninteractive.bg_stroke,
-                    egui::StrokeKind::Inside,
+                    crate::gui_theme::RADIUS_LARGE,
+                    crate::gui_theme::blend(palette.background, palette.surface, 0.35),
                 );
                 let strip_response =
                     ui.interact(strip_rect, grid_id.with(("strip", i)), egui::Sense::click());
@@ -1346,19 +1345,17 @@ impl EguiApp {
                     let is_on = active_channels.contains(&(chan as u8));
                     let hovered = hover_pos.is_some_and(|p| btn_rect.contains(p));
                     let (fill, text_color) = if is_on {
-                        (visuals.selection.bg_fill, visuals.selection.stroke.color)
+                        (
+                            if hovered { palette.accent_hover } else { palette.accent },
+                            palette.on_accent,
+                        )
                     } else if hovered {
-                        (
-                            visuals.widgets.hovered.weak_bg_fill,
-                            visuals.widgets.hovered.text_color(),
-                        )
+                        (palette.surface_hover, palette.text_strong)
                     } else {
-                        (
-                            visuals.widgets.inactive.weak_bg_fill,
-                            visuals.widgets.inactive.text_color(),
-                        )
+                        (palette.surface, palette.text_muted)
                     };
-                    painter.rect_filled(btn_rect, 3.0, fill);
+                    // Pills: fully rounded ends.
+                    painter.rect_filled(btn_rect, BTN_HEIGHT / 2.0, fill);
                     painter.text(
                         btn_rect.center(),
                         egui::Align2::CENTER_CENTER,
@@ -1471,10 +1468,14 @@ impl EguiApp {
                 egui::Rect::from_x_y_ranges(x_start..=(x_start + key_width), keys_area.y_range());
 
             // Draw Background
-            let base_color = if is_black_key {
-                egui::Color32::from_gray(50)
-            } else {
-                egui::Color32::from_gray(100)
+            let palette = crate::gui_theme::current(ui);
+            // Dark keys stay dark and light keys light in both themes.
+            let dark = ui.visuals().dark_mode;
+            let base_color = match (is_black_key, dark) {
+                (true, true) => palette.sunken,
+                (true, false) => palette.text_strong,
+                (false, true) => palette.surface_hover,
+                (false, false) => palette.sunken,
             };
 
             painter.add(egui::Shape::Rect(egui::epaint::RectShape::new(
@@ -1547,7 +1548,7 @@ impl EguiApp {
                     egui::Align2::CENTER_CENTER,
                     note_label,
                     egui::FontId::proportional(10.0),
-                    egui::Color32::from_gray(180), // Softer gray for labels
+                    crate::gui_theme::current(ui).text_muted,
                 );
             }
         }

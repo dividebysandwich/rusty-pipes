@@ -34,7 +34,7 @@ impl App for LoadingApp {
                 ui.label(
                     egui::RichText::new(&self.status_text)
                         .heading()
-                        .color(egui::Color32::WHITE),
+                        .color(crate::gui_theme::current(ui).text_strong),
                 );
                 ui.add_space(10.0);
 
@@ -78,5 +78,8 @@ pub fn run_loading_ui(
 
     let app_name = t!("loading.app_name").to_string();
 
-    eframe::run_native(&app_name, native_options, Box::new(|_cc| Ok(Box::new(app))))
+    eframe::run_native(&app_name, native_options, Box::new(|cc| {
+        crate::gui_theme::apply(&cc.egui_ctx, cc.egui_ctx.theme() == egui::Theme::Dark);
+        Ok(Box::new(app))
+    }))
 }

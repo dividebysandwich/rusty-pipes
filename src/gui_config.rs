@@ -791,7 +791,10 @@ pub fn run_config_ui(
     eframe::run_native(
         &win_title,
         native_options,
-        Box::new(|_cc| Ok(Box::new(app))),
+        Box::new(|cc| {
+            crate::gui_theme::apply(&cc.egui_ctx, cc.egui_ctx.theme() == egui::Theme::Dark);
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("Eframe error: {}", e))?;
 

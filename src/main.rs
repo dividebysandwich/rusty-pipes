@@ -35,6 +35,7 @@ mod gui_filepicker;
 mod gui_midi;
 mod gui_midi_learn;
 mod gui_organ_manager;
+mod gui_theme;
 mod input;
 mod loading_ui;
 mod midi;
