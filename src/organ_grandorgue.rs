@@ -13,6 +13,7 @@ use crate::organ::{
     Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop, StopRankLink, Tremulant,
     WindchestGroup, plan_perspectives,
 };
+use crate::organ_grandorgue_panels::{ConsoleRefs, ManualRefs, build_panels};
 use crate::wav_converter;
 
 trait NonEmpty: Sized {
@@ -278,6 +279,40 @@ fn stays_inside(relative_path: &Path) -> bool {
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
+/// Unpacks the image files of an archive next to its samples, keeping
+/// their folders. Files that are already there are left alone.
+fn extract_images(archive: &mut zip::ZipArchive<fs::File>, destination: &Path) {
+    const EXTENSIONS: [&str; 6] = ["png", "bmp", "jpg", "jpeg", "ico", "gif"];
+    for index in 0..archive.len() {
+        let Ok(mut file) = archive.by_index(index) else {
+            continue;
+        };
+        let Some(relative) = file.enclosed_name() else {
+            continue;
+        };
+        let is_image = relative
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)));
+        if !is_image || !file.is_file() || !stays_inside(&relative) {
+            continue;
+        }
+        let target = destination.join(&relative);
+        if target.exists() {
+            continue;
+        }
+        let written = target
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|_| fs::File::create(&target))
+            .and_then(|mut out| std::io::copy(&mut file, &mut out));
+        if let Err(e) = written {
+            log::warn!("Could not extract image {:?}: {}", relative, e);
+            let _ = fs::remove_file(&target);
+        }
+    }
+}
+
 /// Zip Loader: Extracts definition, finds samples, extracts samples, then loads.
 pub fn load_grandorgue_zip(
     zip_path: &Path,
@@ -326,6 +361,9 @@ pub fn load_grandorgue_zip(
         // Use helper to resolve content (handles if the inner .organ file is itself a zip)
         resolve_definition_content(buffer)?
     };
+
+    // The pictures of the console are read straight from disk later on.
+    extract_images(&mut archive, &extracted_source_path);
 
     // Prepare Closure
     // We clone the path so the closure owns its own copy, allowing the original to be moved later.
@@ -1131,11 +1169,11 @@ where
     Ok(organ)
 }
 
-type Props = HashMap<String, Option<String>>;
-type Ini = HashMap<String, Props>;
+pub(crate) type Props = HashMap<String, Option<String>>;
+pub(crate) type Ini = HashMap<String, Props>;
 
 /// Reads a property, tolerating the lower-cased keys some INI parsers emit.
-fn prop(props: &Props, key: &str) -> Option<String> {
+pub(crate) fn prop(props: &Props, key: &str) -> Option<String> {
     props
         .get(key)
         .or_else(|| props.get(&key.to_lowercase()))
@@ -1150,11 +1188,11 @@ fn prop_num<T: std::str::FromStr>(props: &Props, key: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
-fn prop_flag(props: &Props, key: &str) -> bool {
+pub(crate) fn prop_flag(props: &Props, key: &str) -> bool {
     prop(props, key).is_some_and(|v| v.eq_ignore_ascii_case("Y"))
 }
 
-fn section<'a>(conf: &'a Ini, name: &str) -> Option<&'a Props> {
+pub(crate) fn section<'a>(conf: &'a Ini, name: &str) -> Option<&'a Props> {
     conf.get(name).or_else(|| conf.get(&name.to_lowercase()))
 }
 
@@ -1631,6 +1669,24 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
         }
     }
     organ.combinations = combinations;
+
+    // --- Panels of the graphical console ---
+    let refs = ConsoleRefs {
+        manuals: manual_lists
+            .iter()
+            .zip(&organ.manuals)
+            .map(|(lists, manual)| ManualRefs {
+                number: lists.number,
+                stops: lists.stops.clone(),
+                couplers: lists.couplers.clone(),
+                divisionals: lists.divisionals.clone(),
+                first_midi: lists.first_midi,
+                key_count: manual.key_count as i32,
+            })
+            .collect(),
+        switch_users: switch_users.clone(),
+    };
+    organ.console_graphics = build_panels(conf, organ, &refs);
 }
 
 fn windchest<'a>(organ: &'a Organ, id: &str) -> Option<&'a WindchestGroup> {
@@ -1815,6 +1871,37 @@ Pipe001=samples\p1.wav
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    #[test]
+    fn images_of_an_archive_are_unpacked_next_to_the_samples() {
+        use std::io::Write;
+        let dir = crate::test_support::TempDir::new("go-zip");
+        let zip_path = dir.path().join("organ.orgue");
+        let mut writer = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, content) in [
+            ("Images/Console/Back.PNG", "picture"),
+            ("Images/stop.bmp", "bitmap"),
+            ("Pedal/036-C.wav", "sample"),
+            ("organ.organ", "definition"),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(content.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let out = dir.path().join("out");
+        fs::create_dir_all(out.join("Images")).unwrap();
+        // A file that is already there is kept as it is.
+        fs::write(out.join("Images/stop.bmp"), "kept").unwrap();
+        let mut archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
+        extract_images(&mut archive, &out);
+
+        assert_eq!(fs::read_to_string(out.join("Images/Console/Back.PNG")).unwrap(), "picture");
+        assert_eq!(fs::read_to_string(out.join("Images/stop.bmp")).unwrap(), "kept");
+        assert!(!out.join("Pedal").exists());
+        assert!(!out.join("organ.organ").exists());
+    }
 
     #[test]
     fn archives_only_write_into_their_folder() {

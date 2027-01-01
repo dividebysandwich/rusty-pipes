@@ -16,6 +16,7 @@ use crate::organ::{
     Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop,
     StopRankLink, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
 };
+use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
 use crate::wav_converter;
 
 // XML Helper Definitions
@@ -334,7 +335,7 @@ fn read_element_raw<R: BufRead>(
     }
 }
 
-type Fields = HashMap<String, String>;
+pub(crate) type Fields = HashMap<String, String>;
 
 /// Object lists that describe the console. They are read as plain field
 /// maps, since only a few of their many fields are needed.
@@ -349,6 +350,19 @@ const CONSOLE_OBJECT_TYPES: &[&str] = &[
     "Combination",
     "CombinationElement",
     "SwitchLinkage",
+    // The graphical console
+    "Switch",
+    "DisplayPage",
+    "ImageSet",
+    "ImageSetElement",
+    "ImageSetInstance",
+    "KeyImageSet",
+    "KeyboardKey",
+    "ContinuousControl",
+    "ContinuousControlImageSetStage",
+    "ContinuousControlLinkage",
+    "TextInstance",
+    "TextStyle",
 ];
 
 /// Collects the non-empty child elements of a captured element as text.
@@ -400,11 +414,11 @@ fn parse_fields(raw: &str) -> Fields {
     fields
 }
 
-fn field<'a>(fields: &'a Fields, name: &str) -> Option<&'a str> {
+pub(crate) fn field<'a>(fields: &'a Fields, name: &str) -> Option<&'a str> {
     fields.get(name).map(|s| s.as_str())
 }
 
-fn field_num<T: std::str::FromStr>(fields: &Fields, name: &str) -> Option<T> {
+pub(crate) fn field_num<T: std::str::FromStr>(fields: &Fields, name: &str) -> Option<T> {
     field(fields, name)?.parse().ok()
 }
 
@@ -481,7 +495,7 @@ fn sibling_links(
     links
 }
 
-fn numeric(id: &str) -> u32 {
+pub(crate) fn numeric(id: &str) -> u32 {
     id.parse().unwrap_or(u32::MAX)
 }
 
@@ -881,6 +895,18 @@ fn build_console(
             });
         }
     }
+
+    // --- Display pages of the graphical console ---
+    let refs = DisplayRefs {
+        extras,
+        switch_element: &switch_element,
+        manual_index: &manual_index,
+        enclosure_index: enclosure_index
+            .iter()
+            .map(|(id, index)| (id.to_string(), *index))
+            .collect(),
+    };
+    organ.console_graphics = build_display(organ, &refs);
 }
 
 /// Loads and parses a Hauptwerk (.Organ_Hauptwerk_xml) file.
@@ -1089,6 +1115,11 @@ fn load_hauptwerk_with_cache(
                                     organ_defined_name = g.name;
                                 }
                             }
+                            // Screen size and special objects of the console
+                            extras
+                                .entry("_General".to_string())
+                                .or_default()
+                                .push(parse_fields(&raw));
                         }
                     }
                     b"o" => {

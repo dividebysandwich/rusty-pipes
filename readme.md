@@ -51,6 +51,7 @@ Cesar Franck - Chorale No. 3 - Friesach organ: [[FLAC](https://playspoon.com/fil
 * REST API for remote control and physical organ consoles
 * Web UI for desktop, tablet and phone
 * Organ mode: play the organ through the manuals, stops, couplers, swell boxes and combinations of its definition
+* Graphical console: the organ's own console as its sample set draws it, in the main window or in a window of its own
 * Perspective mixer for sample sets recorded from several positions
 
 ## Direct mode and organ mode
@@ -70,7 +71,26 @@ Rusty Pipes can be played in two ways. Organ mode is the default whenever the or
 * Stops, couplers and combinations can be bound to MIDI events (MIDI learn): right-click them in the desktop UI, long-press them in the web UI, or press Shift+Tab on them in the terminal UI. A stop or coupler with only an "on" event is toggled by it, which suits a single piston.
 * The F1-F12 presets also remember the organ-mode registration.
 
-Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do. The organ's graphical console is not shown yet.
+Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do.
+
+### Graphical console
+
+Most sample sets come with pictures of their console: the stop jambs, the keyboards, the swell pedals. In organ mode the desktop UI can show them. Choose with the "View" selector at the top of the window:
+
+* **Controls** shows the stops and couplers as lists per manual.
+* **Console** shows the graphical console in place of the lists.
+* **Two windows** keeps the lists in the main window and opens the graphical console in a window of its own, for example on a second (touch) screen. Closing that window returns to "Controls".
+
+The choice is remembered per organ. A sample set's panels (for example "Console", "Left Jamb", "Right Jamb") appear as tabs above the picture, and the picture is scaled to fit the window.
+
+On the console, click a stop, coupler, tremulant or piston to operate it. Click a key to play it, and slide over the keys while holding the mouse button to play them one after the other. Drag a swell pedal up or down, or turn the mouse wheel over it. Right-click a stop, coupler or combination to bind a MIDI event to it. Hovering over a control shows its name.
+
+Both GrandOrgue and Hauptwerk sets are supported:
+
+* GrandOrgue: all panels, in the old and the new panel format. Elements without images of their own, which GrandOrgue draws with its built-in artwork, are placed by the same layout rules and drawn as plain knobs, pistons and keys.
+* Hauptwerk (uncompacted definitions of version 4 and later): all display pages. Controls that belong to logic Rusty Pipes does not model, such as programmable free combinations, a crescendo wheel or voicing pages, are shown but cannot be operated.
+
+The terminal and web UIs show organ mode as lists only.
 
 ### Perspectives
 
@@ -78,7 +98,8 @@ Some sample sets contain the same pipes recorded from several positions (for exa
 
 ## Missing features / Limitations / Known Issues
 
-* The organ's graphical console is not displayed
+* The graphical console is shown by the desktop UI only, not by the terminal and web UIs
+* On graphical consoles, setter functions other than Set and general cancel (sequencer, crescendo, transposer) are shown but do nothing
 * Swell boxes change volume only, they do not filter the sound
 * In Hauptwerk sets only the common console objects are used, not the full switch logic
 * Does not work as a plugin in DAWs

@@ -13,6 +13,7 @@ use crate::wav::read_sample_info;
 use crate::wav_converter;
 use crate::wav_converter::SampleMetadata;
 
+use crate::console_graphics::ConsoleGraphics;
 use crate::organ_flac::{self, FlacSample};
 use crate::organ_grandorgue;
 use crate::organ_hauptwerk;
@@ -37,6 +38,8 @@ pub struct Organ {
     pub enclosures: Vec<Enclosure>,
     pub perspectives: Vec<Perspective>,
     pub combinations: Vec<Combination>,
+    /// The console as the definition draws it, if it describes one.
+    pub console_graphics: Option<ConsoleGraphics>,
 }
 
 /// Represents a single stop (a button on the TUI).

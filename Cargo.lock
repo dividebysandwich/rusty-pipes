@@ -3037,6 +3037,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -5449,6 +5451,7 @@ dependencies = [
  "futures-util",
  "hotpath",
  "hound",
+ "image",
  "ini",
  "local-ip-address",
  "log",

@@ -84,6 +84,10 @@ pub struct LearnView {
 pub struct ConsoleSettings {
     /// Organ mode is the default; direct mode is what the user switches to.
     pub organ_mode: bool,
+    /// Show the console as the definition draws it instead of as lists.
+    pub graphical: bool,
+    /// Show the graphical console in a window of its own.
+    pub separate_window: bool,
     /// Manual id -> MIDI channel (0-15).
     pub manual_channels: HashMap<String, u8>,
     /// Names of the perspectives to load; empty means the default one.
@@ -110,6 +114,8 @@ impl Default for ConsoleSettings {
     fn default() -> Self {
         Self {
             organ_mode: true,
+            graphical: false,
+            separate_window: false,
             manual_channels: HashMap::new(),
             perspectives_enabled: Vec::new(),
             perspective_levels: HashMap::new(),

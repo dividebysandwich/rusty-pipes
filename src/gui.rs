@@ -14,6 +14,7 @@ use crate::{
     app::MainLoopAction,
     app::{AppMessage, TuiMessage},
     app_state::{AppState, Preset},
+    gui_console_graphic::GraphicalConsole,
     config::MidiEventSpec, // Import the new Enum
     gui_midi_learn::{LearnTarget, MidiLearnState, draw_midi_learn_modal},
     gui_organ_manager::OrganManagerUi,
@@ -103,6 +104,8 @@ pub struct EguiApp {
     reverb_files: Vec<(String, PathBuf)>,
     selected_reverb_index: Option<usize>,
     midi_learn_state: MidiLearnState,
+    /// The organ's own console, drawn from its definition.
+    console_graphic: GraphicalConsole,
 
     // Organ Manager
     organ_manager: OrganManagerUi,
@@ -119,6 +122,60 @@ pub fn renderer_from_env() -> eframe::Renderer {
         Ok("wgpu") => eframe::Renderer::Wgpu,
         _ => eframe::Renderer::default(),
     }
+}
+
+/// Plays notes and shifts octaves from the computer keyboard of the window
+/// `ctx` is currently drawing.
+fn handle_music_keys(
+    ctx: &egui::Context,
+    app_state: &Arc<Mutex<AppState>>,
+    audio_tx: &Sender<AppMessage>,
+) {
+    // Only copy what is needed out of the input state; cloning the
+    // whole `InputState` every frame is surprisingly expensive.
+    let key_events: Vec<egui::Event> = ctx.input(|i| {
+        i.events
+            .iter()
+            .filter(|e| matches!(e, egui::Event::Key { .. }))
+            .cloned()
+            .collect()
+    });
+    for event in &key_events {
+        let egui::Event::Key {
+            key,
+            pressed,
+            repeat,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        if *repeat {
+            continue; // Ignore key repeats for music
+        }
+        let mut state = app_state.lock().unwrap();
+        match state.keyboard_layout.map_egui(*key) {
+            MusicCommand::OctaveUp if *pressed => state.octave_offset += 1,
+            MusicCommand::OctaveDown if *pressed => state.octave_offset -= 1,
+            MusicCommand::PlayNote(semitone) => {
+                let note = state.get_keyboard_midi_note(semitone);
+                let velocity = if *pressed { 100 } else { 0 };
+                state.handle_keyboard_note(note, velocity, audio_tx);
+            }
+            _ => {} // Ignore None or non-music keys
+        }
+    }
+}
+
+/// How organ mode is shown on the desktop.
+#[derive(Clone, Copy, PartialEq)]
+enum ConsolePresentation {
+    /// Lists of stops and couplers per manual.
+    Controls,
+    /// The graphical console in place of the lists.
+    Graphical,
+    /// The lists here and the graphical console in a window of its own.
+    TwoWindows,
 }
 
 /// Runs the main GUI loop.
@@ -164,6 +221,7 @@ pub fn run_gui_loop(
         reverb_files,
         selected_reverb_index,
         midi_learn_state: MidiLearnState::default(),
+        console_graphic: GraphicalConsole::default(),
         organ_manager: OrganManagerUi::new(),
         exit_action: exit_action.clone(),
         gui_is_running,
@@ -230,57 +288,11 @@ impl App for EguiApp {
         }
 
         if !self.show_preset_save_modal {
-            // Only copy what is needed out of the input state; cloning the
-            // whole `InputState` every frame is surprisingly expensive.
-            let (key_events, shift) = ctx.input(|i| {
-                let keys: Vec<egui::Event> = i
-                    .events
-                    .iter()
-                    .filter(|e| matches!(e, egui::Event::Key { .. }))
-                    .cloned()
-                    .collect();
-                (keys, i.modifiers.shift)
-            });
+            let shift = ctx.input(|i| i.modifiers.shift);
             let key_pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
 
             // --- Keyboard Music Input---
-            for event in &key_events {
-                if let egui::Event::Key {
-                    key,
-                    pressed,
-                    repeat,
-                    ..
-                } = event
-                {
-                    if *repeat {
-                        continue;
-                    } // Ignore key repeats for music
-
-                    // Map the key
-                    let command = {
-                        let state = self.app_state.lock().unwrap();
-                        state.keyboard_layout.map_egui(*key)
-                    };
-
-                    // Execute
-                    match command {
-                        MusicCommand::OctaveUp if *pressed => {
-                            self.app_state.lock().unwrap().octave_offset += 1;
-                        }
-                        MusicCommand::OctaveDown if *pressed => {
-                            self.app_state.lock().unwrap().octave_offset -= 1;
-                        }
-                        MusicCommand::PlayNote(semitone) => {
-                            let mut state = self.app_state.lock().unwrap();
-                            let note = state.get_keyboard_midi_note(semitone);
-                            let velocity = if *pressed { 100 } else { 0 };
-
-                            state.handle_keyboard_note(note, velocity, &self.audio_tx);
-                        }
-                        _ => {} // Ignore None or non-music keys
-                    }
-                }
-            }
+            handle_music_keys(ctx, &self.app_state, &self.audio_tx);
 
             // --- Function Keys ---
 
@@ -499,6 +511,96 @@ impl App for EguiApp {
 // --- UI Drawing Implementations ---
 
 impl EguiApp {
+    /// The presentation of organ mode that applies right now.
+    fn console_presentation(&self, organ: &Organ) -> ConsolePresentation {
+        let state = self.app_state.lock().unwrap();
+        let available = state.organ_mode && organ.has_console() && organ.console_graphics.is_some();
+        match (available && state.console_graphical, state.console_window) {
+            (false, _) => ConsolePresentation::Controls,
+            (true, false) => ConsolePresentation::Graphical,
+            (true, true) => ConsolePresentation::TwoWindows,
+        }
+    }
+
+    fn set_console_presentation(&self, presentation: ConsolePresentation) {
+        self.app_state.lock().unwrap().set_console_presentation(
+            presentation != ConsolePresentation::Controls,
+            presentation == ConsolePresentation::TwoWindows,
+        );
+    }
+
+    /// Draws the graphical console into `ui` and applies what the user did
+    /// on it. Used by the main window and by the console window.
+    fn draw_graphical_console(
+        console: &mut GraphicalConsole,
+        ui: &mut egui::Ui,
+        organ: &Organ,
+        app_state: &Arc<Mutex<AppState>>,
+        audio_tx: &Sender<AppMessage>,
+    ) {
+        let Some(graphics) = &organ.console_graphics else {
+            return;
+        };
+        let panel_state = app_state.lock().unwrap().panel_state();
+        let response = console.show(ui, graphics, &panel_state);
+        if response.actions.is_empty() && response.keys.is_empty() {
+            return;
+        }
+        let mut state = app_state.lock().unwrap();
+        for action in response.actions {
+            state.console_action(action, audio_tx);
+        }
+        for (manual, note, down) in response.keys {
+            state.play_manual_key(manual, note, if down { 100 } else { 0 }, audio_tx);
+        }
+    }
+
+    /// Shows the graphical console in a window of its own, next to the
+    /// main window.
+    fn draw_console_window(&mut self, ctx: &egui::Context, organ: &Organ) {
+        let Some(graphics) = &organ.console_graphics else {
+            return;
+        };
+        // Start at the size of the default panel, but not larger than a
+        // common screen.
+        let size = graphics
+            .panels
+            .get(graphics.default_panel)
+            .map(|p| egui::vec2(p.width as f32, p.height as f32))
+            .unwrap_or(egui::vec2(1024.0, 640.0));
+        let fit = (1280.0 / size.x).min(760.0 / size.y).min(1.0);
+        let builder = egui::ViewportBuilder::default()
+            .with_title(t!("console.window_title", name = organ.name))
+            .with_inner_size([size.x * fit, size.y * fit + 40.0])
+            .with_min_inner_size([320.0, 240.0]);
+
+        let console = &mut self.console_graphic;
+        let app_state = &self.app_state;
+        let audio_tx = &self.audio_tx;
+        let closed = ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("console_window"),
+            builder,
+            |ui, _class| {
+                let ctx = ui.ctx().clone();
+                // The computer keyboard plays in this window as well.
+                handle_music_keys(&ctx, app_state, audio_tx);
+                let frame = egui::Frame {
+                    fill: ctx.global_style().visuals.panel_fill,
+                    inner_margin: egui::Margin::same(6),
+                    ..Default::default()
+                };
+                egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                    Self::draw_graphical_console(console, ui, organ, app_state, audio_tx);
+                });
+                ctx.input(|i| i.viewport().close_requested())
+            },
+        );
+        if closed {
+            // Closing the console window goes back to the plain controls.
+            self.set_console_presentation(ConsolePresentation::Controls);
+        }
+    }
+
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn draw_main_app_ui(
         &mut self,
@@ -510,13 +612,17 @@ impl EguiApp {
         presets: &[std::option::Option<Preset>; 12],
     ) {
         let ctx = &root_ui.ctx().clone();
+        let presentation = self.console_presentation(&organ);
         self.draw_footer(root_ui);
-        let t = self.stats.start();
-        self.draw_preset_panel(root_ui, presets, organ.clone());
-        self.stats.section(1, t);
-        let t = self.stats.start();
-        self.draw_log_and_midi_indicator_panel(root_ui, midi_log, active_notes);
-        self.stats.section(2, t);
+        // The console in place of the controls gets the whole window.
+        if presentation != ConsolePresentation::Graphical {
+            let t = self.stats.start();
+            self.draw_preset_panel(root_ui, presets, organ.clone());
+            self.stats.section(1, t);
+            let t = self.stats.start();
+            self.draw_log_and_midi_indicator_panel(root_ui, midi_log, active_notes);
+            self.stats.section(2, t);
+        }
         let t = self.stats.start();
 
         // Determine background based on theme
@@ -535,14 +641,17 @@ impl EguiApp {
                 let (organ_mode, console_view, keyboard_manual) = {
                     let state = self.app_state.lock().unwrap();
                     let has_console = organ.has_console();
+                    let lists = has_console
+                        && state.organ_mode
+                        && presentation != ConsolePresentation::Graphical;
                     (
                         state.organ_mode,
-                        (has_console && state.organ_mode).then(|| state.console_view()),
+                        lists.then(|| state.console_view()),
                         state.keyboard_manual,
                     )
                 };
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.heading(egui::RichText::new(organ.name.clone()).heading().strong());
                     ui.add_space(16.0);
                     // Mode switch: direct (stops mapped to MIDI channels) or
@@ -567,8 +676,48 @@ impl EguiApp {
                             .unwrap()
                             .set_organ_mode(wanted, &self.audio_tx);
                     }
+
+                    // How organ mode is shown, if the organ draws its console.
+                    if organ_mode && organ.has_console() && organ.console_graphics.is_some() {
+                        ui.add_space(16.0);
+                        ui.label(t!("console.view_label"));
+                        let choices = [
+                            (ConsolePresentation::Controls, t!("console.view_controls"), None),
+                            (
+                                ConsolePresentation::Graphical,
+                                t!("console.view_console"),
+                                Some(t!("console.view_console_hint")),
+                            ),
+                            (
+                                ConsolePresentation::TwoWindows,
+                                t!("console.view_both"),
+                                Some(t!("console.view_both_hint")),
+                            ),
+                        ];
+                        for (choice, label, hint) in choices {
+                            let mut button =
+                                pill(ui, &label, presentation == choice, Tone::Linking);
+                            if let Some(hint) = hint {
+                                button = button.on_hover_text(hint);
+                            }
+                            if button.clicked() && presentation != choice {
+                                self.set_console_presentation(choice);
+                            }
+                        }
+                    }
                 });
                 ui.separator();
+
+                if presentation == ConsolePresentation::Graphical {
+                    Self::draw_graphical_console(
+                        &mut self.console_graphic,
+                        ui,
+                        &organ,
+                        &self.app_state,
+                        &self.audio_tx,
+                    );
+                    return;
+                }
 
                 if let Some(view) = console_view {
                     let response = crate::gui_console::draw_console(ui, &view, keyboard_manual);
@@ -601,6 +750,10 @@ impl EguiApp {
                     });
             });
         self.stats.section(3, t);
+
+        if presentation == ConsolePresentation::TwoWindows {
+            self.draw_console_window(ctx, &organ);
+        }
     }
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]

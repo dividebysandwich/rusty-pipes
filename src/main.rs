@@ -27,10 +27,12 @@ mod audio_recorder;
 #[cfg(test)]
 mod audio_tests;
 mod config;
+mod console_graphics;
 mod console_state;
 mod gui;
 mod gui_config;
 mod gui_console;
+mod gui_console_graphic;
 mod gui_filepicker;
 mod gui_midi;
 mod gui_midi_learn;
@@ -45,7 +47,9 @@ mod midi_recorder;
 mod organ;
 mod organ_flac;
 mod organ_grandorgue;
+mod organ_grandorgue_panels;
 mod organ_hauptwerk;
+mod organ_hauptwerk_display;
 mod organ_library;
 mod organ_state;
 #[cfg(test)]

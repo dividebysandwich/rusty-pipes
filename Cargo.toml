@@ -54,6 +54,7 @@ bytemuck = "1.25.0"
 zip = "9.10"
 flate2 = "1.1.9"
 local-ip-address = "0.6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "ico"] }
 
 [features]
 hotpath = ["dep:hotpath", "hotpath/hotpath"]

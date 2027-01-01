@@ -6,6 +6,7 @@ use crate::{
     midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
     midi_recorder::MidiRecorder,
     organ::Organ,
+    console_graphics::PanelState,
     console_state::{
         ConsoleAction, ConsoleSettings, ConsoleState, ConsoleView, LearnView, Registration,
         SavedRegistration,
@@ -149,6 +150,10 @@ pub struct AppState {
     /// True when the organ is played through its own manuals (organ mode)
     /// instead of mapping stops to MIDI channels (direct mode).
     pub organ_mode: bool,
+    /// Organ mode shows the graphical console instead of the lists.
+    pub console_graphical: bool,
+    /// The graphical console has a window of its own.
+    pub console_window: bool,
     /// Console state used in organ mode.
     pub console: ConsoleState,
     /// Where the console settings of this organ are kept (None: not saved).
@@ -295,6 +300,8 @@ impl AppState {
             web_learn_session: None,
             ws_broadcaster: None,
             organ_mode,
+            console_graphical: console_settings.graphical,
+            console_window: console_settings.separate_window,
             console,
             console_settings_path: Some(console_settings_path),
             keyboard_manual,
@@ -552,6 +559,8 @@ impl AppState {
         state.console_settings_path = None;
         state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
         state.organ_mode = false;
+        state.console_graphical = false;
+        state.console_window = false;
         state
     }
 
@@ -637,6 +646,59 @@ impl AppState {
                 name: l.name.clone(),
             });
         view
+    }
+
+    /// Chooses how organ mode is shown on the desktop: as lists or as the
+    /// graphical console, and whether that has a window of its own.
+    pub fn set_console_presentation(&mut self, graphical: bool, separate_window: bool) {
+        if (graphical, separate_window) != (self.console_graphical, self.console_window) {
+            self.console_graphical = graphical;
+            self.console_window = separate_window;
+            self.save_console_settings();
+        }
+    }
+
+    /// What the graphical console needs to draw the state of its controls.
+    pub fn panel_state(&self) -> PanelState {
+        PanelState {
+            stops: self.console.engaged_stops.clone(),
+            couplers: self.console.engaged_couplers.clone(),
+            tremulants: self.active_tremulants.clone(),
+            capture_armed: self.console.capture_armed,
+            held: (0..self.organ.manuals.len())
+                .map(|manual| self.console.held_keys(manual).collect())
+                .collect(),
+            enclosures: self.console.enclosure_positions.clone(),
+            learning: self
+                .console_learn
+                .as_ref()
+                .filter(|l| l.started.elapsed() < CONSOLE_LEARN_TIMEOUT)
+                .map(|l| l.name.clone()),
+        }
+    }
+
+    /// Presses (velocity > 0) or releases a key of a manual, as the computer
+    /// keyboard and the keys of the graphical console do.
+    pub fn play_manual_key(
+        &mut self,
+        manual: usize,
+        note: u8,
+        velocity: u8,
+        audio_tx: &Sender<AppMessage>,
+    ) {
+        if manual >= self.organ.manuals.len() {
+            return;
+        }
+        let channel = self.console.manual_channels.get(manual).copied().flatten().unwrap_or(0);
+        let now = Instant::now();
+        if velocity > 0 {
+            self.console.key_down(manual, note, velocity);
+            self.handle_tui_note_on(note, channel, now);
+        } else {
+            self.console.key_up(manual, note);
+            self.handle_tui_note_off(note, channel, now);
+        }
+        self.sync_console(audio_tx);
     }
 
     /// Applies one console action (from any UI, the web API or MIDI).
@@ -886,6 +948,8 @@ impl AppState {
         };
         let mut settings = ConsoleSettings {
             organ_mode: self.organ_mode,
+            graphical: self.console_graphical,
+            separate_window: self.console_window,
             ..Default::default()
         };
         self.console.store(&self.organ, &mut settings);
@@ -1253,17 +1317,7 @@ impl AppState {
     pub fn handle_keyboard_note(&mut self, note: u8, velocity: u8, audio_tx: &Sender<AppMessage>) {
         if self.organ_mode {
             // The computer keyboard plays the selected manual.
-            let manual = self.keyboard_manual;
-            let channel = self.console.manual_channels.get(manual).copied().flatten().unwrap_or(0);
-            let now = Instant::now();
-            if velocity > 0 {
-                self.console.key_down(manual, note, velocity);
-                self.handle_tui_note_on(note, channel, now);
-            } else {
-                self.console.key_up(manual, note);
-                self.handle_tui_note_off(note, channel, now);
-            }
-            self.sync_console(audio_tx);
+            self.play_manual_key(self.keyboard_manual, note, velocity, audio_tx);
             return;
         }
         let channel = 0; // Computer keyboard mimics MIDI Channel 1
