@@ -22,8 +22,74 @@ use crate::{
     organ::Organ,
 };
 
+/// Frame-rate and timing counters, reported to the log at debug level.
+/// Costs two `Instant::now()` calls per measured section.
+struct FrameStats {
+    enabled: bool,
+    window_start: Instant,
+    frames: u32,
+    total: Duration,
+    sections: [(&'static str, Duration); 4],
+}
+
+impl FrameStats {
+    fn new() -> Self {
+        Self {
+            enabled: log::log_enabled!(log::Level::Debug),
+            window_start: Instant::now(),
+            frames: 0,
+            total: Duration::ZERO,
+            sections: [
+                ("input", Duration::ZERO),
+                ("side", Duration::ZERO),
+                ("bottom", Duration::ZERO),
+                ("stops", Duration::ZERO),
+            ],
+        }
+    }
+
+    fn start(&self) -> Option<Instant> {
+        self.enabled.then(Instant::now)
+    }
+
+    fn section(&mut self, index: usize, started: Option<Instant>) {
+        if let Some(t) = started {
+            self.sections[index].1 += t.elapsed();
+        }
+    }
+
+    fn end_frame(&mut self, started: Option<Instant>) {
+        let Some(t) = started else { return };
+        self.total += t.elapsed();
+        self.frames += 1;
+        let window = self.window_start.elapsed();
+        if window >= Duration::from_secs(5) {
+            let n = self.frames.max(1) as f64;
+            let per_frame = |d: Duration| d.as_secs_f64() * 1e6 / n;
+            let detail: Vec<String> = self
+                .sections
+                .iter()
+                .map(|(name, d)| format!("{} {:.0}us", name, per_frame(*d)))
+                .collect();
+            log::debug!(
+                "[GUI] {:.1} fps, ui {:.0}us/frame ({})",
+                self.frames as f64 / window.as_secs_f64(),
+                per_frame(self.total),
+                detail.join(", ")
+            );
+            self.window_start = Instant::now();
+            self.frames = 0;
+            self.total = Duration::ZERO;
+            for s in &mut self.sections {
+                s.1 = Duration::ZERO;
+            }
+        }
+    }
+}
+
 #[allow(dead_code)]
 pub struct EguiApp {
+    stats: FrameStats,
     app_state: Arc<Mutex<AppState>>,
     audio_tx: Sender<AppMessage>,
     tui_tx: Sender<TuiMessage>,
@@ -33,10 +99,7 @@ pub struct EguiApp {
 
     // --- GUI-specific state ---
     selected_stop_index: Option<usize>,
-    stop_list_scroll_offset: f32,
     selection_changed_by_key: bool,
-
-    last_mouse_move_repaint: Instant,
 
     show_preset_save_modal: bool,
     preset_save_slot: usize,
@@ -49,6 +112,17 @@ pub struct EguiApp {
     organ_manager: OrganManagerUi,
     exit_action: Arc<Mutex<MainLoopAction>>,
     gui_is_running: Arc<AtomicBool>,
+}
+
+/// Chooses the eframe rendering backend. `RUSTY_PIPES_RENDERER=glow|wgpu`
+/// overrides the default, which is useful on machines where one of the two
+/// performs noticeably worse.
+pub fn renderer_from_env() -> eframe::Renderer {
+    match std::env::var("RUSTY_PIPES_RENDERER").as_deref() {
+        Ok("glow") => eframe::Renderer::Glow,
+        Ok("wgpu") => eframe::Renderer::Wgpu,
+        _ => eframe::Renderer::default(),
+    }
 }
 
 /// Runs the main GUI loop.
@@ -83,14 +157,13 @@ pub fn run_gui_loop(
     }
 
     let egui_app = EguiApp {
+        stats: FrameStats::new(),
         app_state,
         audio_tx,
         tui_tx,
         _midi_connection: midi_connection, // Store the connection
         selected_stop_index,
-        stop_list_scroll_offset: 0.0,
         selection_changed_by_key: false,
-        last_mouse_move_repaint: Instant::now(),
         show_preset_save_modal: false,
         preset_save_slot: 0,
         preset_save_name: String::new(),
@@ -106,6 +179,7 @@ pub fn run_gui_loop(
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([800.0, 600.0]),
+        renderer: renderer_from_env(),
         ..Default::default()
     };
 
@@ -127,32 +201,11 @@ pub fn run_gui_loop(
     Ok(action)
 }
 
-const MOUSE_DEBOUNCE_DELAY: Duration = Duration::from_millis(100);
-
 impl App for EguiApp {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut Frame) {
         let ctx = &root_ui.ctx().clone();
-        // Mouse Debouncing Logic
-        let input = ctx.input(|i| i.clone());
-        // Check if the pointer exists (hovering) AND if it moved (delta is non-zero)
-        let mouse_moved =
-            input.pointer.hover_pos().is_some() && input.pointer.delta() != egui::Vec2::ZERO;
-
-        if mouse_moved {
-            let now = Instant::now();
-            if now.duration_since(self.last_mouse_move_repaint) >= MOUSE_DEBOUNCE_DELAY {
-                // Repaint immediately if debounce time has passed
-                ctx.request_repaint();
-                self.last_mouse_move_repaint = now;
-            } else {
-                // If debounce time hasn't passed, ask to repaint after the remaining time
-                let remaining_time = MOUSE_DEBOUNCE_DELAY
-                    .saturating_sub(now.duration_since(self.last_mouse_move_repaint));
-                ctx.request_repaint_after(remaining_time);
-            }
-        }
-
+        let frame_started = self.stats.start();
         let (organ, stop_channels, midi_log, presets, active_notes) = {
             let app_state = self.app_state.lock().unwrap();
             (
@@ -182,10 +235,21 @@ impl App for EguiApp {
         }
 
         if !self.show_preset_save_modal {
-            let input = ctx.input(|i| i.clone());
+            // Only copy what is needed out of the input state; cloning the
+            // whole `InputState` every frame is surprisingly expensive.
+            let (key_events, shift) = ctx.input(|i| {
+                let keys: Vec<egui::Event> = i
+                    .events
+                    .iter()
+                    .filter(|e| matches!(e, egui::Event::Key { .. }))
+                    .cloned()
+                    .collect();
+                (keys, i.modifiers.shift)
+            });
+            let key_pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
 
             // --- Keyboard Music Input---
-            for event in &input.events {
+            for event in &key_events {
                 if let egui::Event::Key {
                     key,
                     pressed,
@@ -240,8 +304,8 @@ impl App for EguiApp {
                 egui::Key::F12,
             ];
             for (i, &key) in function_keys.iter().enumerate() {
-                if input.key_pressed(key) {
-                    if input.modifiers.shift {
+                if key_pressed(key) {
+                    if shift {
                         self.preset_save_slot = i;
                         self.preset_save_name = presets[i].as_ref().map_or_else(
                             || t!("gui.default_preset_name_fmt", num = i + 1).to_string(),
@@ -258,13 +322,13 @@ impl App for EguiApp {
                 }
             }
             // Gain: + / -
-            if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
+            if key_pressed(egui::Key::Plus) || key_pressed(egui::Key::Equals) {
                 self.app_state
                     .lock()
                     .unwrap()
                     .modify_gain(0.05, &self.audio_tx);
             }
-            if input.key_pressed(egui::Key::Minus) {
+            if key_pressed(egui::Key::Minus) {
                 self.app_state
                     .lock()
                     .unwrap()
@@ -272,20 +336,20 @@ impl App for EguiApp {
             }
 
             // Polyphony: [ / ]
-            if input.key_pressed(egui::Key::OpenBracket) {
+            if key_pressed(egui::Key::OpenBracket) {
                 self.app_state
                     .lock()
                     .unwrap()
                     .modify_polyphony(-16, &self.audio_tx);
             }
-            if input.key_pressed(egui::Key::CloseBracket) {
+            if key_pressed(egui::Key::CloseBracket) {
                 self.app_state
                     .lock()
                     .unwrap()
                     .modify_polyphony(16, &self.audio_tx);
             }
             // Panic key: P
-            if input.key_pressed(egui::Key::P) {
+            if key_pressed(egui::Key::P) {
                 self.audio_tx
                     .send(AppMessage::AllNotesOff)
                     .unwrap_or_else(|e| {
@@ -303,16 +367,16 @@ impl App for EguiApp {
                 let num_cols = 3;
                 let items_per_column = (num_stops + num_cols - 1) / num_cols;
 
-                if input.key_pressed(egui::Key::ArrowDown) {
+                if key_pressed(egui::Key::ArrowDown) {
                     current_idx = (current_idx + 1) % num_stops;
                     changed = true;
-                } else if input.key_pressed(egui::Key::ArrowUp) {
+                } else if key_pressed(egui::Key::ArrowUp) {
                     current_idx = (current_idx + num_stops - 1) % num_stops;
                     changed = true;
-                } else if input.key_pressed(egui::Key::ArrowLeft) {
+                } else if key_pressed(egui::Key::ArrowLeft) {
                     current_idx = current_idx.saturating_sub(items_per_column);
                     changed = true;
-                } else if input.key_pressed(egui::Key::ArrowRight) {
+                } else if key_pressed(egui::Key::ArrowRight) {
                     // Move to the next column (clamps to last item)
                     let new_idx = current_idx + items_per_column;
                     current_idx = new_idx.min(num_stops - 1);
@@ -329,34 +393,34 @@ impl App for EguiApp {
             if let Some(stop_idx) = self.selected_stop_index {
                 let mut channel_to_toggle: Option<u8> = None;
 
-                if input.key_pressed(egui::Key::Num1) {
+                if key_pressed(egui::Key::Num1) {
                     channel_to_toggle = Some(0);
                 }
-                if input.key_pressed(egui::Key::Num2) {
+                if key_pressed(egui::Key::Num2) {
                     channel_to_toggle = Some(1);
                 }
-                if input.key_pressed(egui::Key::Num3) {
+                if key_pressed(egui::Key::Num3) {
                     channel_to_toggle = Some(2);
                 }
-                if input.key_pressed(egui::Key::Num4) {
+                if key_pressed(egui::Key::Num4) {
                     channel_to_toggle = Some(3);
                 }
-                if input.key_pressed(egui::Key::Num5) {
+                if key_pressed(egui::Key::Num5) {
                     channel_to_toggle = Some(4);
                 }
-                if input.key_pressed(egui::Key::Num6) {
+                if key_pressed(egui::Key::Num6) {
                     channel_to_toggle = Some(5);
                 }
-                if input.key_pressed(egui::Key::Num7) {
+                if key_pressed(egui::Key::Num7) {
                     channel_to_toggle = Some(6);
                 }
-                if input.key_pressed(egui::Key::Num8) {
+                if key_pressed(egui::Key::Num8) {
                     channel_to_toggle = Some(7);
                 }
-                if input.key_pressed(egui::Key::Num9) {
+                if key_pressed(egui::Key::Num9) {
                     channel_to_toggle = Some(8);
                 }
-                if input.key_pressed(egui::Key::Num0) {
+                if key_pressed(egui::Key::Num0) {
                     channel_to_toggle = Some(9);
                 }
                 if let Some(channel) = channel_to_toggle {
@@ -369,6 +433,8 @@ impl App for EguiApp {
                 }
             }
         }
+
+        self.stats.section(0, frame_started);
 
         // Draw the UI (no more mode switching)
         self.draw_main_app_ui(
@@ -427,6 +493,7 @@ impl App for EguiApp {
                 }
             }
         }
+        self.stats.end_frame(frame_started);
     }
 
     // Handle quit request
@@ -453,8 +520,13 @@ impl EguiApp {
     ) {
         let ctx = &root_ui.ctx().clone();
         self.draw_footer(root_ui);
+        let t = self.stats.start();
         self.draw_preset_panel(root_ui, presets, organ.clone());
+        self.stats.section(1, t);
+        let t = self.stats.start();
         self.draw_log_and_midi_indicator_panel(root_ui, midi_log, active_notes);
+        self.stats.section(2, t);
+        let t = self.stats.start();
 
         // Determine background based on theme
         let is_dark = ctx.global_style().visuals.dark_mode;
@@ -480,15 +552,13 @@ impl EguiApp {
 
                 ui.separator();
 
-                let scroll = egui::ScrollArea::vertical()
+                egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .vertical_scroll_offset(self.stop_list_scroll_offset);
-
-                let scroll_out = scroll.show(ui, |ui| {
-                    self.draw_stop_list_columns(ui, organ.clone(), stop_channels.clone());
-                });
-                self.stop_list_scroll_offset = scroll_out.state.clamped_offset().y;
+                    .show_viewport(ui, |ui, viewport| {
+                        self.draw_stop_list_columns(ui, &organ, &stop_channels, viewport);
+                    });
             });
+        self.stats.section(3, t);
     }
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
@@ -1062,143 +1132,213 @@ impl EguiApp {
         });
     }
 
+    /// Draws the stop grid: three columns of stops, each with a strip of
+    /// 16 channel toggles.
+    ///
+    /// The grid is painted directly instead of being built from widgets, and
+    /// only the rows inside `viewport` (the visible part of the scroll area,
+    /// in content coordinates) are touched. A stop cell costs two interaction
+    /// rects and a handful of shapes, independent of how many stops the organ
+    /// has.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn draw_stop_list_columns(
         &mut self,
         ui: &mut egui::Ui,
-        organ: Arc<Organ>,
-        stop_channels: HashMap<usize, BTreeSet<u8>>,
+        organ: &Organ,
+        stop_channels: &HashMap<usize, BTreeSet<u8>>,
+        viewport: egui::Rect,
     ) {
-        let num_cols = 3;
-        let stops: Vec<_> = organ.stops.clone();
+        const NUM_COLS: usize = 3;
+        const CHANNELS: usize = 16;
+        const NAME_HEIGHT: f32 = 26.0;
+        const NAME_GAP: f32 = 2.0;
+        const BTN_HEIGHT: f32 = 20.0;
+        const BTN_MIN_WIDTH: f32 = 20.0;
+        const ROW_GAP: f32 = 4.0;
+        const PAD: f32 = 6.0;
+        const CELL_GAP: f32 = 8.0;
+        const CHANNEL_LABELS: [&str; CHANNELS] = [
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+        ];
+
+        let stops = &organ.stops;
         let stops_count = stops.len();
         if stops_count == 0 {
             ui.label(t!("gui.no_stops_loaded"));
             return;
         }
 
-        // Theme-aware colors for text and backgrounds
         let visuals = ui.visuals().clone();
         let active_text_color = if visuals.dark_mode {
             egui::Color32::from_rgb(100, 255, 100) // Bright green for dark mode
         } else {
             egui::Color32::from_rgb(0, 120, 0) // Dark forest green for light mode
         };
+        let name_font = egui::FontId::new(
+            18.0,
+            egui::TextStyle::Heading.resolve(ui.style()).family.clone(),
+        );
+        let channel_font = egui::TextStyle::Button.resolve(ui.style());
 
-        // Calculate how many stops go in each column
-        let items_per_column = (stops_count + num_cols - 1) / num_cols;
+        // --- Geometry (identical for every cell) ---
+        let spacing = ui.spacing().item_spacing.x;
+        let full_width = ui.available_width();
+        let col_width = ((full_width - spacing * (NUM_COLS as f32 - 1.0)) / NUM_COLS as f32).max(1.0);
+        let inner_width = col_width - 2.0 * PAD;
+        // 16 buttons in one row if they fit comfortably, otherwise two rows of 8.
+        let is_wide = inner_width > CHANNELS as f32 * BTN_MIN_WIDTH + 18.0 * spacing + 10.0;
+        let per_row = if is_wide { CHANNELS } else { CHANNELS / 2 };
+        let btn_rows = CHANNELS / per_row;
+        let btn_width = ((inner_width - (per_row as f32 - 1.0) * spacing) / per_row as f32).max(1.0);
+        let strip_height =
+            btn_rows as f32 * BTN_HEIGHT + (btn_rows as f32 - 1.0) * ROW_GAP + 2.0 * PAD;
+        let cell_height = NAME_HEIGHT + NAME_GAP + strip_height + CELL_GAP;
 
-        // Create 3 resizable layout columns
-        ui.columns(num_cols, |cols| {
-            for (col_idx, ui) in cols.iter_mut().enumerate() {
-                // Calculate the range of stops for this specific column
-                let start_idx = col_idx * items_per_column;
-                let end_idx = (start_idx + items_per_column).min(stops_count);
+        let items_per_column = stops_count.div_ceil(NUM_COLS);
+        let total_height = items_per_column as f32 * cell_height;
+        let (grid_rect, _) = ui.allocate_exact_size(
+            egui::vec2(full_width, total_height),
+            egui::Sense::hover(),
+        );
+        let origin = grid_rect.min;
+        let cell_min = |index: usize| {
+            let col = index / items_per_column;
+            let row = index % items_per_column;
+            origin
+                + egui::vec2(
+                    col as f32 * (col_width + spacing),
+                    row as f32 * cell_height,
+                )
+        };
 
-                if start_idx >= end_idx {
-                    continue;
+        // Keyboard navigation may have moved the selection off screen.
+        if self.selection_changed_by_key {
+            if let Some(selected) = self.selected_stop_index.filter(|&i| i < stops_count) {
+                let rect = egui::Rect::from_min_size(
+                    cell_min(selected),
+                    egui::vec2(col_width, cell_height),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
+        }
+
+        let first_row = (viewport.min.y / cell_height).floor().max(0.0) as usize;
+        let last_row = ((viewport.max.y / cell_height).ceil().max(0.0) as usize).min(items_per_column);
+        let painter = ui.painter().clone();
+        let grid_id = ui.scope_id().with("stop_grid");
+        let no_channels = BTreeSet::new();
+
+        for col in 0..NUM_COLS {
+            for row in first_row..last_row {
+                let i = col * items_per_column + row;
+                if i >= stops_count {
+                    break;
+                }
+                let stop = &stops[i];
+                let active_channels = stop_channels.get(&i).unwrap_or(&no_channels);
+                let is_selected = self.selected_stop_index == Some(i);
+                let is_active = !active_channels.is_empty();
+                let min = cell_min(i);
+
+                // --- Stop name (click selects the stop and opens MIDI learn) ---
+                let name_color = if is_selected {
+                    visuals.selection.stroke.color
+                } else if is_active {
+                    active_text_color
+                } else {
+                    visuals.strong_text_color()
+                };
+                let galley = painter.layout_no_wrap(stop.name.clone(), name_font.clone(), name_color);
+                let name_rect = egui::Rect::from_min_size(
+                    min,
+                    egui::vec2((galley.size().x + 2.0 * PAD).min(col_width), NAME_HEIGHT),
+                );
+                let name_response =
+                    ui.interact(name_rect, grid_id.with(("name", i)), egui::Sense::click());
+                if is_selected {
+                    painter.rect_filled(name_rect, 4.0, visuals.selection.bg_fill);
+                } else if name_response.hovered() {
+                    painter.rect_filled(name_rect, 4.0, visuals.widgets.hovered.weak_bg_fill);
+                }
+                painter.galley(
+                    egui::pos2(
+                        name_rect.min.x + PAD,
+                        name_rect.center().y - galley.size().y / 2.0,
+                    ),
+                    galley,
+                    name_color,
+                );
+                if name_response.clicked() {
+                    self.selected_stop_index = Some(i);
+                    self.midi_learn_state.is_open = true;
+                    self.midi_learn_state.target = LearnTarget::Stop(i);
+                    self.midi_learn_state.target_name = stop.name.clone();
+                    self.midi_learn_state.learning_slot = None;
                 }
 
-                // Render all stops for this column
-                for i in start_idx..end_idx {
-                    let is_selected = self.selected_stop_index == Some(i);
-                    let active_channels = stop_channels.get(&i).cloned().unwrap_or_default();
-                    let is_active = !active_channels.is_empty();
-                    let stop = &stops[i];
+                // --- Channel strip ---
+                let strip_rect = egui::Rect::from_min_size(
+                    min + egui::vec2(0.0, NAME_HEIGHT + NAME_GAP),
+                    egui::vec2(col_width, strip_height),
+                );
+                painter.rect_stroke(
+                    strip_rect,
+                    4.0,
+                    visuals.widgets.noninteractive.bg_stroke,
+                    egui::StrokeKind::Inside,
+                );
+                let strip_response =
+                    ui.interact(strip_rect, grid_id.with(("strip", i)), egui::Sense::click());
+                let hover_pos = strip_response.hover_pos();
+                let click_pos = strip_response
+                    .clicked()
+                    .then(|| strip_response.interact_pointer_pos())
+                    .flatten();
 
-                    ui.vertical(|ui| {
-                        // --- Stop Name ---
-                        let mut label_text = egui::RichText::new(&stop.name)
-                            .size(18.0)
-                            .heading()
-                            .strong();
+                for chan in 0..CHANNELS {
+                    let btn_rect = egui::Rect::from_min_size(
+                        strip_rect.min
+                            + egui::vec2(
+                                PAD + (chan % per_row) as f32 * (btn_width + spacing),
+                                PAD + (chan / per_row) as f32 * (BTN_HEIGHT + ROW_GAP),
+                            ),
+                        egui::vec2(btn_width, BTN_HEIGHT),
+                    );
+                    let is_on = active_channels.contains(&(chan as u8));
+                    let hovered = hover_pos.is_some_and(|p| btn_rect.contains(p));
+                    let (fill, text_color) = if is_on {
+                        (visuals.selection.bg_fill, visuals.selection.stroke.color)
+                    } else if hovered {
+                        (
+                            visuals.widgets.hovered.weak_bg_fill,
+                            visuals.widgets.hovered.text_color(),
+                        )
+                    } else {
+                        (
+                            visuals.widgets.inactive.weak_bg_fill,
+                            visuals.widgets.inactive.text_color(),
+                        )
+                    };
+                    painter.rect_filled(btn_rect, 3.0, fill);
+                    painter.text(
+                        btn_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        CHANNEL_LABELS[chan],
+                        channel_font.clone(),
+                        text_color,
+                    );
 
-                        if is_active && !is_selected {
-                            label_text = label_text.color(active_text_color);
+                    if click_pos.is_some_and(|p| btn_rect.contains(p)) {
+                        let mut app_state = self.app_state.lock().unwrap();
+                        if let Err(e) =
+                            app_state.toggle_stop_channel(i, chan as u8, &self.audio_tx)
+                        {
+                            app_state.add_midi_log(format!("ERROR: {}", e));
                         }
-
-                        let response = ui.selectable_label(is_selected, label_text);
-                        // ... (interaction logic remains the same)
-                        if response.clicked() {
-                            self.selected_stop_index = Some(i);
-                            // User clicked, don't auto-scroll
-                            self.selection_changed_by_key = false;
-                            self.midi_learn_state.is_open = true;
-                            self.midi_learn_state.target = LearnTarget::Stop(i); // Use Enum
-                            self.midi_learn_state.target_name = stop.name.clone(); // Use target_name
-                            self.midi_learn_state.learning_slot = None;
-                        }
-
-                        // Auto-scroll if selection changed by key
-                        if is_selected && self.selection_changed_by_key {
-                            response.scroll_to_me(Some(egui::Align::Center));
-                        }
-
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            let available_width = ui.available_width();
-                            let spacing = ui.spacing().item_spacing.x;
-
-                            // We want to fit 16 buttons.
-                            // Let's assume a minimum comfortable button width (e.g., 20px) plus spacing.
-                            // 16 buttons * 20px + 15 spaces * 4px ≈ 380px.
-                            // If we have less than that, we wrap to 2 rows.
-
-                            // Calculate required width for 16 buttons in one row
-                            let min_btn_width = 20.0;
-                            let required_width_single_row =
-                                (16.0 * min_btn_width) + (18.0 * spacing);
-                            let is_wide = available_width > (required_width_single_row + 10.0);
-                            let buttons_per_row = if is_wide { 16.0 } else { 8.0 };
-                            let btn_width = (available_width - ((buttons_per_row - 1.0) * spacing))
-                                / buttons_per_row;
-                            let btn_size = egui::vec2(btn_width, 20.0);
-
-                            let draw_btn = |ui: &mut egui::Ui, chan: u8| {
-                                let is_on = active_channels.contains(&chan);
-                                let text = egui::RichText::new((chan + 1).to_string()).strong();
-
-                                // Button will automatically use theme primary colors when .selected(true)
-                                if ui
-                                    .add_sized(btn_size, egui::Button::new(text).selected(is_on))
-                                    .clicked()
-                                {
-                                    let mut app_state = self.app_state.lock().unwrap();
-                                    if let Err(e) =
-                                        app_state.toggle_stop_channel(i, chan, &self.audio_tx)
-                                    {
-                                        app_state.add_midi_log(format!("ERROR: {}", e));
-                                    }
-                                }
-                            };
-
-                            if is_wide {
-                                // Wide screen: One single row of 16 buttons (No gap in middle)
-                                ui.horizontal(|ui| {
-                                    for c in 0..16 {
-                                        draw_btn(ui, c);
-                                    }
-                                });
-                            } else {
-                                // Narrow screen: Two stacked rows of 8 buttons
-                                ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        for c in 0..8 {
-                                            draw_btn(ui, c);
-                                        }
-                                    });
-                                    ui.horizontal(|ui| {
-                                        for c in 8..16 {
-                                            draw_btn(ui, c);
-                                        }
-                                    });
-                                });
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
+                    }
                 }
             }
-        });
+        }
 
         // Reset the key-scroll flag after drawing
         self.selection_changed_by_key = false;

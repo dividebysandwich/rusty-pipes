@@ -815,7 +815,10 @@ fn main() -> Result<()> {
 
                         if let Some(ctx) = &egui_ctx {
                             if gui_running_clone.load(Ordering::Relaxed) {
-                                ctx.request_repaint();
+                                // A (tiny) non-zero delay makes egui paint a
+                                // single frame per request instead of two, and
+                                // folds bursts of messages into one repaint.
+                                ctx.request_repaint_after(Duration::from_millis(4));
                             }
                         }
                     }

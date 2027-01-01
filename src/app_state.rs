@@ -275,17 +275,16 @@ impl AppState {
     }
 
     pub fn refresh_lcds(&mut self) {
-        log::info!(
+        // This runs on every MIDI log line and playback progress tick, so
+        // bail out before doing any work when there is nothing to update.
+        if self.midi_out.is_empty() || self.lcd_displays.is_empty() {
+            return;
+        }
+        log::debug!(
             "Refreshing LCDs. Out connections: {}, Configured Displays: {}",
             self.midi_out.len(),
             self.lcd_displays.len()
         );
-
-        // Return early if no connections
-        if self.midi_out.is_empty() {
-            log::info!("No MIDI output connections, skipping LCD update.");
-            return;
-        }
 
         // Retrieve values once
         let organ_name = self.organ.name.clone();
