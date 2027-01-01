@@ -9,7 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 
 use crate::organ::{
-    Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division, Enclosure,
+    ChainFilter, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, CouplerKind,
+    Division, Enclosure,
     Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop, StopRankLink, Tremulant,
     WindchestGroup, plan_perspectives,
 };
@@ -1248,6 +1249,7 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
         divisionals: Vec<String>,
         first_midi: i32,
         first_logical: i32,
+        logical_count: i32,
     }
     let mut manual_lists: Vec<ManualLists> = Vec::new();
     let first_manual = if has_pedals { 0 } else { 1 };
@@ -1284,6 +1286,11 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                 .collect(),
             first_midi,
             first_logical,
+            logical_count: prop_num(
+                sec,
+                "NumberOfLogicalKeys",
+                first_logical - 1 + key_count as i32,
+            ),
         };
 
         let stop_indices: Vec<usize> = lists
@@ -1368,15 +1375,26 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                 continue;
             };
             let key_shift: i16 = prop_num(sec, "DestinationKeyshift", 0);
-            let chains = [
-                "CoupleToSubsequentUnisonIntermanualCouplers",
-                "CoupleToSubsequentUpwardIntermanualCouplers",
-                "CoupleToSubsequentDownwardIntermanualCouplers",
-                "CoupleToSubsequentUpwardIntramanualCouplers",
-                "CoupleToSubsequentDownwardIntramanualCouplers",
-            ]
-            .iter()
-            .any(|k| prop_flag(sec, k));
+            let kind = match prop(sec, "CouplerType")
+                .map(|t| t.to_lowercase())
+                .as_deref()
+            {
+                Some("bass") => CouplerKind::Bass,
+                Some("melody") => CouplerKind::Melody,
+                _ => CouplerKind::Normal,
+            };
+            let chains_to =
+                |what: &str| prop_flag(sec, &format!("CoupleToSubsequent{}Couplers", what));
+            let chain_filter = ChainFilter {
+                unison: chains_to("UnisonIntermanual"),
+                upward_intermanual: chains_to("UpwardIntermanual"),
+                downward_intermanual: chains_to("DownwardIntermanual"),
+                upward_intramanual: chains_to("UpwardIntramanual"),
+                downward_intramanual: chains_to("DownwardIntramanual"),
+            };
+            let chains = kind == CouplerKind::Normal
+                && !unison_off
+                && chain_filter != ChainFilter::default();
             let mut name = prop(sec, "Name").unwrap_or_default();
             let generic = name.is_empty()
                 || name
@@ -1393,12 +1411,28 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                         -12 => " 16'".to_string(),
                         n => format!(" {:+}", n),
                     };
+                    let kind = match kind {
+                        CouplerKind::Normal => "",
+                        CouplerKind::Bass => " bass",
+                        CouplerKind::Melody => " melody",
+                    };
                     format!(
-                        "{} / {}{}",
-                        organ.manuals[dest].name, organ.manuals[source].name, pitch
+                        "{} / {}{}{}",
+                        organ.manuals[dest].name, organ.manuals[source].name, pitch, kind
                     )
                 };
             }
+            // The range counts from the first key of the manual if it starts
+            // below, and keys that the manual doesn't have aren't coupled.
+            let first_key = lists.first_midi - lists.first_logical + 1;
+            let first_note = prop_num(sec, "FirstMIDINoteNumber", 0)
+                .max(first_key)
+                .clamp(0, 127);
+            let count = match prop_num(sec, "NumberOfKeys", 0) {
+                0 => 127,
+                n => n,
+            };
+            let end = (first_note + count).min(first_key + lists.logical_count);
             coupler_index.insert(id.clone(), organ.couplers.len());
             organ.couplers.push(Coupler {
                 id: id.clone(),
@@ -1406,9 +1440,11 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
                 source_manual: source,
                 dest_division: organ.manuals[dest].division_indices[0],
                 key_shift,
-                first_note: prop_num(sec, "FirstMIDINoteNumber", 0u8),
-                key_count: prop_num(sec, "NumberOfKeys", 0u8),
+                first_note: first_note as u8,
+                key_count: (end - first_note).clamp(1, 127) as u8,
+                kind,
                 chain_manual: chains.then_some(dest),
+                chain_filter: chains.then_some(chain_filter),
                 unison_off,
                 default_engaged: prop_flag(sec, "DefaultToEngaged"),
             });
@@ -1865,6 +1901,81 @@ Pipe001=samples\p1.wav
         assert_eq!(infer_division_from_name("P  Subbass 16'"), "P");
         assert_eq!(infer_division_from_name("Pos. Gedackt"), "Pos");
         assert_eq!(infer_division_from_name("Principal 8'"), "");
+    }
+
+    #[test]
+    fn couplers_keep_to_the_keys_of_their_manual() {
+        let range = |manual: &str, lines: &str| {
+            let odf = format!(
+                "[Organ]\nNumberOfManuals=1\nHasPedals=N\n\
+                 [Manual001]\nNumberOfCouplers=1\nCoupler001=001\n{}\n\
+                 [Coupler001]\nDestinationManual=1\n{}\n",
+                manual, lines
+            );
+            let conf = inistr!(&odf);
+            let mut organ = Organ::default();
+            build_console(&conf, &mut organ);
+            (organ.couplers[0].first_note, organ.couplers[0].key_count)
+        };
+        let usual = "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfLogicalKeys=61";
+        assert_eq!(range(usual, ""), (36, 61));
+        assert_eq!(range(usual, "NumberOfKeys=30"), (36, 30));
+        assert_eq!(
+            range(usual, "FirstMIDINoteNumber=48\nNumberOfKeys=12"),
+            (48, 12)
+        );
+        assert_eq!(
+            range(usual, "FirstMIDINoteNumber=90\nNumberOfKeys=61"),
+            (90, 7)
+        );
+
+        // An octave more on both sides that can only be reached by couplers
+        let extended = "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfAccessibleKeys=61\n\
+                        FirstAccessibleKeyLogicalKeyNumber=13\nNumberOfLogicalKeys=85";
+        assert_eq!(range(extended, ""), (24, 85));
+    }
+
+    #[test]
+    fn coupler_types_and_chains_are_read() {
+        let coupler = |lines: &str| {
+            let odf = format!(
+                "[Organ]\nNumberOfManuals=2\nHasPedals=N\n\
+                 [Manual001]\nName=Great\nNumberOfCouplers=1\nCoupler001=001\n\
+                 [Manual002]\nName=Swell\n\
+                 [Coupler001]\nDestinationManual=2\n{}\n",
+                lines
+            );
+            let conf = inistr!(&odf);
+            let mut organ = Organ::default();
+            build_console(&conf, &mut organ);
+            organ.couplers.remove(0)
+        };
+        let chained = "CoupleToSubsequentUnisonIntermanualCouplers=Y\n\
+                       CoupleToSubsequentDownwardIntramanualCouplers=Y";
+
+        let normal = coupler(chained);
+        assert_eq!(
+            (normal.kind, normal.chain_manual),
+            (CouplerKind::Normal, Some(1))
+        );
+        let filter = ChainFilter {
+            unison: true,
+            downward_intramanual: true,
+            ..Default::default()
+        };
+        assert_eq!(normal.chain_filter, Some(filter));
+        assert_eq!(coupler("").chain_manual, None);
+
+        // GrandOrgue ignores the chains of these
+        let bass = coupler(&format!("CouplerType=Bass\n{}", chained));
+        assert_eq!((bass.kind, bass.chain_manual), (CouplerKind::Bass, None));
+        assert_eq!(bass.name, "Swell / Great bass");
+        let melody = coupler("CouplerType=Melody\nDestinationKeyshift=12");
+        assert_eq!(melody.name, "Swell / Great 4' melody");
+        assert_eq!(
+            coupler(&format!("UnisonOff=Y\n{}", chained)).chain_manual,
+            None
+        );
     }
 }
 

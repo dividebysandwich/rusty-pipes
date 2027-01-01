@@ -991,8 +991,8 @@ fn build_console(
             first_note: field_num(action, "MIDINoteNumOfFirstSourceKey").unwrap_or(0),
             key_count: field_num::<u16>(action, "NumberOfKeys").unwrap_or(0).min(127) as u8,
             chain_manual: dest_keyboard.copied(),
-            unison_off: false,
             default_engaged: false,
+            ..Default::default()
         });
     }
 
