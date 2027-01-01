@@ -55,7 +55,7 @@ Cesar Franck - Chorale No. 3 - Friesach organ: [[FLAC](https://playspoon.com/fil
 
 ## Direct mode and organ mode
 
-Rusty Pipes can be played in two ways. Switch between them with the Direct/Organ selector at the top of the desktop window, the Organ tab of the terminal UI (Home key) or the Organ tab of the web UI. The choice is remembered per organ.
+Rusty Pipes can be played in two ways. Organ mode is the default whenever the organ definition describes its console. Switch with the Organ/Direct selector at the top of the desktop window, the Home key on the Organ tab of the terminal UI, or the Organ tab of the web UI. The choice is remembered per organ.
 
 **Direct mode** is how Rusty Pipes has always worked: every stop is mapped to one or more MIDI channels, and whatever arrives on a channel sounds on the stops mapped to it. The organ's manuals and couplers play no part.
 

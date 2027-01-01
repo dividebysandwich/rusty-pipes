@@ -549,9 +549,6 @@ impl EguiApp {
                     // organ (played through the organ's own console).
                     let mut wanted = organ_mode;
                     use crate::gui_theme::{Tone, pill};
-                    if pill(ui, &t!("console.mode_direct"), !organ_mode, Tone::Sounding).clicked() {
-                        wanted = false;
-                    }
                     ui.add_enabled_ui(organ.has_console(), |ui| {
                         if pill(ui, &t!("console.mode_organ"), organ_mode, Tone::Sounding)
                             .on_hover_text(t!("console.mode_hint"))
@@ -561,6 +558,9 @@ impl EguiApp {
                             wanted = true;
                         }
                     });
+                    if pill(ui, &t!("console.mode_direct"), !organ_mode, Tone::Sounding).clicked() {
+                        wanted = false;
+                    }
                     if wanted != organ_mode {
                         self.app_state
                             .lock()

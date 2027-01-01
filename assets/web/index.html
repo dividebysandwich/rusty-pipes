@@ -14,8 +14,8 @@
         <h1 id="organ-name">Rusty Pipes</h1>
       </div>
       <nav class="tabs play-only" role="tablist">
-        <button class="tab" data-tab="presets" role="tab" aria-selected="true" data-i18n="tab_presets">Presets</button>
-        <button class="tab" data-tab="console" role="tab" data-i18n="console_tab">Organ</button>
+        <button class="tab" data-tab="console" role="tab" aria-selected="true" data-i18n="console_tab">Organ</button>
+        <button class="tab" data-tab="presets" role="tab" data-i18n="tab_presets">Presets</button>
         <button class="tab" data-tab="stops" role="tab" data-i18n="tab_stops">Stops</button>
         <button class="tab" data-tab="tremulants" role="tab" data-i18n="tab_tremulants">Tremulants</button>
         <button class="tab" data-tab="audio" role="tab" data-i18n="tab_audio">Audio</button>
@@ -40,7 +40,7 @@
       <!-- ============================================================== -->
       <div id="play-view" class="play-only">
         <!-- PRESETS -->
-        <section id="tab-presets" class="tab-panel active">
+        <section id="tab-presets" class="tab-panel">
           <div class="panel-header">
             <h2 data-i18n="tab_presets">Presets</h2>
             <p class="muted" data-i18n="presets_hint">Tap a preset to load. Long-press (or right-click) to save or learn a MIDI trigger.</p>
@@ -62,13 +62,13 @@
         </section>
 
         <!-- ORGAN MODE (CONSOLE) -->
-        <section id="tab-console" class="tab-panel">
+        <section id="tab-console" class="tab-panel active">
           <div class="panel-header">
             <h2 data-i18n="console_tab">Organ</h2>
             <div class="console-mode">
               <span data-i18n="console_mode_label">Mode:</span>
-              <button id="console-mode-direct" class="segmented" data-i18n="console_mode_direct">Direct</button>
               <button id="console-mode-organ" class="segmented" data-i18n="console_mode_organ">Organ</button>
+              <button id="console-mode-direct" class="segmented" data-i18n="console_mode_direct">Direct</button>
             </div>
             <p class="muted" data-i18n="console_mode_hint">Organ mode plays the instrument through its own manuals, stops and couplers. Direct mode maps every stop to MIDI channels.</p>
           </div>

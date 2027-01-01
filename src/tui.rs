@@ -43,12 +43,12 @@ enum AppMode {
 
 #[derive(Clone, PartialEq, Eq, Default)]
 enum MainViewMode {
+    /// The organ's own console (organ mode). First, as it is the default way to play.
     #[default]
+    Organ,
     Stops,
     Tremulants,
     Presets,
-    /// The organ's own console (organ mode).
-    Organ,
 }
 
 impl MainViewMode {
@@ -103,11 +103,18 @@ impl TuiState {
         let mut preset_list_state = ListState::default();
         preset_list_state.select(Some(0)); // Presets are always 12 slots
 
+        // Start on the console when the organ has one, else on the stop list.
+        let main_view_mode = if app_state_locked.organ.has_console() {
+            MainViewMode::Organ
+        } else {
+            MainViewMode::Stops
+        };
+
         drop(app_state_locked); // Explicitly drop the lock
 
         Ok(Self {
             mode: AppMode::MainApp, // Always start in MainApp
-            main_view_mode: MainViewMode::Stops,
+            main_view_mode,
             console_state: Default::default(),
             app_state,
             stop_list_state,
@@ -789,12 +796,12 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
 
     // --- Tabs ---
     let organ_tab = t!("console.tab").to_string();
-    let titles = vec!["Stops", "Tremulants", "Presets", organ_tab.as_str()];
+    let titles = vec![organ_tab.as_str(), "Stops", "Tremulants", "Presets"];
     let selected_tab = match tui_state.main_view_mode {
-        MainViewMode::Stops => 0,
-        MainViewMode::Tremulants => 1,
-        MainViewMode::Presets => 2,
-        MainViewMode::Organ => 3,
+        MainViewMode::Organ => 0,
+        MainViewMode::Stops => 1,
+        MainViewMode::Tremulants => 2,
+        MainViewMode::Presets => 3,
     };
 
     let tabs = ratatui::widgets::Tabs::new(titles)

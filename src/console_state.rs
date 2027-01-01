@@ -79,9 +79,10 @@ pub struct LearnView {
 }
 
 /// Per-organ console settings kept between sessions.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ConsoleSettings {
+    /// Organ mode is the default; direct mode is what the user switches to.
     pub organ_mode: bool,
     /// Manual id -> MIDI channel (0-15).
     pub manual_channels: HashMap<String, u8>,
@@ -103,6 +104,21 @@ pub struct SavedRegistration {
     pub stops: Vec<String>,
     pub couplers: Vec<String>,
     pub tremulants: Vec<String>,
+}
+
+impl Default for ConsoleSettings {
+    fn default() -> Self {
+        Self {
+            organ_mode: true,
+            manual_channels: HashMap::new(),
+            perspectives_enabled: Vec::new(),
+            perspective_levels: HashMap::new(),
+            engaged_stops: Vec::new(),
+            engaged_couplers: Vec::new(),
+            enclosures: HashMap::new(),
+            captured: HashMap::new(),
+        }
+    }
 }
 
 impl ConsoleSettings {
