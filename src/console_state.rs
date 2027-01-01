@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::midi_control::ConsoleTargetKind;
 use crate::organ::{CombinationKind, ConsoleElement, Organ, PerspectiveSelection};
 
 /// How deep coupler chains are followed (manual -> coupler -> manual -> ...).
@@ -47,6 +48,34 @@ pub enum ConsoleAction {
     SetPerspectiveEnabled { index: usize, on: bool },
     /// `channel` is 0-15, or absent for "not assigned".
     SetManualChannel { index: usize, channel: Option<u8> },
+    /// Waits for the next MIDI event and binds it to a stop, coupler or
+    /// combination. `enable` selects the "on" or the "off" event; a stop or
+    /// coupler with only an "on" event is toggled by it.
+    Learn {
+        target: ConsoleTargetKind,
+        index: usize,
+        #[serde(default = "default_true")]
+        enable: bool,
+    },
+    CancelLearn,
+    /// Removes the MIDI binding of a stop, coupler or combination.
+    ClearBinding {
+        target: ConsoleTargetKind,
+        index: usize,
+    },
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// A MIDI-learn request that is waiting for its event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LearnView {
+    pub target: ConsoleTargetKind,
+    pub index: usize,
+    pub enable: bool,
+    pub name: String,
 }
 
 /// Per-organ console settings kept between sessions.
@@ -574,6 +603,8 @@ pub struct ItemView {
     pub index: usize,
     pub name: String,
     pub active: bool,
+    /// The MIDI event(s) bound to this element, for display.
+    pub binding: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -629,6 +660,8 @@ pub struct ConsoleView {
     pub perspectives: Vec<PerspectiveView>,
     pub capture_armed: bool,
     pub needs_reload: bool,
+    /// Set while a MIDI-learn request waits for its event.
+    pub learning: Option<LearnView>,
 }
 
 impl ConsoleState {
@@ -637,6 +670,7 @@ impl ConsoleState {
             index,
             name: organ.combinations[index].name.clone(),
             active: false,
+            binding: None,
         };
         let manuals = organ
             .manuals
@@ -654,6 +688,7 @@ impl ConsoleState {
                             index: si,
                             name: organ.stops[si].name.clone(),
                             active: self.engaged_stops.contains(&si),
+                            binding: None,
                         });
                     }
                     for id in &division.tremulant_ids {
@@ -677,6 +712,7 @@ impl ConsoleState {
                             index: i,
                             name: c.name.clone(),
                             active: self.engaged_couplers.contains(&i),
+                            binding: None,
                         })
                         .collect(),
                     tremulants: tremulant_ids
@@ -735,6 +771,7 @@ impl ConsoleState {
                 .collect(),
             capture_armed: self.capture_armed,
             needs_reload: self.needs_reload(organ),
+            learning: None,
         }
     }
 }

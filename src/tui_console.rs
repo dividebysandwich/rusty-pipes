@@ -15,7 +15,8 @@ use ratatui::{
 };
 use rust_i18n::t;
 
-use crate::console_state::{ConsoleAction, ConsoleView};
+use crate::console_state::{ConsoleAction, ConsoleView, ItemView};
+use crate::midi_control::ConsoleTargetKind;
 
 /// Cursor position in the console view.
 #[derive(Default)]
@@ -35,10 +36,10 @@ pub enum ConsoleCommand {
 #[derive(Debug, Clone, PartialEq)]
 enum Cell {
     Channel { manual: usize, channel: Option<u8> },
-    Stop { index: usize, name: String, on: bool },
-    Coupler { index: usize, name: String, on: bool },
+    Stop { index: usize, name: String, on: bool, bound: bool },
+    Coupler { index: usize, name: String, on: bool, bound: bool },
     Tremulant { id: String, name: String, on: bool },
-    Combination { index: usize, name: String },
+    Combination { index: usize, name: String, bound: bool },
     Enclosure { index: usize, name: String, position: f32 },
     Perspective { index: usize, name: String, level: f32, loaded: bool, enabled: bool },
 }
@@ -58,21 +59,20 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
                 index: s.index,
                 name: s.name.clone(),
                 on: s.active,
+                bound: s.binding.is_some(),
             }));
             cells.extend(m.couplers.iter().map(|c| Cell::Coupler {
                 index: c.index,
                 name: c.name.clone(),
                 on: c.active,
+                bound: c.binding.is_some(),
             }));
             cells.extend(m.tremulants.iter().map(|t| Cell::Tremulant {
                 id: t.id.clone(),
                 name: t.name.clone(),
                 on: t.active,
             }));
-            cells.extend(m.divisionals.iter().map(|d| Cell::Combination {
-                index: d.index,
-                name: d.name.clone(),
-            }));
+            cells.extend(m.divisionals.iter().map(combination_cell));
             let title = if m.held_keys.is_empty() {
                 m.name.clone()
             } else {
@@ -82,14 +82,7 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
         })
         .collect();
 
-    let mut extras: Vec<Cell> = view
-        .generals
-        .iter()
-        .map(|g| Cell::Combination {
-            index: g.index,
-            name: g.name.clone(),
-        })
-        .collect();
+    let mut extras: Vec<Cell> = view.generals.iter().map(combination_cell).collect();
     extras.extend(view.enclosures.iter().map(|e| Cell::Enclosure {
         index: e.index,
         name: e.name.clone(),
@@ -113,6 +106,19 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
     columns
 }
 
+fn combination_cell(item: &ItemView) -> Cell {
+    Cell::Combination {
+        index: item.index,
+        name: item.name.clone(),
+        bound: item.binding.is_some(),
+    }
+}
+
+/// Marks elements that have a MIDI event bound to them.
+fn note_mark(bound: bool) -> &'static str {
+    if bound { " ♪" } else { "" }
+}
+
 fn check(on: bool) -> &'static str {
     if on { "[x] " } else { "[ ] " }
 }
@@ -127,11 +133,25 @@ fn cell_line(cell: &Cell) -> Line<'static> {
             };
             Line::from(Span::styled(text, Style::default().fg(Color::Cyan)))
         }
-        Cell::Stop { name, on, .. } => {
+        Cell::Stop { name, on, bound, .. } => {
             let style = if *on { on_style(Color::Green) } else { Style::default() };
-            Line::from(Span::styled(format!("{}{}", check(*on), name), style))
+            Line::from(Span::styled(
+                format!("{}{}{}", check(*on), name, note_mark(*bound)),
+                style,
+            ))
         }
-        Cell::Coupler { name, on, .. } | Cell::Tremulant { name, on, .. } => {
+        Cell::Coupler { name, on, bound, .. } => {
+            let style = if *on {
+                on_style(Color::Yellow)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            Line::from(Span::styled(
+                format!("{}{}{}", check(*on), name, note_mark(*bound)),
+                style,
+            ))
+        }
+        Cell::Tremulant { name, on, .. } => {
             let style = if *on {
                 on_style(Color::Yellow)
             } else {
@@ -139,8 +159,8 @@ fn cell_line(cell: &Cell) -> Line<'static> {
             };
             Line::from(Span::styled(format!("{}{}", check(*on), name), style))
         }
-        Cell::Combination { name, .. } => Line::from(Span::styled(
-            format!("( ) {}", name),
+        Cell::Combination { name, bound, .. } => Line::from(Span::styled(
+            format!("( ) {}{}", name, note_mark(*bound)),
             Style::default().fg(Color::Magenta),
         )),
         Cell::Enclosure { name, position, .. } => {
@@ -190,7 +210,12 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ConsoleView, state: &mut Conso
                 .add_modifier(Modifier::BOLD),
         ),
     ];
-    if view.capture_armed {
+    if let Some(learning) = &view.learning {
+        header.push(Span::styled(
+            format!("  {}", t!("console.learn_waiting", name = learning.name)),
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+    } else if view.capture_armed {
         header.push(Span::styled(
             format!("  {}", t!("console.set_hint")),
             Style::default().fg(Color::Red),
@@ -294,6 +319,41 @@ pub fn handle_key(
         KeyCode::Right => state.col = (state.col + 1).min(columns.len() - 1),
         KeyCode::Up => state.row = state.row.saturating_sub(1),
         KeyCode::Down => state.row = (state.row + 1).min(rows.saturating_sub(1)),
+        KeyCode::BackTab | KeyCode::Backspace => {
+            let (target, index) = match columns[state.col].1.get(state.row)? {
+                Cell::Stop { index, .. } => (ConsoleTargetKind::Stop, *index),
+                Cell::Coupler { index, .. } => (ConsoleTargetKind::Coupler, *index),
+                Cell::Combination { index, .. } => (ConsoleTargetKind::Combination, *index),
+                _ => return None,
+            };
+            if code == KeyCode::Backspace {
+                return Some(ConsoleCommand::Action(ConsoleAction::ClearBinding {
+                    target,
+                    index,
+                }));
+            }
+            // Shift+Tab steps through: learn "on" -> learn "off" -> cancel.
+            let current = view
+                .learning
+                .as_ref()
+                .filter(|l| l.target == target && l.index == index);
+            let action = match current {
+                None => ConsoleAction::Learn {
+                    target,
+                    index,
+                    enable: true,
+                },
+                Some(l) if l.enable && target != ConsoleTargetKind::Combination => {
+                    ConsoleAction::Learn {
+                        target,
+                        index,
+                        enable: false,
+                    }
+                }
+                Some(_) => ConsoleAction::CancelLearn,
+            };
+            return Some(ConsoleCommand::Action(action));
+        }
         KeyCode::Enter | KeyCode::Char(' ') => {
             let action = match columns[state.col].1.get(state.row)? {
                 Cell::Stop { index, .. } => ConsoleAction::ToggleStop { index: *index },
@@ -412,6 +472,24 @@ mod tests {
         assert_eq!(
             handle_key(KeyCode::Delete, &view, &mut state),
             Some(ConsoleCommand::Action(ConsoleAction::Cancel))
+        );
+        // Shift+Tab on a stop asks to learn its "on" event.
+        state.col = 0;
+        state.row = 1;
+        assert_eq!(
+            handle_key(KeyCode::BackTab, &view, &mut state),
+            Some(ConsoleCommand::Action(ConsoleAction::Learn {
+                target: ConsoleTargetKind::Stop,
+                index: 0,
+                enable: true
+            }))
+        );
+        assert_eq!(
+            handle_key(KeyCode::Backspace, &view, &mut state),
+            Some(ConsoleCommand::Action(ConsoleAction::ClearBinding {
+                target: ConsoleTargetKind::Stop,
+                index: 0
+            }))
         );
         // Letters are left alone: they play notes.
         assert_eq!(handle_key(KeyCode::Char('x'), &view, &mut state), None);

@@ -1035,3 +1035,38 @@ input[type="number"] {
 .console-slider-label {
   min-width: 8rem;
 }
+
+.console-learning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid #c0392b;
+  border-radius: var(--radius);
+  color: #ff8a7a;
+  font-weight: 600;
+}
+.console-menu-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+.console-menu {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+  min-width: 16rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.console-menu h3 {
+  margin: 0 0 0.25rem;
+}

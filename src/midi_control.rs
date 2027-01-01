@@ -29,6 +29,30 @@ pub enum ControlAction {
     LoadPreset {
         slot_index: usize,
     },
+    /// Organ mode: switch a stop on or off, or toggle it (`active` None).
+    ConsoleStop {
+        id: String,
+        active: Option<bool>,
+    },
+    /// Organ mode: switch a coupler on or off, or toggle it (`active` None).
+    ConsoleCoupler {
+        id: String,
+        active: Option<bool>,
+    },
+    /// Organ mode: press a combination.
+    ConsoleCombination {
+        id: String,
+    },
+}
+
+/// What a console binding is attached to. Ids come from the organ
+/// definition, so bindings survive changes in the order of stops.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsoleTargetKind {
+    Stop,
+    Coupler,
+    Combination,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -43,6 +67,14 @@ pub struct MidiControlMap {
     // Map<PresetSlotIndex, Trigger> (0-11)
     #[serde(default)]
     pub presets: HashMap<usize, Option<MidiEventSpec>>,
+
+    // --- Organ mode (keyed by the ids of the organ definition) ---
+    #[serde(default)]
+    pub console_stops: HashMap<String, StopChannelControl>,
+    #[serde(default)]
+    pub console_couplers: HashMap<String, StopChannelControl>,
+    #[serde(default)]
+    pub console_combinations: HashMap<String, MidiEventSpec>,
 }
 
 impl MidiControlMap {
@@ -51,7 +83,94 @@ impl MidiControlMap {
             stops: HashMap::new(),
             tremulants: HashMap::new(),
             presets: HashMap::new(),
+            console_stops: HashMap::new(),
+            console_couplers: HashMap::new(),
+            console_combinations: HashMap::new(),
         }
+    }
+
+    /// Binds a MIDI event to a console element. Combinations only have a
+    /// trigger; for them `is_enable_action` is ignored.
+    pub fn learn_console(
+        &mut self,
+        kind: &ConsoleTargetKind,
+        id: &str,
+        event: MidiEventSpec,
+        is_enable_action: bool,
+    ) {
+        let controls = match kind {
+            ConsoleTargetKind::Stop => &mut self.console_stops,
+            ConsoleTargetKind::Coupler => &mut self.console_couplers,
+            ConsoleTargetKind::Combination => {
+                self.console_combinations.insert(id.to_string(), event);
+                return;
+            }
+        };
+        let entry = controls.entry(id.to_string()).or_default();
+        if is_enable_action {
+            entry.enable_event = Some(event);
+        } else {
+            entry.disable_event = Some(event);
+        }
+    }
+
+    pub fn clear_console(&mut self, kind: &ConsoleTargetKind, id: &str) {
+        match kind {
+            ConsoleTargetKind::Stop => {
+                self.console_stops.remove(id);
+            }
+            ConsoleTargetKind::Coupler => {
+                self.console_couplers.remove(id);
+            }
+            ConsoleTargetKind::Combination => {
+                self.console_combinations.remove(id);
+            }
+        }
+    }
+
+    /// A short description of what is bound to a console element, if anything.
+    pub fn describe_console(&self, kind: &ConsoleTargetKind, id: &str) -> Option<String> {
+        let control = match kind {
+            ConsoleTargetKind::Stop => self.console_stops.get(id)?,
+            ConsoleTargetKind::Coupler => self.console_couplers.get(id)?,
+            ConsoleTargetKind::Combination => {
+                return self.console_combinations.get(id).map(|e| e.to_string());
+            }
+        };
+        match (&control.enable_event, &control.disable_event) {
+            (Some(on), Some(off)) => Some(format!("{} / {}", on, off)),
+            (Some(on), None) => Some(on.to_string()),
+            (None, Some(off)) => Some(format!("- / {}", off)),
+            (None, None) => None,
+        }
+    }
+
+    /// Checks incoming MIDI against the organ-mode bindings. An element with
+    /// only an "on" event is toggled by it, which suits a single push button.
+    pub fn check_console_event(&self, incoming: &MidiEventSpec) -> Vec<ControlAction> {
+        let mut actions = Vec::new();
+        let mut check = |controls: &HashMap<String, StopChannelControl>,
+                         make: &dyn Fn(String, Option<bool>) -> ControlAction| {
+            for (id, control) in controls {
+                if control.enable_event.as_ref() == Some(incoming) {
+                    let active = control.disable_event.is_some().then_some(true);
+                    actions.push(make(id.clone(), active));
+                } else if control.disable_event.as_ref() == Some(incoming) {
+                    actions.push(make(id.clone(), Some(false)));
+                }
+            }
+        };
+        check(&self.console_stops, &|id, active| ControlAction::ConsoleStop { id, active });
+        check(&self.console_couplers, &|id, active| ControlAction::ConsoleCoupler {
+            id,
+            active,
+        });
+        for (id, trigger) in &self.console_combinations {
+            if trigger == incoming {
+                actions.push(ControlAction::ConsoleCombination { id: id.clone() });
+            }
+        }
+        actions
     }
 
     pub fn get_file_path(organ_id: &str) -> PathBuf {
@@ -199,5 +318,74 @@ impl MidiControlMap {
         }
 
         actions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(note: u8, off: bool) -> MidiEventSpec {
+        MidiEventSpec::Note {
+            channel: 15,
+            note,
+            is_note_off: off,
+        }
+    }
+
+    #[test]
+    fn console_bindings_switch_toggle_and_trigger() {
+        let mut map = MidiControlMap::new();
+        map.learn_console(&ConsoleTargetKind::Stop, "007", note(10, false), true);
+        // Only an "on" event: it toggles.
+        assert_eq!(
+            map.check_console_event(&note(10, false)),
+            [ControlAction::ConsoleStop {
+                id: "007".into(),
+                active: None
+            }]
+        );
+        // With an "off" event too, each does exactly its job.
+        map.learn_console(&ConsoleTargetKind::Stop, "007", note(10, true), false);
+        assert_eq!(
+            map.check_console_event(&note(10, false)),
+            [ControlAction::ConsoleStop {
+                id: "007".into(),
+                active: Some(true)
+            }]
+        );
+        assert_eq!(
+            map.check_console_event(&note(10, true)),
+            [ControlAction::ConsoleStop {
+                id: "007".into(),
+                active: Some(false)
+            }]
+        );
+
+        map.learn_console(&ConsoleTargetKind::Coupler, "c1", note(11, false), true);
+        map.learn_console(&ConsoleTargetKind::Combination, "G001", note(12, false), true);
+        assert_eq!(
+            map.check_console_event(&note(12, false)),
+            [ControlAction::ConsoleCombination { id: "G001".into() }]
+        );
+        assert!(map.check_console_event(&note(99, false)).is_empty());
+        // Direct-mode bindings are a separate table.
+        assert!(map.check_event(&note(10, false)).is_empty());
+
+        assert!(map
+            .describe_console(&ConsoleTargetKind::Stop, "007")
+            .unwrap()
+            .contains(" / "));
+        assert!(map.describe_console(&ConsoleTargetKind::Stop, "008").is_none());
+        map.clear_console(&ConsoleTargetKind::Stop, "007");
+        assert!(map.check_console_event(&note(10, false)).is_empty());
+
+        // The bindings survive saving, and old files without them still load.
+        let json = serde_json::to_string(&map).unwrap();
+        let back: MidiControlMap = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.console_couplers.len(), 1);
+        assert_eq!(back.console_combinations.len(), 1);
+        let old: MidiControlMap = serde_json::from_str(r#"{"stops":{}}"#).unwrap();
+        assert!(old.console_stops.is_empty());
     }
 }

@@ -4,6 +4,7 @@ use eframe::egui;
 use rust_i18n::t;
 
 use crate::console_state::{ConsoleAction, ConsoleView, ItemView};
+use crate::midi_control::ConsoleTargetKind;
 
 /// What the user did in the console view during one frame.
 #[derive(Default)]
@@ -16,7 +17,7 @@ pub struct ConsoleResponse {
 
 const MANUAL_WIDTH: f32 = 230.0;
 
-fn toggle_button(ui: &mut egui::Ui, name: &str, active: bool, fill: egui::Color32) -> bool {
+fn toggle_button(ui: &mut egui::Ui, name: &str, active: bool, fill: egui::Color32) -> egui::Response {
     let text = if active {
         egui::RichText::new(name).strong().color(egui::Color32::BLACK)
     } else {
@@ -26,7 +27,57 @@ fn toggle_button(ui: &mut egui::Ui, name: &str, active: bool, fill: egui::Color3
     if active {
         button = button.fill(fill);
     }
-    ui.add_sized([ui.available_width(), 24.0], button).clicked()
+    ui.add_sized([ui.available_width(), 24.0], button)
+}
+
+/// Adds the MIDI-learn context menu (right click) and the binding tooltip
+/// to a console button, and reports whether it was clicked.
+fn with_learn_menu(
+    button: egui::Response,
+    item: &ItemView,
+    kind: ConsoleTargetKind,
+    actions: &mut Vec<ConsoleAction>,
+) -> bool {
+    let clicked = button.clicked();
+    let button = match &item.binding {
+        Some(binding) => button.on_hover_text(format!("MIDI: {}", binding)),
+        None => button,
+    };
+    button.context_menu(|ui| {
+        let mut learn = |ui: &mut egui::Ui, label: String, enable: bool| {
+            if ui.button(label).clicked() {
+                actions.push(ConsoleAction::Learn {
+                    target: kind.clone(),
+                    index: item.index,
+                    enable,
+                });
+                ui.close();
+            }
+        };
+        if kind == ConsoleTargetKind::Combination {
+            learn(ui, t!("console.learn_trigger").to_string(), true);
+        } else {
+            learn(ui, t!("console.learn_on").to_string(), true);
+            learn(ui, t!("console.learn_off").to_string(), false);
+        }
+        if item.binding.is_some() && ui.button(t!("console.learn_clear")).clicked() {
+            actions.push(ConsoleAction::ClearBinding {
+                target: kind.clone(),
+                index: item.index,
+            });
+            ui.close();
+        }
+    });
+    clicked
+}
+
+/// Name with a marker when a MIDI event is bound to the element.
+fn label_of(item: &ItemView) -> String {
+    if item.binding.is_some() {
+        format!("{} ♪", item.name)
+    } else {
+        item.name.clone()
+    }
 }
 
 fn group_label(ui: &mut egui::Ui, text: &str) {
@@ -55,7 +106,13 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                 !view.generals.is_empty() || view.manuals.iter().any(|m| !m.divisionals.is_empty());
             ui.horizontal_wrapped(|ui| {
                 for general in &view.generals {
-                    if ui.button(&general.name).clicked() {
+                    let button = ui.button(label_of(general));
+                    if with_learn_menu(
+                        button,
+                        general,
+                        ConsoleTargetKind::Combination,
+                        &mut response.actions,
+                    ) {
                         response.actions.push(ConsoleAction::Combination {
                             index: general.index,
                         });
@@ -98,6 +155,19 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
             });
             if view.capture_armed {
                 ui.label(egui::RichText::new(t!("console.set_hint")).weak());
+            }
+            if let Some(learning) = &view.learning {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        egui::RichText::new(t!("console.learn_waiting", name = learning.name))
+                            .color(set_on)
+                            .strong(),
+                    );
+                    if ui.button(t!("console.learn_cancel")).clicked() {
+                        response.actions.push(ConsoleAction::CancelLearn);
+                    }
+                });
             }
             ui.add_space(6.0);
 
@@ -153,7 +223,14 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
 
                                 group_label(ui, &t!("console.stops"));
                                 for stop in &manual.stops {
-                                    if toggle_button(ui, &stop.name, stop.active, stop_on) {
+                                    let button =
+                                        toggle_button(ui, &label_of(stop), stop.active, stop_on);
+                                    if with_learn_menu(
+                                        button,
+                                        stop,
+                                        ConsoleTargetKind::Stop,
+                                        &mut response.actions,
+                                    ) {
                                         response
                                             .actions
                                             .push(ConsoleAction::ToggleStop { index: stop.index });
@@ -162,8 +239,18 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 if !manual.couplers.is_empty() {
                                     group_label(ui, &t!("console.couplers"));
                                     for coupler in &manual.couplers {
-                                        if toggle_button(ui, &coupler.name, coupler.active, coupler_on)
-                                        {
+                                        let button = toggle_button(
+                                            ui,
+                                            &label_of(coupler),
+                                            coupler.active,
+                                            coupler_on,
+                                        );
+                                        if with_learn_menu(
+                                            button,
+                                            coupler,
+                                            ConsoleTargetKind::Coupler,
+                                            &mut response.actions,
+                                        ) {
                                             response.actions.push(ConsoleAction::ToggleCoupler {
                                                 index: coupler.index,
                                             });
@@ -178,7 +265,9 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                             &tremulant.name,
                                             tremulant.active,
                                             coupler_on,
-                                        ) {
+                                        )
+                                        .clicked()
+                                        {
                                             response.actions.push(ConsoleAction::ToggleTremulant {
                                                 id: tremulant.id.clone(),
                                             });
@@ -188,11 +277,17 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                 if !manual.divisionals.is_empty() {
                                     group_label(ui, &t!("console.combinations"));
                                     ui.horizontal_wrapped(|ui| {
-                                        for ItemView { index, name, .. } in &manual.divisionals {
-                                            if ui.button(name).clicked() {
-                                                response
-                                                    .actions
-                                                    .push(ConsoleAction::Combination { index: *index });
+                                        for divisional in &manual.divisionals {
+                                            let button = ui.button(label_of(divisional));
+                                            if with_learn_menu(
+                                                button,
+                                                divisional,
+                                                ConsoleTargetKind::Combination,
+                                                &mut response.actions,
+                                            ) {
+                                                response.actions.push(ConsoleAction::Combination {
+                                                    index: divisional.index,
+                                                });
                                             }
                                         }
                                     });

@@ -3,11 +3,12 @@ use crate::{
     config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, load_settings, save_settings},
     input::KeyboardLayout,
     midi,
-    midi_control::{ControlAction, MidiControlMap},
+    midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
     midi_recorder::MidiRecorder,
     organ::Organ,
     console_state::{
-        ConsoleAction, ConsoleSettings, ConsoleState, ConsoleView, Registration, SavedRegistration,
+        ConsoleAction, ConsoleSettings, ConsoleState, ConsoleView, LearnView, Registration,
+        SavedRegistration,
     },
     organ::ConsoleElement,
     organ_state::{OrganState, SavedStop, start_organ_state_writer},
@@ -156,6 +157,8 @@ pub struct AppState {
     pub keyboard_manual: usize,
     /// Definition file of the loaded organ (used to reload it).
     pub organ_file: PathBuf,
+    /// Organ-mode MIDI learn waiting for its event.
+    console_learn: Option<ConsoleLearn>,
 
     /// ID of the organ in the library
     pub organ_id: String,
@@ -207,6 +210,18 @@ fn format_mm_ss(total_seconds: u32) -> String {
     let seconds = total_seconds % 60;
     format!("{:02}:{:02}", minutes, seconds)
 }
+
+/// An organ-mode MIDI learn request.
+struct ConsoleLearn {
+    target: ConsoleTargetKind,
+    index: usize,
+    enable: bool,
+    name: String,
+    started: Instant,
+}
+
+/// How long a learn request waits for a MIDI event.
+const CONSOLE_LEARN_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Adds or removes `value` from a set.
 fn set_member<T: Ord>(set: &mut BTreeSet<T>, value: T, on: bool) {
@@ -284,6 +299,7 @@ impl AppState {
             console_settings_path: Some(console_settings_path),
             keyboard_manual,
             organ_file: PathBuf::new(),
+            console_learn: None,
             organ_id: organ_id.to_string(),
             organ_state_tx,
         })
@@ -588,8 +604,39 @@ impl AppState {
 
     /// What the user interfaces draw in organ mode.
     pub fn console_view(&self) -> ConsoleView {
-        self.console
-            .view(&self.organ, self.organ_mode, &self.active_tremulants)
+        let mut view = self
+            .console
+            .view(&self.organ, self.organ_mode, &self.active_tremulants);
+        let map = &self.midi_control_map;
+        let describe = |kind: ConsoleTargetKind, index: usize| {
+            self.console_target_id(&kind, index)
+                .and_then(|id| map.describe_console(&kind, &id))
+        };
+        for manual in &mut view.manuals {
+            for stop in &mut manual.stops {
+                stop.binding = describe(ConsoleTargetKind::Stop, stop.index);
+            }
+            for coupler in &mut manual.couplers {
+                coupler.binding = describe(ConsoleTargetKind::Coupler, coupler.index);
+            }
+            for divisional in &mut manual.divisionals {
+                divisional.binding = describe(ConsoleTargetKind::Combination, divisional.index);
+            }
+        }
+        for general in &mut view.generals {
+            general.binding = describe(ConsoleTargetKind::Combination, general.index);
+        }
+        view.learning = self
+            .console_learn
+            .as_ref()
+            .filter(|l| l.started.elapsed() < CONSOLE_LEARN_TIMEOUT)
+            .map(|l| LearnView {
+                target: l.target.clone(),
+                index: l.index,
+                enable: l.enable,
+                name: l.name.clone(),
+            });
+        view
     }
 
     /// Applies one console action (from any UI, the web API or MIDI).
@@ -674,6 +721,30 @@ impl AppState {
                 if index < self.console.manual_channels.len() {
                     self.console.release_manual(index);
                     self.console.manual_channels[index] = channel.filter(|c| *c < 16);
+                }
+            }
+            ConsoleAction::Learn {
+                target,
+                index,
+                enable,
+            } => {
+                if let Some(name) = self.console_target_name(&target, index) {
+                    // A combination only has a trigger.
+                    let enable = enable || target == ConsoleTargetKind::Combination;
+                    self.console_learn = Some(ConsoleLearn {
+                        target,
+                        index,
+                        enable,
+                        name,
+                        started: Instant::now(),
+                    });
+                }
+            }
+            ConsoleAction::CancelLearn => self.console_learn = None,
+            ConsoleAction::ClearBinding { target, index } => {
+                if let Some(id) = self.console_target_id(&target, index) {
+                    self.midi_control_map.clear_console(&target, &id);
+                    self.save_midi_control_map();
                 }
             }
         }
@@ -825,6 +896,127 @@ impl AppState {
         });
     }
 
+    /// Runs whatever is bound to a MIDI event. Returns true when the event
+    /// was used up by a pending organ-mode MIDI learn and must not be
+    /// treated as a note.
+    fn run_midi_bindings(
+        &mut self,
+        spec: &MidiEventSpec,
+        audio_tx: &Sender<AppMessage>,
+    ) -> Result<bool> {
+        if let Some(learn) = self
+            .console_learn
+            .take()
+            .filter(|l| l.started.elapsed() < CONSOLE_LEARN_TIMEOUT)
+        {
+            // A key release right after starting to learn (e.g. of the key
+            // that was being played) is not what the user wants to bind.
+            let is_release = matches!(spec, MidiEventSpec::Note { is_note_off: true, .. });
+            if learn.enable && is_release {
+                self.console_learn = Some(learn);
+            } else if let Some(id) = self.console_target_id(&learn.target, learn.index) {
+                self.midi_control_map
+                    .learn_console(&learn.target, &id, spec.clone(), learn.enable);
+                self.save_midi_control_map();
+                self.add_midi_log(format!("Learned {} for '{}'", spec, learn.name));
+                self.ws_broadcast(WsMessage::ConsoleChanged);
+                return Ok(true);
+            }
+        }
+
+        for action in self.midi_control_map.check_event(spec) {
+            match action {
+                // The channel mapping of direct mode is left alone in organ mode.
+                ControlAction::SetStop {
+                    index,
+                    internal_channel,
+                    active,
+                } => {
+                    if !self.organ_mode {
+                        self.set_stop_channel_state(index, internal_channel, active, audio_tx)?;
+                    }
+                }
+                ControlAction::SetTremulant { id, active } => {
+                    self.set_tremulant_active(id, active, audio_tx);
+                }
+                ControlAction::LoadPreset { slot_index } => {
+                    let _ = self.recall_preset(slot_index, audio_tx);
+                }
+                _ => {}
+            }
+        }
+        if self.organ_mode {
+            for action in self.midi_control_map.check_console_event(spec) {
+                let console_action = match action {
+                    ControlAction::ConsoleStop { id, active } => self
+                        .organ
+                        .stops
+                        .iter()
+                        .position(|s| s.id_str == id)
+                        .map(|index| match active {
+                            Some(on) => ConsoleAction::SetStop { index, on },
+                            None => ConsoleAction::ToggleStop { index },
+                        }),
+                    ControlAction::ConsoleCoupler { id, active } => self
+                        .organ
+                        .couplers
+                        .iter()
+                        .position(|c| c.id == id)
+                        .map(|index| match active {
+                            Some(on) => ConsoleAction::SetCoupler { index, on },
+                            None => ConsoleAction::ToggleCoupler { index },
+                        }),
+                    ControlAction::ConsoleCombination { id } => self
+                        .organ
+                        .combinations
+                        .iter()
+                        .position(|c| c.id == id)
+                        .map(|index| ConsoleAction::Combination { index }),
+                    _ => None,
+                };
+                if let Some(console_action) = console_action {
+                    self.console_action(console_action, audio_tx);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The definition id of a console element, which bindings are stored under.
+    fn console_target_id(&self, kind: &ConsoleTargetKind, index: usize) -> Option<String> {
+        match kind {
+            ConsoleTargetKind::Stop => self.organ.stops.get(index).map(|s| s.id_str.clone()),
+            ConsoleTargetKind::Coupler => self.organ.couplers.get(index).map(|c| c.id.clone()),
+            ConsoleTargetKind::Combination => {
+                self.organ.combinations.get(index).map(|c| c.id.clone())
+            }
+        }
+    }
+
+    fn console_target_name(&self, kind: &ConsoleTargetKind, index: usize) -> Option<String> {
+        match kind {
+            ConsoleTargetKind::Stop => self.organ.stops.get(index).map(|s| s.name.clone()),
+            ConsoleTargetKind::Coupler => self.organ.couplers.get(index).map(|c| c.name.clone()),
+            ConsoleTargetKind::Combination => {
+                self.organ.combinations.get(index).map(|c| c.name.clone())
+            }
+        }
+    }
+
+    /// Saves the MIDI bindings in the background (not at all in tests).
+    fn save_midi_control_map(&self) {
+        if self.console_settings_path.is_none() {
+            return;
+        }
+        let map = self.midi_control_map.clone();
+        let organ_id = self.organ_id.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = map.save(&organ_id) {
+                log::error!("Failed to save MIDI bindings: {}", e);
+            }
+        });
+    }
+
     /// Processes an incoming TuiMessage, updates state, and sends AppMessages.
     /// This is the core message-handling logic for both UIs.
     pub fn handle_tui_message(
@@ -847,23 +1039,8 @@ impl AppState {
                 self.last_midi_event_received = Some((spec.clone(), Instant::now()));
 
                 // Check if this triggers any stop changes
-                let actions = self.midi_control_map.check_event(&spec);
-                for action in actions {
-                    match action {
-                        ControlAction::SetStop {
-                            index,
-                            internal_channel,
-                            active,
-                        } => {
-                            self.set_stop_channel_state(index, internal_channel, active, audio_tx)?;
-                        }
-                        ControlAction::SetTremulant { id, active } => {
-                            self.set_tremulant_active(id, active, audio_tx);
-                        }
-                        ControlAction::LoadPreset { slot_index } => {
-                            let _ = self.recall_preset(slot_index, audio_tx);
-                        }
-                    }
+                if self.run_midi_bindings(&spec, audio_tx)? {
+                    return Ok(());
                 }
 
                 // Track the active note (for visuals/logic)
@@ -900,23 +1077,8 @@ impl AppState {
                 self.last_midi_event_received = Some((spec.clone(), Instant::now()));
 
                 // Check if this triggers any stop changes
-                let actions = self.midi_control_map.check_event(&spec);
-                for action in actions {
-                    match action {
-                        ControlAction::SetStop {
-                            index,
-                            internal_channel,
-                            active,
-                        } => {
-                            self.set_stop_channel_state(index, internal_channel, active, audio_tx)?;
-                        }
-                        ControlAction::SetTremulant { id, active } => {
-                            self.set_tremulant_active(id, active, audio_tx);
-                        }
-                        ControlAction::LoadPreset { slot_index } => {
-                            let _ = self.recall_preset(slot_index, audio_tx);
-                        }
-                    }
+                if self.run_midi_bindings(&spec, audio_tx)? {
+                    return Ok(());
                 }
 
                 // Stop tracking the active note
@@ -949,23 +1111,8 @@ impl AppState {
                 self.last_sysex = Some(data); // Kept for legacy if needed
 
                 // Check if this SysEx triggers any stop changes (e.g. Stop Toggle via SysEx)
-                let actions = self.midi_control_map.check_event(&spec);
-                for action in actions {
-                    match action {
-                        ControlAction::SetStop {
-                            index,
-                            internal_channel,
-                            active,
-                        } => {
-                            self.set_stop_channel_state(index, internal_channel, active, audio_tx)?;
-                        }
-                        ControlAction::SetTremulant { id, active } => {
-                            self.set_tremulant_active(id, active, audio_tx);
-                        }
-                        ControlAction::LoadPreset { slot_index } => {
-                            let _ = self.recall_preset(slot_index, audio_tx);
-                        }
-                    }
+                if self.run_midi_bindings(&spec, audio_tx)? {
+                    return Ok(());
                 }
             }
             TuiMessage::MidiControlChange(controller, value, channel) => {
@@ -1898,5 +2045,80 @@ mod tests {
         assert!(drain(&rx).is_empty());
         let old: Preset = serde_json::from_str(r#"{"name":"x","stop_channels":{}}"#).unwrap();
         assert!(old.console.is_none());
+    }
+
+    #[test]
+    fn midi_learn_binds_console_elements() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        drain(&rx);
+        let learn = |target, index, enable| ConsoleAction::Learn {
+            target,
+            index,
+            enable,
+        };
+
+        // Learn a piston for Stop A. The learned key press itself makes no sound.
+        state.console_action(learn(ConsoleTargetKind::Stop, 0, true), &tx);
+        let view = state.console_view();
+        assert_eq!(view.learning.as_ref().unwrap().name, "Stop A");
+        note_off(&mut state, &tx, 99, 15); // a stray release is not learned
+        assert!(state.console_view().learning.is_some());
+        note_on(&mut state, &tx, 20, 15);
+        assert!(drain(&rx).is_empty());
+        let view = state.console_view();
+        assert!(view.learning.is_none());
+        assert!(view.manuals[0].stops[0].binding.as_ref().unwrap().contains("20"));
+        assert!(view.manuals[1].stops[0].binding.is_none());
+
+        // With only an "on" event the piston toggles the stop.
+        note_on(&mut state, &tx, 60, 0);
+        note_on(&mut state, &tx, 20, 15);
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+        note_on(&mut state, &tx, 20, 15);
+        assert_eq!(drain(&rx), ["off 60 Stop A"]);
+
+        // Coupler with separate on and off events.
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
+        state.console_action(learn(ConsoleTargetKind::Coupler, 0, true), &tx);
+        note_on(&mut state, &tx, 21, 15);
+        state.console_action(learn(ConsoleTargetKind::Coupler, 0, false), &tx);
+        note_on(&mut state, &tx, 22, 15);
+        note_on(&mut state, &tx, 21, 15);
+        assert_eq!(drain(&rx), ["on 60 Stop B"]);
+        note_on(&mut state, &tx, 21, 15); // "on" again changes nothing
+        assert!(drain(&rx).is_empty());
+        note_on(&mut state, &tx, 22, 15);
+        assert_eq!(drain(&rx), ["off 60 Stop B"]);
+
+        // A combination is triggered by its event.
+        state.console_action(learn(ConsoleTargetKind::Combination, 0, true), &tx);
+        note_on(&mut state, &tx, 23, 15);
+        state.console_action(ConsoleAction::Cancel, &tx);
+        drain(&rx);
+        note_on(&mut state, &tx, 23, 15);
+        assert_eq!(state.console.engaged_stops, BTreeSet::from([0, 1]));
+        assert!(state.console_view().generals[0].binding.is_some());
+
+        // Cleared bindings and direct mode do nothing.
+        state.console_action(
+            ConsoleAction::ClearBinding {
+                target: ConsoleTargetKind::Combination,
+                index: 0,
+            },
+            &tx,
+        );
+        state.console_action(ConsoleAction::Cancel, &tx);
+        note_on(&mut state, &tx, 23, 15);
+        assert!(state.console.engaged_stops.is_empty());
+        state.set_organ_mode(false, &tx);
+        note_on(&mut state, &tx, 20, 15);
+        assert!(state.console.engaged_stops.is_empty());
+
+        // Cancelling a learn request leaves events alone.
+        state.set_organ_mode(true, &tx);
+        state.console_action(learn(ConsoleTargetKind::Stop, 1, true), &tx);
+        state.console_action(ConsoleAction::CancelLearn, &tx);
+        assert!(state.console_view().learning.is_none());
     }
 }

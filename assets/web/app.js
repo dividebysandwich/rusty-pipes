@@ -695,6 +695,71 @@ function consoleButton(label, active, onTap, extraClass) {
   return b;
 }
 
+// A console button that can have a MIDI event bound to it: tap acts,
+// long-press or right-click opens the MIDI-learn menu.
+function consoleLearnable(kind, item, active, onTap, extraClass) {
+  const b = document.createElement("button");
+  b.className = "console-item" + (extraClass ? " " + extraClass : "");
+  if (active) b.classList.add("active");
+  b.textContent = item.binding ? item.name + " ♪" : item.name;
+  if (item.binding) b.title = "MIDI: " + item.binding;
+  bindActivation(b, { onTap, onLong: () => openConsoleLearnMenu(kind, item) });
+  b.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openConsoleLearnMenu(kind, item);
+  });
+  return b;
+}
+
+function closeConsoleLearnMenu() {
+  const old = document.getElementById("console-learn-menu");
+  if (old) old.remove();
+}
+
+function openConsoleLearnMenu(kind, item) {
+  closeConsoleLearnMenu();
+  const overlay = document.createElement("div");
+  overlay.id = "console-learn-menu";
+  overlay.className = "console-menu-overlay";
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) closeConsoleLearnMenu();
+  });
+  const box = document.createElement("div");
+  box.className = "console-menu";
+  const title = document.createElement("h3");
+  title.textContent = item.name;
+  box.appendChild(title);
+  if (item.binding) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "MIDI: " + item.binding;
+    box.appendChild(p);
+  }
+  const add = (label, action) => {
+    const b = document.createElement("button");
+    b.className = "console-item";
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      closeConsoleLearnMenu();
+      if (action) consoleAction(action);
+    });
+    box.appendChild(b);
+  };
+  const learn = (enable) => ({ action: "learn", target: kind, index: item.index, enable });
+  if (kind === "combination") {
+    add(t("console_learn_trigger"), learn(true));
+  } else {
+    add(t("console_learn_on"), learn(true));
+    add(t("console_learn_off"), learn(false));
+  }
+  if (item.binding) {
+    add(t("console_learn_clear"), { action: "clear_binding", target: kind, index: item.index });
+  }
+  add(t("console_learn_cancel"), null);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+}
+
 function consoleGroup(parent, title, items) {
   if (items.length === 0) return;
   const h = document.createElement("h4");
@@ -755,8 +820,19 @@ function renderConsole() {
   // Generals, Set and Cancel
   const top = document.createElement("div");
   top.className = "console-top";
+  if (view.learning) {
+    const banner = document.createElement("div");
+    banner.className = "console-learning";
+    const text = document.createElement("span");
+    text.textContent = t("console_learn_waiting", { name: view.learning.name });
+    banner.appendChild(text);
+    banner.appendChild(
+      consoleButton(t("console_learn_cancel"), false, () => consoleAction({ action: "cancel_learn" }))
+    );
+    body.appendChild(banner);
+  }
   const generalItems = view.generals.map((g) =>
-    consoleButton(g.name, false, () => consoleAction({ action: "combination", index: g.index }), "combination")
+    consoleLearnable("combination", g, false, () => consoleAction({ action: "combination", index: g.index }), "combination")
   );
   const hasCombinations =
     view.generals.length > 0 || view.manuals.some((m) => m.divisionals.length > 0);
@@ -817,14 +893,14 @@ function renderConsole() {
       col,
       t("console_stops"),
       m.stops.map((s) =>
-        consoleButton(s.name, s.active, () => consoleAction({ action: "toggle_stop", index: s.index }))
+        consoleLearnable("stop", s, s.active, () => consoleAction({ action: "toggle_stop", index: s.index }))
       )
     );
     consoleGroup(
       col,
       t("console_couplers"),
       m.couplers.map((c) =>
-        consoleButton(c.name, c.active, () => consoleAction({ action: "toggle_coupler", index: c.index }), "coupler")
+        consoleLearnable("coupler", c, c.active, () => consoleAction({ action: "toggle_coupler", index: c.index }), "coupler")
       )
     );
     consoleGroup(
@@ -838,7 +914,7 @@ function renderConsole() {
       col,
       t("console_combinations"),
       m.divisionals.map((d) =>
-        consoleButton(d.name, false, () => consoleAction({ action: "combination", index: d.index }), "combination")
+        consoleLearnable("combination", d, false, () => consoleAction({ action: "combination", index: d.index }), "combination")
       )
     );
     manuals.appendChild(col);
@@ -901,6 +977,11 @@ function renderConsole() {
     extras.appendChild(box);
   }
   body.appendChild(extras);
+
+  const learnHint = document.createElement("p");
+  learnHint.className = "muted";
+  learnHint.textContent = t("console_learn_hint");
+  body.appendChild(learnHint);
 }
 
 function setupConsoleControls() {
