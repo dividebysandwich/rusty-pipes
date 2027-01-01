@@ -5,12 +5,16 @@ use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tokio::sync::broadcast;
 
+use crate::app::WsMessage;
 use crate::audio::{
     get_audio_device_names, get_default_audio_device_name, get_supported_sample_rates,
     is_same_device,
 };
 use crate::input::KeyboardLayout;
+use crate::midi_devices::{MIDI_SCAN_INTERVAL, list_midi_ports};
 use crate::voice::MAX_NEW_VOICES_PER_BLOCK;
 
 fn default_max_new_voices_per_block() -> usize {
@@ -80,6 +84,48 @@ impl Default for MidiDeviceConfig {
             simple_target_channel: 0,
             // Default 1:1 mapping (0->0, 1->1, etc.)
             complex_mapping: std::array::from_fn(|i| i as u8),
+        }
+    }
+}
+
+/// Returns the part of a MIDI port name that stays the same when a device is
+/// reconnected. ALSA appends the client and port number, which can change
+/// ("Digital Piano MIDI 1 16:0").
+fn stable_midi_name(name: &str) -> &str {
+    let is_number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match name.rsplit_once(' ') {
+        Some((base, address))
+            if address
+                .split_once(':')
+                .is_some_and(|(client, port)| is_number(client) && is_number(port)) =>
+        {
+            base
+        }
+        _ => name,
+    }
+}
+
+/// Matches the saved devices with the connected ports. A known device that got
+/// a new port number keeps its settings, a new one is added (disabled). Equal
+/// devices can't be told apart, so an enabled entry is preferred.
+pub fn sync_midi_devices(devices: &mut Vec<MidiDeviceConfig>, port_names: &[String]) {
+    for name in port_names {
+        if devices.iter().any(|d| d.name == *name) {
+            continue;
+        }
+        let known_device = devices
+            .iter_mut()
+            .filter(|d| {
+                stable_midi_name(&d.name) == stable_midi_name(name) && !port_names.contains(&d.name)
+            })
+            .min_by_key(|d| !d.enabled);
+        if let Some(device) = known_device {
+            device.name = name.clone();
+        } else {
+            devices.push(MidiDeviceConfig {
+                name: name.clone(),
+                ..Default::default()
+            });
         }
     }
 }
@@ -250,7 +296,8 @@ pub struct RuntimeConfig {
     pub midi_file: Option<PathBuf>,
     pub audio_device_name: Option<String>,
     pub sample_rate: u32,
-    pub active_midi_devices: Vec<(MidiInputPort, MidiDeviceConfig)>,
+    /// All known devices, connected or not. The enabled ones are used.
+    pub midi_devices: Vec<MidiDeviceConfig>,
     pub lcd_displays: Vec<LcdDisplayConfig>,
 }
 
@@ -375,17 +422,45 @@ pub struct ConfigShared {
     /// this to decide whether to refresh internal mirror fields (e.g. the
     /// audio device combo's selected index).
     pub revision: u64,
+    /// Tells connected web clients about changes found by `poll_midi_ports`.
+    ws_broadcaster: broadcast::Sender<WsMessage>,
+    last_midi_scan: Instant,
 }
 
 impl ConfigShared {
-    pub fn new(state: ConfigState, midi_input_arc: Arc<Mutex<Option<MidiInput>>>) -> Self {
+    pub fn new(
+        state: ConfigState,
+        midi_input_arc: Arc<Mutex<Option<MidiInput>>>,
+        ws_broadcaster: broadcast::Sender<WsMessage>,
+    ) -> Self {
         Self {
             state,
             midi_input_arc,
             web_start_request: None,
             web_quit_request: false,
             revision: 0,
+            ws_broadcaster,
+            last_midi_scan: Instant::now(),
         }
+    }
+
+    /// Looks for MIDI devices that were switched on or off, at most once per
+    /// scan interval. Returns true if the list has changed.
+    pub fn poll_midi_ports(&mut self) -> bool {
+        if self.last_midi_scan.elapsed() < MIDI_SCAN_INTERVAL {
+            return false;
+        }
+        let names = |ports: &[(MidiInputPort, String)]| -> Vec<String> {
+            ports.iter().map(|(_, name)| name.clone()).collect()
+        };
+        let old_names = names(&self.state.system_midi_ports);
+        let old_revision = self.revision;
+        if self.rescan_midi_ports().is_err() || names(&self.state.system_midi_ports) == old_names {
+            self.revision = old_revision;
+            return false;
+        }
+        let _ = self.ws_broadcaster.send(WsMessage::Refetch);
+        true
     }
 
     /// Re-enumerates connected MIDI ports and updates the shared state. New
@@ -394,26 +469,12 @@ impl ConfigShared {
     /// settings list (so unplugging a device doesn't lose its mapping) but
     /// will not appear in `system_midi_ports`.
     pub fn rescan_midi_ports(&mut self) -> Result<()> {
+        self.last_midi_scan = Instant::now();
         let mut new_ports = Vec::new();
         if let Some(midi_in) = self.midi_input_arc.lock().unwrap().as_ref() {
-            for port in midi_in.ports() {
-                if let Ok(name) = midi_in.port_name(&port) {
-                    new_ports.push((port, name.clone()));
-                    if !self
-                        .state
-                        .settings
-                        .midi_devices
-                        .iter()
-                        .any(|d| d.name == name)
-                    {
-                        self.state.settings.midi_devices.push(MidiDeviceConfig {
-                            name,
-                            enabled: false,
-                            ..Default::default()
-                        });
-                    }
-                }
-            }
+            new_ports = list_midi_ports(midi_in);
+            let names: Vec<String> = new_ports.iter().map(|(_, name)| name.clone()).collect();
+            sync_midi_devices(&mut self.state.settings.midi_devices, &names);
         }
         self.state.system_midi_ports = new_ports;
         self.revision = self.revision.wrapping_add(1);
@@ -446,21 +507,12 @@ impl ConfigState {
         let mut system_midi_ports = Vec::new();
 
         if let Some(midi_in) = midi_input_arc.lock().unwrap().as_ref() {
-            for port in midi_in.ports() {
-                if let Ok(name) = midi_in.port_name(&port) {
-                    system_midi_ports.push((port, name.clone()));
-
-                    // Sync settings with detected ports.
-                    // If a detected port is not in settings, add it (disabled by default).
-                    if !settings.midi_devices.iter().any(|d| d.name == name) {
-                        settings.midi_devices.push(MidiDeviceConfig {
-                            name,
-                            enabled: false,
-                            ..Default::default()
-                        });
-                    }
-                }
-            }
+            system_midi_ports = list_midi_ports(midi_in);
+            let names: Vec<String> = system_midi_ports
+                .iter()
+                .map(|(_, name)| name.clone())
+                .collect();
+            sync_midi_devices(&mut settings.midi_devices, &names);
         } else {
             error_msg = Some("Failed to initialize MIDI.".to_string());
         }
@@ -527,5 +579,72 @@ impl ConfigState {
             available_sample_rates,
             available_ir_files,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(name: &str, channel: u8) -> MidiDeviceConfig {
+        MidiDeviceConfig {
+            name: name.to_string(),
+            enabled: true,
+            simple_target_channel: channel,
+            ..Default::default()
+        }
+    }
+
+    fn sync(devices: &mut Vec<MidiDeviceConfig>, ports: &[&str]) -> Vec<(String, bool, u8)> {
+        let ports: Vec<String> = ports.iter().map(|p| p.to_string()).collect();
+        sync_midi_devices(devices, &ports);
+        devices
+            .iter()
+            .map(|d| (d.name.clone(), d.enabled, d.simple_target_channel))
+            .collect()
+    }
+
+    #[test]
+    fn device_keeps_settings_with_new_port_number() {
+        let mut devices = vec![device("Piano:Piano MIDI 1 16:0", 3)];
+        assert_eq!(
+            sync(
+                &mut devices,
+                &["Through:Through 14:0", "Piano:Piano MIDI 1 24:0"]
+            ),
+            [
+                ("Piano:Piano MIDI 1 24:0".to_string(), true, 3),
+                ("Through:Through 14:0".to_string(), false, 0),
+            ]
+        );
+        // Switched off: stays in the list
+        assert_eq!(sync(&mut devices, &[]).len(), 2);
+    }
+
+    #[test]
+    fn equal_devices_are_not_mixed_up() {
+        let mut devices = vec![device("Keys:Keys 20:0", 1)];
+        assert_eq!(
+            sync(&mut devices, &["Keys:Keys 24:0", "Keys:Keys 20:0"]),
+            [
+                ("Keys:Keys 20:0".to_string(), true, 1),
+                ("Keys:Keys 24:0".to_string(), false, 0),
+            ]
+        );
+        // An enabled device wins over a disabled one with the same name
+        let mut devices = vec![
+            MidiDeviceConfig {
+                enabled: false,
+                ..device("Keys:Keys 20:0", 1)
+            },
+            device("Keys:Keys 24:0", 2),
+        ];
+        assert_eq!(
+            sync(&mut devices, &["Keys:Keys 28:0"])[1],
+            ("Keys:Keys 28:0".to_string(), true, 2)
+        );
+        // Names without a port number only match exactly
+        let mut devices = vec![device("Organ 1", 1)];
+        assert_eq!(sync(&mut devices, &["Organ 2"]).len(), 2);
     }
 }

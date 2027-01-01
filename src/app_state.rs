@@ -55,6 +55,7 @@ pub fn connect_to_midi(
     tui_tx: &Sender<TuiMessage>,
     config: MidiDeviceConfig, // New Argument
     shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
+    held_notes: midi::HeldNotes,
 ) -> Result<MidiInputConnection<()>> {
     // We delegate to the logic in midi.rs, which sets up the callback
     // with the specific channel mapping rules found in `config`.
@@ -65,6 +66,7 @@ pub fn connect_to_midi(
         tui_tx,
         config,
         shared_midi_recorder,
+        held_notes,
     )
 }
 
@@ -123,7 +125,8 @@ pub struct AppState {
     pub last_sysex: Option<Vec<u8>>, // Kept for legacy compatibility if needed, but MidiEventSpec::SysEx covers this
 
     // LCD / MIDI Out
-    pub midi_out: Vec<MidiOutputConnection>,
+    /// Open outputs with the name of their device
+    pub midi_out: Vec<(String, MidiOutputConnection)>,
     pub lcd_displays: Vec<LcdDisplayConfig>,
 
     /// Active MIDI-learn session initiated from the web UI. The REST poll
@@ -336,7 +339,7 @@ impl AppState {
             };
 
             // Send to ALL connected value outputs
-            for conn in &mut self.midi_out {
+            for (_, conn) in &mut self.midi_out {
                 midi::send_lcd_sysex(
                     conn,
                     display.id,
