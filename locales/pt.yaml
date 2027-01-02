@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Grav %{format}"
   rec_wav_stop: "⏹ Parar %{format}"
 
-  presets_heading: "Presets"
   recall_label: "Carregar (F1-F12):"
   save_label: "Salvar (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Conectado"
   status_reconnecting_fmt: "Reconectando em %{secs}s…"
 
-  tab_presets: "Presets"
   tab_stops: "Registros"
   tab_tremulants: "Trêmulos"
   tab_audio: "Áudio"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avançado"
 
-  presets_hint: "Toque em um preset para carregar. Pressione longamente (ou clique direito) para salvar ou aprender um gatilho MIDI."
   stops_channel_label: "Canal:"
   stops_channel_hint: "Todas as ações afetam este canal."
   channel_fmt: "Canal %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Entrada %{num}"
   midi_modal_done: "Concluído"
 
-  modal_save_preset_title: "Salvar preset"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Nome do preset"
   modal_btn_cancel: "Cancelar"
   modal_btn_save: "Salvar"
   modal_btn_close: "Fechar"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Carregar"
-  preset_action_save: "Salvar estado atual neste slot…"
-  preset_action_learn: "Aprender gatilho MIDI"
-  preset_action_clear: "Limpar binding MIDI"
-  preset_empty: "(vazio)"
 
   modal_stop_title: "Registro"
   stop_actions_channel_fmt: "Canal %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Aprendido ✓"
   learn_timed_out: "Tempo esgotado — nenhum evento MIDI recebido."
 
-  toast_loaded_fmt: "%{name} carregado"
-  toast_saved_fmt: "Salvo como %{name}"
   toast_panic: "Pânico — todas as notas desligadas"
   toast_loading_organ: "Carregando órgão…"
   toast_reloading: "Recarregando…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Gravação de áudio salva"
   toast_cleared_stop_fmt: "Bindings limpos para %{name} ch %{num}"
   toast_cleared_tremulant_fmt: "Bindings limpos para %{name}"
-  toast_cleared_preset_fmt: "Binding MIDI limpo para F%{num}"
   toast_learned_fmt: "Aprendido: %{event}"
 
   err_stop_toggle_fmt: "Falha ao alternar registro: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "À espera de um evento MIDI para %{name}…"
   learn_cancel: "Cancelar"
   learn_hint: "Clique com o botão direito ou prima longamente um registo, acoplamento ou combinação para lhe atribuir um evento MIDI."
+
+combinations:
+  title: "Combinações"
+  set_hint: "O próximo botão guarda"
+  previous: "Anterior"
+  next: "Seguinte"
+  cancel: "Limpar"
+  delete: "Eliminar a combinação"
+  name: "Nome da combinação"

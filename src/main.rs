@@ -28,6 +28,7 @@ mod audio_recorder;
 mod audio_swell;
 #[cfg(test)]
 mod audio_tests;
+mod combinations;
 mod config;
 mod console_graphics;
 mod console_state;
@@ -41,6 +42,7 @@ mod gui_midi_learn;
 mod gui_organ_manager;
 mod gui_theme;
 mod input;
+mod json_file;
 mod loading_ui;
 mod midi;
 mod midi_control;

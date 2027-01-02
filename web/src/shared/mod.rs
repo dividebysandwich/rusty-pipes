@@ -1,6 +1,8 @@
 pub mod api;
+pub mod combinations;
 pub mod connection;
 pub mod format;
+pub mod media;
 pub mod panel_logic;
 pub mod settings;
 pub mod store;

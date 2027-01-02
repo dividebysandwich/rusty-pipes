@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Запис %{format}"
   rec_wav_stop: "⏹ Стоп %{format}"
 
-  presets_heading: "Пресет (Налаштування)"
   recall_label: "Виклик (F1-F12):"
   save_label: "Збереження (Shift+F1-F12):"
   default_preset_name_fmt: "Пресет F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Підключено"
   status_reconnecting_fmt: "Повторне підключення через %{secs}с…"
 
-  tab_presets: "Пресети"
   tab_stops: "Регістри"
   tab_tremulants: "Тремулянти"
   tab_audio: "Звук"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Розширені"
 
-  presets_hint: "Торкніться пресета, щоб завантажити. Довге натискання (або правий клік) для збереження або навчання MIDI тригера."
   stops_channel_label: "Канал:"
   stops_channel_hint: "Усі дії перемикання застосовуються до цього каналу."
   channel_fmt: "Канал %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Вхід %{num}"
   midi_modal_done: "Готово"
 
-  modal_save_preset_title: "Зберегти пресет"
-  modal_save_preset_slot_label: "Слот"
-  modal_save_preset_placeholder: "Назва пресета"
   modal_btn_cancel: "Скасувати"
   modal_btn_save: "Зберегти"
   modal_btn_close: "Закрити"
 
-  modal_preset_title_fmt: "Пресет F%{num}"
-  modal_preset_title_named_fmt: "Пресет F%{num} — %{name}"
   preset_action_load: "Завантажити"
-  preset_action_save: "Зберегти поточний стан у цей слот…"
-  preset_action_learn: "Навчити MIDI тригер"
-  preset_action_clear: "Очистити прив'язку MIDI"
-  preset_empty: "(порожньо)"
 
   modal_stop_title: "Регістр"
   stop_actions_channel_fmt: "Канал %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Навчено ✓"
   learn_timed_out: "Час вичерпано — подія MIDI не отримана."
 
-  toast_loaded_fmt: "%{name} завантажено"
-  toast_saved_fmt: "Збережено як %{name}"
   toast_panic: "Паніка — усі ноти вимкнено"
   toast_loading_organ: "Завантаження органа…"
   toast_reloading: "Перезавантаження…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Запис аудіо збережено"
   toast_cleared_stop_fmt: "Прив'язки очищено для %{name} кн %{num}"
   toast_cleared_tremulant_fmt: "Прив'язки очищено для %{name}"
-  toast_cleared_preset_fmt: "Прив'язку MIDI очищено для F%{num}"
   toast_learned_fmt: "Навчено: %{event}"
 
   err_stop_toggle_fmt: "Не вдалося перемкнути регістр: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Очікування MIDI-події для %{name}…"
   learn_cancel: "Скасувати"
   learn_hint: "Клацніть правою кнопкою або утримуйте регістр, копулу чи комбінацію, щоб прив'язати до них MIDI-подію."
+
+combinations:
+  title: "Комбінації"
+  set_hint: "Наступна кнопка зберігає"
+  previous: "Попередня"
+  next: "Наступна"
+  cancel: "Скинути"
+  delete: "Видалити комбінацію"
+  name: "Назва комбінації"

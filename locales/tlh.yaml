@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ %{format} qon"
   rec_wav_stop: "⏹ %{format} mev"
 
-  presets_heading: "ghun"
   recall_label: "qaw (F1-F12):"
   save_label: "pol (Shift+F1-F12):"
   default_preset_name_fmt: "ghun F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "rarlu'pu'"
   status_reconnecting_fmt: "%{secs}p tlhej rarchu'…"
 
-  tab_presets: "lojmIt cher"
   tab_stops: "ghu'"
   tab_tremulants: "tremulants"
   tab_audio: "wab"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "DubmeH"
 
-  presets_hint: "lojmIt yIqIp lI'meH. nI' yIqIp ghap nIH yIqIp 'ej yIQong qoj MIDI loQ yIghoj."
   stops_channel_label: "Hap:"
   stops_channel_hint: "Hap vam taghlaH Hoch."
   channel_fmt: "Hap %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "'el %{num}"
   midi_modal_done: "rIn"
 
-  modal_save_preset_title: "lojmIt pol"
-  modal_save_preset_slot_label: "ngor"
-  modal_save_preset_placeholder: "lojmIt pong"
   modal_btn_cancel: "qIl"
   modal_btn_save: "pol"
   modal_btn_close: "SoQmoH"
 
-  modal_preset_title_fmt: "lojmIt F%{num}"
-  modal_preset_title_named_fmt: "lojmIt F%{num} — %{name}"
   preset_action_load: "lI'"
-  preset_action_save: "DaH dotlh ngor vam pol…"
-  preset_action_learn: "MIDI loQ yIghoj"
-  preset_action_clear: "MIDI rar Qaw'"
-  preset_empty: "(chIm)"
 
   modal_stop_title: "ghu'"
   stop_actions_channel_fmt: "Hap %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "ghojlu'pu' ✓"
   learn_timed_out: "poH Hutlh — MIDI tIqDaq Hev Suvbe'."
 
-  toast_loaded_fmt: "%{name} lI'lu'pu'"
-  toast_saved_fmt: "%{name} mIw pollu'"
   toast_panic: "QIHchu' — Hoch wabmey choH"
   toast_loading_organ: "'o'rghan lI'lu'…"
   toast_reloading: "lI'qa'lu'…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "wab ghItlh pollu'pu'"
   toast_cleared_stop_fmt: "%{name} h%{num} rar Qaw'lu'pu'"
   toast_cleared_tremulant_fmt: "%{name} rar Qaw'lu'pu'"
-  toast_cleared_preset_fmt: "F%{num} MIDI rar Qaw'lu'pu'"
   toast_learned_fmt: "ghojlu'pu': %{event}"
 
   err_stop_toggle_fmt: "ghu' choHmoH Qapbe': %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "%{name} MIDI wanI' loS…"
   learn_cancel: "qIl"
   learn_hint: "Stop, rarwI', tay'taHghach joq yIvI' nI' MIDI wanI' DararmeH."
+
+combinations:
+  title: "tay'moHghachmey"
+  set_hint: "pol leQ veb"
+  previous: "vorgh"
+  next: "veb"
+  cancel: "Say'moH"
+  delete: "tay'moHghach Qaw'"
+  name: "tay'moHghach pong"

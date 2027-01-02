@@ -57,7 +57,7 @@ pub struct Organ {
     /// Levels of ranks that sliders of the console set (`Organ::switch_network`).
     pub voicing: Voicing,
     /// The buttons that step through registrations, if the organ has a
-    /// stepper. See `ConsoleState::stepper_frame`.
+    /// stepper. They step through the numbered combinations.
     pub stepper: Option<Stepper>,
     /// The blower, bellows and chests, if the organ describes them.
     pub wind: Option<Arc<crate::wind::WindModel>>,

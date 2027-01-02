@@ -1,3 +1,4 @@
+use crate::combinations::function_key_button;
 use crate::app_state::AppState;
 use eframe::egui;
 use rust_i18n::t;
@@ -80,7 +81,7 @@ pub fn draw_midi_learn_modal(
                         if is_enable {
                             state
                                 .midi_control_map
-                                .learn_preset(*slot, event_clone.clone());
+                                .learn_button(function_key_button(*slot), event_clone.clone());
                         }
                     }
                 }
@@ -162,7 +163,8 @@ pub fn draw_midi_learn_modal(
                 LearnTarget::Preset(slot) => {
                     let trigger = {
                         let state = app_state.lock().unwrap();
-                        state.midi_control_map.presets.get(&slot).cloned().flatten()
+                        let button = function_key_button(slot);
+                        state.midi_control_map.find_button_event(&button).cloned()
                     };
                     draw_preset_row(ui, learn_state, slot, trigger, app_state.clone());
                 }
@@ -292,7 +294,7 @@ fn draw_preset_row(
     );
     if cleared {
         let mut state = app_state.lock().unwrap();
-        state.midi_control_map.clear_preset(slot);
+        state.midi_control_map.clear_button(&function_key_button(slot));
         let _ = state.midi_control_map.save(&state.organ_id);
     }
 }

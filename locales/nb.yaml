@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Rec %{format}"
   rec_wav_stop: "⏹ Stopp %{format}"
 
-  presets_heading: "Forhåndsinnstillinger"
   recall_label: "Hent (F1-F12):"
   save_label: "Lagre (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Tilkoblet"
   status_reconnecting_fmt: "Kobler til på nytt om %{secs}s…"
 
-  tab_presets: "Presets"
   tab_stops: "Registre"
   tab_tremulants: "Tremulanter"
   tab_audio: "Lyd"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avansert"
 
-  presets_hint: "Trykk på en preset for å laste. Lang trykk (eller høyreklikk) for å lagre eller lære en MIDI-trigger."
   stops_channel_label: "Kanal:"
   stops_channel_hint: "Alle vekslende handlinger gjelder denne kanalen."
   channel_fmt: "Kanal %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Inngang %{num}"
   midi_modal_done: "Ferdig"
 
-  modal_save_preset_title: "Lagre preset"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Preset-navn"
   modal_btn_cancel: "Avbryt"
   modal_btn_save: "Lagre"
   modal_btn_close: "Lukk"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Last"
-  preset_action_save: "Lagre nåværende tilstand i denne slotten…"
-  preset_action_learn: "Lær MIDI-trigger"
-  preset_action_clear: "Fjern MIDI-binding"
-  preset_empty: "(tom)"
 
   modal_stop_title: "Register"
   stop_actions_channel_fmt: "Kanal %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Lært ✓"
   learn_timed_out: "Tidsavbrudd — ingen MIDI-hendelse mottatt."
 
-  toast_loaded_fmt: "%{name} lastet"
-  toast_saved_fmt: "Lagret som %{name}"
   toast_panic: "Panikk — alle toner av"
   toast_loading_organ: "Laster orgel…"
   toast_reloading: "Laster på nytt…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Lydopptak lagret"
   toast_cleared_stop_fmt: "Bindinger fjernet for %{name} kn %{num}"
   toast_cleared_tremulant_fmt: "Bindinger fjernet for %{name}"
-  toast_cleared_preset_fmt: "MIDI-binding fjernet for F%{num}"
   toast_learned_fmt: "Lært: %{event}"
 
   err_stop_toggle_fmt: "Registerveksling mislyktes: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Venter på en MIDI-hendelse for %{name}…"
   learn_cancel: "Avbryt"
   learn_hint: "Høyreklikk eller trykk lenge på et register, en koppel eller en kombinasjon for å knytte en MIDI-hendelse til den."
+
+combinations:
+  title: "Kombinasjoner"
+  set_hint: "Neste knapp lagrer"
+  previous: "Forrige"
+  next: "Neste"
+  cancel: "Tøm"
+  delete: "Slett kombinasjonen"
+  name: "Navn på kombinasjonen"

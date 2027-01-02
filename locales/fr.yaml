@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Enr. %{format}"
   rec_wav_stop: "⏹ Stop %{format}"
 
-  presets_heading: "Préréglages"
   recall_label: "Rappel (F1-F12):"
   save_label: "Sauver (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Connecté"
   status_reconnecting_fmt: "Reconnexion dans %{secs} s…"
 
-  tab_presets: "Presets"
   tab_stops: "Jeux"
   tab_tremulants: "Tremblants"
   tab_audio: "Audio"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avancé"
 
-  presets_hint: "Touchez un preset pour le charger. Appui long (ou clic droit) pour le sauvegarder ou apprendre un déclencheur MIDI."
   stops_channel_label: "Canal :"
   stops_channel_hint: "Toutes les actions de bascule s'appliquent à ce canal."
   channel_fmt: "Canal %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Entrée %{num}"
   midi_modal_done: "Terminé"
 
-  modal_save_preset_title: "Enregistrer le preset"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Nom du preset"
   modal_btn_cancel: "Annuler"
   modal_btn_save: "Enregistrer"
   modal_btn_close: "Fermer"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Charger"
-  preset_action_save: "Enregistrer l'état actuel dans cet emplacement…"
-  preset_action_learn: "Apprendre un déclencheur MIDI"
-  preset_action_clear: "Effacer la liaison MIDI"
-  preset_empty: "(vide)"
 
   modal_stop_title: "Jeu"
   stop_actions_channel_fmt: "Canal %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Appris ✓"
   learn_timed_out: "Délai dépassé — aucun événement MIDI reçu."
 
-  toast_loaded_fmt: "%{name} chargé"
-  toast_saved_fmt: "Enregistré sous %{name}"
   toast_panic: "Panique — toutes notes coupées"
   toast_loading_organ: "Chargement de l'orgue…"
   toast_reloading: "Rechargement…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Enregistrement audio sauvegardé"
   toast_cleared_stop_fmt: "Liaisons effacées pour %{name} canal %{num}"
   toast_cleared_tremulant_fmt: "Liaisons effacées pour %{name}"
-  toast_cleared_preset_fmt: "Liaison MIDI effacée pour F%{num}"
   toast_learned_fmt: "Appris : %{event}"
 
   err_stop_toggle_fmt: "Échec du changement de jeu : %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "En attente d'un événement MIDI pour %{name}…"
   learn_cancel: "Annuler"
   learn_hint: "Clic droit ou appui long sur un jeu, un accouplement ou une combinaison pour lui affecter un événement MIDI."
+
+combinations:
+  title: "Combinaisons"
+  set_hint: "Le bouton suivant enregistre"
+  previous: "Précédente"
+  next: "Suivante"
+  cancel: "Effacer"
+  delete: "Supprimer la combinaison"
+  name: "Nom de la combinaison"

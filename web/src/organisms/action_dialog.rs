@@ -12,7 +12,6 @@ pub fn action_dialog(
 ) -> impl IntoView {
     let button = |action: Action| {
         let variant = match action.kind {
-            ActionKind::Primary => Variant::Primary,
             ActionKind::Plain => Variant::Secondary,
             ActionKind::Destructive => Variant::Warning,
         };
@@ -22,7 +21,7 @@ pub fn action_dialog(
             action.run.run(());
         };
         view! {
-            <Button variant=variant disabled=action.disabled on:click=run>
+            <Button variant=variant on:click=run>
                 {action.label}
             </Button>
         }

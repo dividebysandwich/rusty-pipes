@@ -1,10 +1,10 @@
 //! The theme of the page: light, dark or that of the system. The browser
 //! remembers it. Before the first paint, a script in `index.html` does the same.
 
+use crate::shared::media;
 use crate::shared::store::{local_storage, store};
 use leptos::ev;
 use leptos::prelude::*;
-use wasm_bindgen::prelude::*;
 
 const KEY: &str = "theme";
 
@@ -41,19 +41,10 @@ impl Theme {
     }
 }
 
-fn system_query() -> Option<web_sys::MediaQueryList> {
-    let query = window().match_media("(prefers-color-scheme: dark)");
-    query.ok().flatten()
-}
-
-pub fn is_system_dark() -> bool {
-    system_query().is_none_or(|query| query.matches())
-}
-
 pub fn is_dark() -> bool {
     let s = store();
     match s.theme.get() {
-        Theme::System => s.is_system_dark.get(),
+        Theme::System => !s.is_system_light.get(),
         theme => theme == Theme::Dark,
     }
 }
@@ -69,12 +60,7 @@ pub fn change_theme(theme: Theme) {
 pub fn watch_theme() {
     let s = store();
     Effect::new(move |_| show(is_dark()));
-    if let Some(query) = system_query() {
-        let on_change = Closure::<dyn FnMut()>::new(move || s.is_system_dark.set(is_system_dark()));
-        let _ =
-            query.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref());
-        on_change.forget();
-    }
+    media::watch(media::LIGHT, s.is_system_light);
     // Chosen in another tab of the browser
     std::mem::forget(window_event_listener(ev::storage, move |_| {
         s.theme.set(Theme::read())

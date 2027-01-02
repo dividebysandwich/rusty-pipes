@@ -11,8 +11,10 @@ const MAX_MOVE_PX: f64 = 8.0;
 pub enum Look {
     Large,
     Small,
-    /// A small one that is red while it is on.
-    Armed,
+    /// A button of the panel for the combinations.
+    Key,
+    /// The same, red while it is on.
+    RedKey,
     /// Nothing, for an area above a picture.
     Invisible,
 }
@@ -21,13 +23,16 @@ impl Look {
     fn classes(self) -> [&'static str; 3] {
         const FRAME: &str = "border text-left transition duration-75 select-none [-webkit-touch-callout:none] hover:border-primary active:scale-98 aria-pressed:font-semibold";
         const SMALL: &str = "truncate rounded-md bg-secondary px-3 py-2 text-sm";
+        const KEY: &str =
+            "relative flex flex-col items-center justify-center rounded-md bg-secondary";
         const ON: &str = "aria-pressed:border-primary-strong aria-pressed:bg-primary aria-pressed:text-primary-foreground";
         const RED: &str =
             "aria-pressed:border-destructive aria-pressed:bg-destructive aria-pressed:text-white";
         match self {
             Self::Large => [FRAME, "rounded-lg bg-card p-3", ON],
             Self::Small => [FRAME, SMALL, ON],
-            Self::Armed => [FRAME, SMALL, RED],
+            Self::Key => [FRAME, KEY, ""],
+            Self::RedKey => [FRAME, KEY, RED],
             Self::Invisible => ["[-webkit-touch-callout:none]", "", ""],
         }
     }

@@ -5,6 +5,7 @@ use crate::shared::api;
 use crate::shared::api::{
     AudioSettings, Console, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations,
 };
+use crate::shared::combinations::is_pressing;
 use crate::shared::store::{Learn, LearnPhase, attempt, store, t, tf, toast, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -72,7 +73,7 @@ enum ServerMessage {
 pub enum Resource {
     Organ,
     Stops,
-    Presets,
+    Combinations,
     Tremulants,
     Console,
     Panels,
@@ -87,7 +88,7 @@ pub enum Resource {
 const PLAY_RESOURCES: [Resource; 11] = [
     Resource::Organ,
     Resource::Stops,
-    Resource::Presets,
+    Resource::Combinations,
     Resource::Tremulants,
     Resource::Console,
     Resource::Panels,
@@ -144,7 +145,7 @@ pub fn epoch() -> u32 {
 }
 
 /// Stores an answer, unless it is for an earlier epoch or nothing changed.
-fn put<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T, asked_in: u32) {
+pub fn put<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T, asked_in: u32) {
     if asked_in == epoch() && signal.with_untracked(|old| *old != value) {
         signal.set(value);
     }
@@ -174,9 +175,11 @@ async fn fetch(resource: Resource) {
                 put(s.stops, stops, asked_in);
             }
         }
-        Resource::Presets => {
-            if let Ok(presets) = api::get("/presets").await {
-                put(s.presets, presets, asked_in);
+        Resource::Combinations => {
+            if let Ok(combinations) = api::get("/combinations").await
+                && !is_pressing()
+            {
+                put(s.combinations, Some(combinations), asked_in);
             }
         }
         Resource::Tremulants => {
@@ -458,13 +461,21 @@ fn handle_learning(state: &str, event: String) {
 fn handle_message(message: ServerMessage) {
     match message {
         ServerMessage::Refetch => refetch_all(),
-        ServerMessage::StopsChanged => refresh(Resource::Stops),
-        ServerMessage::PresetsChanged => refresh(Resource::Presets),
+        ServerMessage::StopsChanged => {
+            refresh(Resource::Stops);
+            refresh(Resource::Combinations);
+        }
+        ServerMessage::PresetsChanged => refresh(Resource::Combinations),
         ServerMessage::TremulantsChanged => {
             refresh(Resource::Tremulants);
             refresh(Resource::Console);
+            refresh(Resource::Combinations);
         }
-        ServerMessage::ConsoleChanged => refresh(Resource::Console),
+        // Tells whether the registration is still that of the number
+        ServerMessage::ConsoleChanged => {
+            refresh(Resource::Console);
+            refresh(Resource::Combinations);
+        }
         ServerMessage::AudioChanged => refresh(Resource::Audio),
         ServerMessage::ReverbsChanged => {
             refresh(Resource::Audio);

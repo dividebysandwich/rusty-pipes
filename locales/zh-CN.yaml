@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ 录制 %{format}"
   rec_wav_stop: "⏹ 停止 %{format}"
 
-  presets_heading: "预设 (Presets)"
   recall_label: "调用 (F1-F12):"
   save_label: "保存 (Shift+F1-F12):"
   default_preset_name_fmt: "预设 F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "已连接"
   status_reconnecting_fmt: "%{secs}秒后重连…"
 
-  tab_presets: "预设"
   tab_stops: "音栓"
   tab_tremulants: "颤音"
   tab_audio: "音频"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "高级"
 
-  presets_hint: "点击预设以加载。长按(或右键单击)可保存或学习MIDI触发器。"
   stops_channel_label: "通道:"
   stops_channel_hint: "所有切换操作都作用于此通道。"
   channel_fmt: "通道 %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "输入 %{num}"
   midi_modal_done: "完成"
 
-  modal_save_preset_title: "保存预设"
-  modal_save_preset_slot_label: "槽"
-  modal_save_preset_placeholder: "预设名称"
   modal_btn_cancel: "取消"
   modal_btn_save: "保存"
   modal_btn_close: "关闭"
 
-  modal_preset_title_fmt: "预设 F%{num}"
-  modal_preset_title_named_fmt: "预设 F%{num} — %{name}"
   preset_action_load: "加载"
-  preset_action_save: "将当前状态保存到此槽…"
-  preset_action_learn: "学习MIDI触发器"
-  preset_action_clear: "清除MIDI绑定"
-  preset_empty: "(空)"
 
   modal_stop_title: "音栓"
   stop_actions_channel_fmt: "通道 %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "已学习 ✓"
   learn_timed_out: "超时 — 未接收到MIDI事件。"
 
-  toast_loaded_fmt: "已加载 %{name}"
-  toast_saved_fmt: "已保存为 %{name}"
   toast_panic: "紧急 — 关闭所有音符"
   toast_loading_organ: "正在加载管风琴…"
   toast_reloading: "正在重新加载…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "音频录制已保存"
   toast_cleared_stop_fmt: "已清除 %{name} 通道%{num} 的绑定"
   toast_cleared_tremulant_fmt: "已清除 %{name} 的绑定"
-  toast_cleared_preset_fmt: "已清除 F%{num} 的MIDI绑定"
   toast_learned_fmt: "已学习: %{event}"
 
   err_stop_toggle_fmt: "音栓切换失败: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "正在等待 %{name} 的 MIDI 事件…"
   learn_cancel: "取消"
   learn_hint: "右键单击或长按音栓、联键器或组合，即可为其绑定 MIDI 事件。"
+
+combinations:
+  title: "组合"
+  set_hint: "下一个按钮将保存"
+  previous: "上一个"
+  next: "下一个"
+  cancel: "清除"
+  delete: "删除组合"
+  name: "组合名称"

@@ -1,8 +1,8 @@
 //! The REST API of Rusty Pipes as the web UI uses it.
 
 use gloo_net::http::{Method, RequestBuilder};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use web_sys::RequestCache;
@@ -51,12 +51,64 @@ pub struct Stop {
     pub division: String,
 }
 
+/// A button for the numbered combinations.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CombinationButton {
+    Set,
+    Previous,
+    Next,
+    Cancel,
+    Backspace,
+    Digit { digit: u8 },
+    Number { number: u16 },
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Preset {
-    pub slot: usize,
-    pub name: Option<String>,
-    pub occupied: bool,
-    pub is_last_loaded: bool,
+pub struct CombinationItem {
+    pub number: u16,
+    /// Can be empty.
+    pub name: String,
+}
+
+impl CombinationItem {
+    pub fn label(&self) -> String {
+        format!("{:03} {}", self.number, self.name)
+            .trim_end()
+            .to_string()
+    }
+}
+
+/// The MIDI event that presses a button, as text.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ButtonBinding {
+    pub button: CombinationButton,
+    pub event: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Combinations {
+    /// The next button saves.
+    pub is_setting: bool,
+    /// The digits that were typed so far.
+    pub typed: String,
+    /// The number that was called or saved last.
+    pub current: Option<u16>,
+    /// The registration is not that of the current number any more.
+    pub is_changed: bool,
+    pub numbered: Vec<CombinationItem>,
+    pub bindings: Vec<ButtonBinding>,
+}
+
+impl Combinations {
+    pub fn find_saved(&self, number: u16) -> Option<CombinationItem> {
+        self.numbered.iter().find(|c| c.number == number).cloned()
+    }
+
+    pub fn find_event(&self, button: CombinationButton) -> Option<String> {
+        let binding = self.bindings.iter().find(|b| b.button == button)?;
+        Some(binding.event.clone())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -135,8 +187,6 @@ pub struct Console {
     #[serde(default)]
     pub switches: Vec<Item>,
     pub capture_armed: bool,
-    #[serde(default)]
-    pub has_stepper: bool,
     pub needs_reload: bool,
     pub learning: Option<Learning>,
 }
@@ -458,6 +508,12 @@ pub async fn get<T: DeserializeOwned>(path: impl AsRef<str>) -> Result<T, String
 /// A request whose answer is of no interest.
 pub async fn post(path: impl AsRef<str>, body: Value) -> Result<(), String> {
     request(Method::POST, path.as_ref(), Some(&body))
+        .await
+        .map(|_| ())
+}
+
+pub async fn put(path: impl AsRef<str>, body: Value) -> Result<(), String> {
+    request(Method::PUT, path.as_ref(), Some(&body))
         .await
         .map(|_| ())
 }

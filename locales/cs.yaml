@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Rec %{format}"
   rec_wav_stop: "⏹ Stop %{format}"
 
-  presets_heading: "Předvolby (Presets)"
   recall_label: "Načíst (F1-F12):"
   save_label: "Uložit (Shift+F1-F12):"
   default_preset_name_fmt: "Předvolba F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Připojeno"
   status_reconnecting_fmt: "Opětovné připojení za %{secs}s…"
 
-  tab_presets: "Presety"
   tab_stops: "Rejstříky"
   tab_tremulants: "Tremulanty"
   tab_audio: "Zvuk"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Pokročilé"
 
-  presets_hint: "Klepnutím na preset jej načtěte. Dlouhé stisknutí (nebo pravé tlačítko) pro uložení nebo naučení MIDI spouštěče."
   stops_channel_label: "Kanál:"
   stops_channel_hint: "Všechny přepínací akce ovlivňují tento kanál."
   channel_fmt: "Kanál %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Vstup %{num}"
   midi_modal_done: "Hotovo"
 
-  modal_save_preset_title: "Uložit preset"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Název presetu"
   modal_btn_cancel: "Zrušit"
   modal_btn_save: "Uložit"
   modal_btn_close: "Zavřít"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Načíst"
-  preset_action_save: "Uložit aktuální stav do tohoto slotu…"
-  preset_action_learn: "Naučit MIDI spouštěč"
-  preset_action_clear: "Smazat MIDI vazbu"
-  preset_empty: "(prázdný)"
 
   modal_stop_title: "Rejstřík"
   stop_actions_channel_fmt: "Kanál %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Naučeno ✓"
   learn_timed_out: "Vypršel časový limit — nebyla přijata žádná MIDI událost."
 
-  toast_loaded_fmt: "Načteno %{name}"
-  toast_saved_fmt: "Uloženo jako %{name}"
   toast_panic: "Panika — všechny noty vypnuty"
   toast_loading_organ: "Načítání varhan…"
   toast_reloading: "Znovu načítání…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Nahrávání zvuku uloženo"
   toast_cleared_stop_fmt: "Vazby smazány pro %{name} kn %{num}"
   toast_cleared_tremulant_fmt: "Vazby smazány pro %{name}"
-  toast_cleared_preset_fmt: "MIDI vazba smazána pro F%{num}"
   toast_learned_fmt: "Naučeno: %{event}"
 
   err_stop_toggle_fmt: "Přepnutí rejstříku selhalo: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Čeká se na MIDI událost pro %{name}…"
   learn_cancel: "Zrušit"
   learn_hint: "Klikněte pravým tlačítkem nebo dlouze stiskněte rejstřík, spojku či kombinaci a přiřaďte jim MIDI událost."
+
+combinations:
+  title: "Kombinace"
+  set_hint: "Další tlačítko ukládá"
+  previous: "Předchozí"
+  next: "Další"
+  cancel: "Vymazat"
+  delete: "Smazat kombinaci"
+  name: "Název kombinace"

@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ %{format} Felv."
   rec_wav_stop: "⏹ %{format} Stop"
 
-  presets_heading: "Presetek"
   recall_label: "Betöltés (F1-F12):"
   save_label: "Mentés (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Csatlakozva"
   status_reconnecting_fmt: "Újracsatlakozás %{secs}s múlva…"
 
-  tab_presets: "Preset-ek"
   tab_stops: "Regiszterek"
   tab_tremulants: "Tremulánsok"
   tab_audio: "Hang"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Speciális"
 
-  presets_hint: "Érintsen meg egy presetet a betöltéshez. Hosszan nyomva tartással (vagy jobb klikkel) menthet vagy MIDI triggert tanulhat."
   stops_channel_label: "Csatorna:"
   stops_channel_hint: "Minden váltási művelet erre a csatornára vonatkozik."
   channel_fmt: "%{num}. csatorna"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Bemenet %{num}"
   midi_modal_done: "Kész"
 
-  modal_save_preset_title: "Preset mentése"
-  modal_save_preset_slot_label: "Hely"
-  modal_save_preset_placeholder: "Preset neve"
   modal_btn_cancel: "Mégse"
   modal_btn_save: "Mentés"
   modal_btn_close: "Bezárás"
 
-  modal_preset_title_fmt: "F%{num} preset"
-  modal_preset_title_named_fmt: "F%{num} preset — %{name}"
   preset_action_load: "Betöltés"
-  preset_action_save: "Aktuális állapot mentése ebbe a helybe…"
-  preset_action_learn: "MIDI trigger tanulása"
-  preset_action_clear: "MIDI hozzárendelés törlése"
-  preset_empty: "(üres)"
 
   modal_stop_title: "Regiszter"
   stop_actions_channel_fmt: "%{num}. csatorna"
@@ -440,8 +428,6 @@ web:
   learn_done: "Megtanulva ✓"
   learn_timed_out: "Időtúllépés — nem érkezett MIDI esemény."
 
-  toast_loaded_fmt: "%{name} betöltve"
-  toast_saved_fmt: "Mentve %{name} néven"
   toast_panic: "Pánik — minden hang elnémítva"
   toast_loading_organ: "Orgona betöltése…"
   toast_reloading: "Újratöltés…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Hangfelvétel mentve"
   toast_cleared_stop_fmt: "%{name} %{num}. csatorna hozzárendelései törölve"
   toast_cleared_tremulant_fmt: "%{name} hozzárendelései törölve"
-  toast_cleared_preset_fmt: "F%{num} MIDI hozzárendelés törölve"
   toast_learned_fmt: "Megtanulva: %{event}"
 
   err_stop_toggle_fmt: "Regiszter kapcsolása sikertelen: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Várakozás MIDI-eseményre ehhez: %{name}…"
   learn_cancel: "Mégse"
   learn_hint: "Kattintson jobb gombbal vagy nyomja hosszan a regisztert, kopulát vagy kombinációt, hogy MIDI-eseményt rendeljen hozzá."
+
+combinations:
+  title: "Kombinációk"
+  set_hint: "A következő gomb ment"
+  previous: "Előző"
+  next: "Következő"
+  cancel: "Törlés"
+  delete: "Kombináció törlése"
+  name: "A kombináció neve"

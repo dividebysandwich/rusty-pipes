@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Rekam %{format}"
   rec_wav_stop: "⏹ Stop %{format}"
 
-  presets_heading: "Preset"
   recall_label: "Panggil (F1-F12):"
   save_label: "Simpan (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Terhubung"
   status_reconnecting_fmt: "Menghubungkan ulang dalam %{secs}d…"
 
-  tab_presets: "Preset"
   tab_stops: "Stop"
   tab_tremulants: "Tremulan"
   tab_audio: "Audio"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Lanjutan"
 
-  presets_hint: "Ketuk preset untuk memuat. Tekan lama (atau klik kanan) untuk menyimpan atau mempelajari pemicu MIDI."
   stops_channel_label: "Saluran:"
   stops_channel_hint: "Semua tindakan pengalihan memengaruhi saluran ini."
   channel_fmt: "Saluran %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Input %{num}"
   midi_modal_done: "Selesai"
 
-  modal_save_preset_title: "Simpan Preset"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Nama preset"
   modal_btn_cancel: "Batal"
   modal_btn_save: "Simpan"
   modal_btn_close: "Tutup"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Muat"
-  preset_action_save: "Simpan status saat ini ke slot ini…"
-  preset_action_learn: "Pelajari Pemicu MIDI"
-  preset_action_clear: "Hapus Pengikatan MIDI"
-  preset_empty: "(kosong)"
 
   modal_stop_title: "Stop"
   stop_actions_channel_fmt: "Saluran %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Dipelajari ✓"
   learn_timed_out: "Waktu habis — tidak ada peristiwa MIDI yang diterima."
 
-  toast_loaded_fmt: "%{name} dimuat"
-  toast_saved_fmt: "Disimpan sebagai %{name}"
   toast_panic: "Panik — semua nada mati"
   toast_loading_organ: "Memuat organ…"
   toast_reloading: "Memuat ulang…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Rekaman audio disimpan"
   toast_cleared_stop_fmt: "Pengikatan dihapus untuk %{name} ch %{num}"
   toast_cleared_tremulant_fmt: "Pengikatan dihapus untuk %{name}"
-  toast_cleared_preset_fmt: "Pengikatan MIDI dihapus untuk F%{num}"
   toast_learned_fmt: "Dipelajari: %{event}"
 
   err_stop_toggle_fmt: "Pengalihan stop gagal: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Menunggu peristiwa MIDI untuk %{name}…"
   learn_cancel: "Batal"
   learn_hint: "Klik kanan atau tekan lama sebuah register, kopel, atau kombinasi untuk mengikatkan peristiwa MIDI padanya."
+
+combinations:
+  title: "Kombinasi"
+  set_hint: "Tombol berikutnya menyimpan"
+  previous: "Sebelumnya"
+  next: "Berikutnya"
+  cancel: "Bersihkan"
+  delete: "Hapus kombinasi"
+  name: "Nama kombinasi"

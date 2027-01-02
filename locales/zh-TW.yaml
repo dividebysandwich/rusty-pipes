@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ 錄製 %{format}"
   rec_wav_stop: "⏹ 停止 %{format}"
 
-  presets_heading: "預設 (Presets)"
   recall_label: "讀取 (F1-F12):"
   save_label: "存檔 (Shift+F1-F12):"
   default_preset_name_fmt: "預設 F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "已連接"
   status_reconnecting_fmt: "%{secs}秒後重新連接…"
 
-  tab_presets: "預設"
   tab_stops: "音栓"
   tab_tremulants: "顫音"
   tab_audio: "音訊"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "進階"
 
-  presets_hint: "點擊預設以載入。長按(或右鍵點擊)可儲存或學習MIDI觸發器。"
   stops_channel_label: "通道:"
   stops_channel_hint: "所有切換操作都作用於此通道。"
   channel_fmt: "通道 %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "輸入 %{num}"
   midi_modal_done: "完成"
 
-  modal_save_preset_title: "儲存預設"
-  modal_save_preset_slot_label: "槽"
-  modal_save_preset_placeholder: "預設名稱"
   modal_btn_cancel: "取消"
   modal_btn_save: "儲存"
   modal_btn_close: "關閉"
 
-  modal_preset_title_fmt: "預設 F%{num}"
-  modal_preset_title_named_fmt: "預設 F%{num} — %{name}"
   preset_action_load: "載入"
-  preset_action_save: "將目前狀態儲存到此槽…"
-  preset_action_learn: "學習MIDI觸發器"
-  preset_action_clear: "清除MIDI繫結"
-  preset_empty: "(空)"
 
   modal_stop_title: "音栓"
   stop_actions_channel_fmt: "通道 %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "已學習 ✓"
   learn_timed_out: "逾時 — 未接收到MIDI事件。"
 
-  toast_loaded_fmt: "已載入 %{name}"
-  toast_saved_fmt: "已儲存為 %{name}"
   toast_panic: "緊急 — 關閉所有音符"
   toast_loading_organ: "正在載入管風琴…"
   toast_reloading: "正在重新載入…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "音訊錄製已儲存"
   toast_cleared_stop_fmt: "已清除 %{name} 通道%{num} 的繫結"
   toast_cleared_tremulant_fmt: "已清除 %{name} 的繫結"
-  toast_cleared_preset_fmt: "已清除 F%{num} 的MIDI繫結"
   toast_learned_fmt: "已學習: %{event}"
 
   err_stop_toggle_fmt: "音栓切換失敗: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "正在等待 %{name} 的 MIDI 事件…"
   learn_cancel: "取消"
   learn_hint: "在音栓、聯鍵器或組合上按右鍵或長按，即可為其綁定 MIDI 事件。"
+
+combinations:
+  title: "組合"
+  set_hint: "下一個按鈕會儲存"
+  previous: "上一個"
+  next: "下一個"
+  cancel: "清除"
+  delete: "刪除組合"
+  name: "組合名稱"

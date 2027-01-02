@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Opname %{format}"
   rec_wav_stop: "⏹ Stop %{format}"
 
-  presets_heading: "Presets"
   recall_label: "Oproepen (F1-F12):"
   save_label: "Opslaan (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Verbonden"
   status_reconnecting_fmt: "Opnieuw verbinden over %{secs}s…"
 
-  tab_presets: "Presets"
   tab_stops: "Registers"
   tab_tremulants: "Tremulanten"
   tab_audio: "Audio"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Geavanceerd"
 
-  presets_hint: "Tik op een preset om te laden. Lang ingedrukt houden (of rechts klikken) om op te slaan of een MIDI-trigger te leren."
   stops_channel_label: "Kanaal:"
   stops_channel_hint: "Alle wisselacties gelden voor dit kanaal."
   channel_fmt: "Kanaal %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Invoer %{num}"
   midi_modal_done: "Klaar"
 
-  modal_save_preset_title: "Preset opslaan"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Preset-naam"
   modal_btn_cancel: "Annuleren"
   modal_btn_save: "Opslaan"
   modal_btn_close: "Sluiten"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Laden"
-  preset_action_save: "Huidige status opslaan in dit slot…"
-  preset_action_learn: "MIDI-trigger leren"
-  preset_action_clear: "MIDI-binding wissen"
-  preset_empty: "(leeg)"
 
   modal_stop_title: "Register"
   stop_actions_channel_fmt: "Kanaal %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Geleerd ✓"
   learn_timed_out: "Tijd verstreken — geen MIDI-gebeurtenis ontvangen."
 
-  toast_loaded_fmt: "%{name} geladen"
-  toast_saved_fmt: "Opgeslagen als %{name}"
   toast_panic: "Paniek — alle noten uit"
   toast_loading_organ: "Orgel laden…"
   toast_reloading: "Opnieuw laden…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Audio-opname opgeslagen"
   toast_cleared_stop_fmt: "Bindings gewist voor %{name} kn %{num}"
   toast_cleared_tremulant_fmt: "Bindings gewist voor %{name}"
-  toast_cleared_preset_fmt: "MIDI-binding gewist voor F%{num}"
   toast_learned_fmt: "Geleerd: %{event}"
 
   err_stop_toggle_fmt: "Register schakelen mislukt: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Wachten op een MIDI-gebeurtenis voor %{name}…"
   learn_cancel: "Annuleren"
   learn_hint: "Klik met rechts of druk lang op een register, koppel of combinatie om er een MIDI-gebeurtenis aan toe te wijzen."
+
+combinations:
+  title: "Combinaties"
+  set_hint: "De volgende knop slaat op"
+  previous: "Vorige"
+  next: "Volgende"
+  cancel: "Wissen"
+  delete: "Combinatie verwijderen"
+  name: "Naam van de combinatie"

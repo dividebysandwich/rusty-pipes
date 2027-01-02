@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Înreg %{format}"
   rec_wav_stop: "⏹ Stop %{format}"
 
-  presets_heading: "Presetări"
   recall_label: "Încarcă (F1-F12):"
   save_label: "Salvează (Shift+F1-F12):"
   default_preset_name_fmt: "Presetare F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Conectat"
   status_reconnecting_fmt: "Reconectare în %{secs}s…"
 
-  tab_presets: "Presetări"
   tab_stops: "Registre"
   tab_tremulants: "Tremoluri"
   tab_audio: "Audio"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avansat"
 
-  presets_hint: "Atinge o presetare pentru a o încărca. Apasă lung (sau clic dreapta) pentru a salva sau învăța un declanșator MIDI."
   stops_channel_label: "Canal:"
   stops_channel_hint: "Toate acțiunile afectează acest canal."
   channel_fmt: "Canal %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Intrare %{num}"
   midi_modal_done: "Gata"
 
-  modal_save_preset_title: "Salvează presetare"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Nume presetare"
   modal_btn_cancel: "Anulează"
   modal_btn_save: "Salvează"
   modal_btn_close: "Închide"
 
-  modal_preset_title_fmt: "Presetare F%{num}"
-  modal_preset_title_named_fmt: "Presetare F%{num} — %{name}"
   preset_action_load: "Încarcă"
-  preset_action_save: "Salvează starea curentă în acest slot…"
-  preset_action_learn: "Învață declanșator MIDI"
-  preset_action_clear: "Șterge legătura MIDI"
-  preset_empty: "(gol)"
 
   modal_stop_title: "Registru"
   stop_actions_channel_fmt: "Canal %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Învățat ✓"
   learn_timed_out: "Timp expirat — niciun eveniment MIDI primit."
 
-  toast_loaded_fmt: "%{name} încărcată"
-  toast_saved_fmt: "Salvat ca %{name}"
   toast_panic: "Panică — toate notele oprite"
   toast_loading_organ: "Se încarcă orga…"
   toast_reloading: "Se reîncarcă…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Înregistrare audio salvată"
   toast_cleared_stop_fmt: "Legături șterse pentru %{name} ch %{num}"
   toast_cleared_tremulant_fmt: "Legături șterse pentru %{name}"
-  toast_cleared_preset_fmt: "Legătură MIDI ștearsă pentru F%{num}"
   toast_learned_fmt: "Învățat: %{event}"
 
   err_stop_toggle_fmt: "Comutarea registrului a eșuat: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Se așteaptă un eveniment MIDI pentru %{name}…"
   learn_cancel: "Anulează"
   learn_hint: "Clic dreapta sau apăsare lungă pe un registru, o cuplă sau o combinație pentru a-i asocia un eveniment MIDI."
+
+combinations:
+  title: "Combinații"
+  set_hint: "Următorul buton salvează"
+  previous: "Anterioara"
+  next: "Următoarea"
+  cancel: "Golește"
+  delete: "Șterge combinația"
+  name: "Numele combinației"

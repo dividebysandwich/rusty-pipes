@@ -124,7 +124,6 @@ pub fn web_translations() -> Value {
     s.insert("status_connected".into(), t!("web.status_connected").into());
 
     // Tabs
-    s.insert("tab_presets".into(), t!("web.tab_presets").into());
     s.insert("tab_stops".into(), t!("web.tab_stops").into());
     s.insert("tab_tremulants".into(), t!("web.tab_tremulants").into());
     s.insert("tab_audio".into(), t!("web.tab_audio").into());
@@ -139,7 +138,6 @@ pub fn web_translations() -> Value {
     );
 
     // Play view
-    s.insert("presets_hint".into(), t!("web.presets_hint").into());
     s.insert(
         "stops_channel_label".into(),
         t!("web.stops_channel_label").into(),
@@ -179,6 +177,26 @@ pub fn web_translations() -> Value {
         "console_pedal_waiting".into(),
         t!("console.pedal_waiting").into(),
     );
+    s.insert("combinations_title".into(), t!("combinations.title").into());
+    s.insert("combination_set".into(), t!("console.set").into());
+    s.insert(
+        "combination_set_hint".into(),
+        t!("combinations.set_hint").into(),
+    );
+    s.insert(
+        "combination_previous".into(),
+        t!("combinations.previous").into(),
+    );
+    s.insert("combination_next".into(), t!("combinations.next").into());
+    s.insert(
+        "combination_cancel".into(),
+        t!("combinations.cancel").into(),
+    );
+    s.insert(
+        "combination_delete".into(),
+        t!("combinations.delete").into(),
+    );
+    s.insert("combination_name".into(), t!("combinations.name").into());
     s.insert("console_learn_on".into(), t!("console.learn_on").into());
     s.insert("console_learn_off".into(), t!("console.learn_off").into());
     s.insert("console_learn_trigger".into(), t!("console.learn_trigger").into());
@@ -201,9 +219,6 @@ pub fn web_translations() -> Value {
     s.insert("console_tremulants".into(), t!("console.tremulants").into());
     s.insert("console_combinations".into(), t!("console.combinations").into());
     s.insert("console_generals".into(), t!("console.generals").into());
-    s.insert("console_set".into(), t!("console.set").into());
-    s.insert("console_set_hint".into(), t!("console.set_hint").into());
-    s.insert("console_cancel".into(), t!("console.cancel").into());
     s.insert("console_enclosures".into(), t!("console.enclosures").into());
     s.insert("console_perspectives".into(), t!("console.perspectives").into());
     s.insert("console_perspective_hint".into(), t!("console.perspective_hint").into());
@@ -461,35 +476,15 @@ pub fn web_translations() -> Value {
     );
     s.insert("midi_modal_done".into(), t!("midi_config.btn_done").into());
 
-    // Modal — save preset (reuse desktop labels)
-    s.insert(
-        "modal_save_preset_title".into(),
-        t!("gui.btn_save").into(),
-    );
-    s.insert(
-        "modal_save_preset_slot_label".into(),
-        t!("web.modal_save_preset_slot_label").into(),
-    );
-    s.insert(
-        "modal_save_preset_placeholder".into(),
-        t!("web.modal_save_preset_placeholder").into(),
-    );
     s.insert("modal_btn_cancel".into(), t!("gui.btn_cancel").into());
     s.insert("modal_btn_save".into(), t!("gui.btn_save").into());
     s.insert("modal_btn_close".into(), t!("web.modal_btn_close").into());
 
     // Modal — preset actions
-    s.insert("preset_action_load".into(), t!("web.preset_action_load").into());
-    s.insert("preset_action_save".into(), t!("web.preset_action_save").into());
     s.insert(
-        "preset_action_learn".into(),
-        t!("web.preset_action_learn").into(),
+        "preset_action_load".into(),
+        t!("web.preset_action_load").into(),
     );
-    s.insert(
-        "preset_action_clear".into(),
-        t!("web.preset_action_clear").into(),
-    );
-    s.insert("preset_empty".into(), t!("web.preset_empty").into());
 
     // Modal — stop actions
     s.insert("modal_stop_title".into(), t!("web.modal_stop_title").into());
@@ -578,14 +573,6 @@ pub fn web_translations() -> Value {
         t!("web.midi_modal_input_fmt").into(),
     );
     s.insert(
-        "modal_preset_title_fmt".into(),
-        t!("web.modal_preset_title_fmt").into(),
-    );
-    s.insert(
-        "modal_preset_title_named_fmt".into(),
-        t!("web.modal_preset_title_named_fmt").into(),
-    );
-    s.insert(
         "config_midi_summary_simple_fmt".into(),
         t!("web.config_midi_summary_simple_fmt").into(),
     );
@@ -593,8 +580,6 @@ pub fn web_translations() -> Value {
         "config_midi_summary_complex_fmt".into(),
         t!("web.config_midi_summary_complex_fmt").into(),
     );
-    s.insert("toast_loaded_fmt".into(), t!("web.toast_loaded_fmt").into());
-    s.insert("toast_saved_fmt".into(), t!("web.toast_saved_fmt").into());
     s.insert(
         "toast_cleared_stop_fmt".into(),
         t!("web.toast_cleared_stop_fmt").into(),
@@ -602,10 +587,6 @@ pub fn web_translations() -> Value {
     s.insert(
         "toast_cleared_tremulant_fmt".into(),
         t!("web.toast_cleared_tremulant_fmt").into(),
-    );
-    s.insert(
-        "toast_cleared_preset_fmt".into(),
-        t!("web.toast_cleared_preset_fmt").into(),
     );
     s.insert("toast_learned_fmt".into(), t!("web.toast_learned_fmt").into());
     s.insert(
@@ -623,10 +604,6 @@ pub fn web_translations() -> Value {
     s.insert(
         "config_selected_fmt".into(),
         t!("web.config_selected_fmt").into(),
-    );
-    s.insert(
-        "preset_empty_indicator".into(),
-        t!("web.preset_empty").into(),
     );
 
     // Error toasts

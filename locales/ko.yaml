@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ %{format} 녹음"
   rec_wav_stop: "⏹ %{format} 중지"
 
-  presets_heading: "프리셋"
   recall_label: "불러오기 (F1-F12):"
   save_label: "저장 (Shift+F1-F12):"
   default_preset_name_fmt: "프리셋 F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "연결됨"
   status_reconnecting_fmt: "%{secs}초 후 재연결…"
 
-  tab_presets: "프리셋"
   tab_stops: "스톱"
   tab_tremulants: "트레뮬런트"
   tab_audio: "오디오"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "고급"
 
-  presets_hint: "프리셋을 탭하여 로드합니다. 길게 누르거나(또는 우클릭) 저장하거나 MIDI 트리거를 학습합니다."
   stops_channel_label: "채널:"
   stops_channel_hint: "모든 토글 작업이 이 채널에 적용됩니다."
   channel_fmt: "채널 %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "입력 %{num}"
   midi_modal_done: "완료"
 
-  modal_save_preset_title: "프리셋 저장"
-  modal_save_preset_slot_label: "슬롯"
-  modal_save_preset_placeholder: "프리셋 이름"
   modal_btn_cancel: "취소"
   modal_btn_save: "저장"
   modal_btn_close: "닫기"
 
-  modal_preset_title_fmt: "프리셋 F%{num}"
-  modal_preset_title_named_fmt: "프리셋 F%{num} — %{name}"
   preset_action_load: "로드"
-  preset_action_save: "현재 상태를 이 슬롯에 저장…"
-  preset_action_learn: "MIDI 트리거 학습"
-  preset_action_clear: "MIDI 바인딩 지우기"
-  preset_empty: "(비어 있음)"
 
   modal_stop_title: "스톱"
   stop_actions_channel_fmt: "채널 %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "학습됨 ✓"
   learn_timed_out: "시간 초과 — MIDI 이벤트가 수신되지 않았습니다."
 
-  toast_loaded_fmt: "%{name} 로드됨"
-  toast_saved_fmt: "%{name}(으)로 저장됨"
   toast_panic: "패닉 — 모든 노트 끄기"
   toast_loading_organ: "오르간 로드 중…"
   toast_reloading: "다시 로드 중…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "오디오 녹음 저장됨"
   toast_cleared_stop_fmt: "%{name} ch%{num}의 바인딩 지움"
   toast_cleared_tremulant_fmt: "%{name}의 바인딩 지움"
-  toast_cleared_preset_fmt: "F%{num}의 MIDI 바인딩 지움"
   toast_learned_fmt: "학습됨: %{event}"
 
   err_stop_toggle_fmt: "스톱 토글 실패: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "%{name}에 대한 MIDI 이벤트를 기다리는 중…"
   learn_cancel: "취소"
   learn_hint: "스톱, 커플러 또는 콤비네이션을 오른쪽 클릭하거나 길게 눌러 MIDI 이벤트를 지정하세요."
+
+combinations:
+  title: "콤비네이션"
+  set_hint: "다음 버튼이 저장합니다"
+  previous: "이전"
+  next: "다음"
+  cancel: "지우기"
+  delete: "콤비네이션 삭제"
+  name: "콤비네이션 이름"

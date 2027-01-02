@@ -16,6 +16,7 @@ use utoipa_swagger_ui::SwaggerUi;
 use crate::app::{AppMessage, LoadingState, MainLoopAction, TuiMessage, WsMessage};
 use crate::app_state::{AppState, WebLearnSession, WebLearnTarget};
 use crate::audio::get_supported_sample_rates;
+use crate::combinations::{CombinationButton, CombinationsView, function_key_button};
 use crate::config::{
     self, ConfigShared, MidiDeviceConfig, MidiEventSpec, MidiMappingMode, OrganProfile,
     load_organ_library,
@@ -90,7 +91,7 @@ pub struct PresetSlotResponse {
 
 #[derive(Deserialize, ToSchema)]
 pub struct MidiLearnStartRequest {
-    /// "stop", "tremulant", or "preset"
+    /// "stop", "tremulant", "preset", or "combination"
     target: String,
     /// Required for "stop"
     stop_index: Option<usize>,
@@ -103,6 +104,8 @@ pub struct MidiLearnStartRequest {
     tremulant_id: Option<String>,
     /// Required for "preset": 1-based slot id
     preset_slot: Option<usize>,
+    /// Required for "combination": the button for the numbered combinations
+    button: Option<CombinationButton>,
 }
 
 #[derive(Serialize, Clone, ToSchema)]
@@ -366,6 +369,10 @@ macro_rules! require_config {
         get_presets,
         load_preset,
         save_preset,
+        get_combinations,
+        press_combination_button,
+        rename_combination,
+        delete_combination,
         get_audio_settings,
         set_gain,
         set_polyphony,
@@ -395,6 +402,7 @@ macro_rules! require_config {
         clear_stop_binding,
         clear_tremulant_binding,
         clear_preset_binding,
+        clear_combination_binding,
         get_console,
         console_action,
         set_console_mode,
@@ -412,6 +420,9 @@ macro_rules! require_config {
             LoadOrganRequest,
             PresetSaveRequest,
             PresetSlotResponse,
+            CombinationsView,
+            CombinationButton,
+            CombinationNameRequest,
             ValueRequest,
             ReverbRequest,
             ReverbMixRequest,
@@ -647,15 +658,9 @@ async fn load_preset(path: web::Path<usize>, data: web::Data<ApiData>) -> impl R
     }
 
     let mut state = play.app_state.lock().unwrap();
-    match state.recall_preset(slot_id - 1, &play.audio_tx) {
-        Ok(_) => {
-            if state.presets[slot_id - 1].is_some() {
-                state.add_midi_log(format!("API: Loaded Preset F{}", slot_id));
-                HttpResponse::Ok().json(serde_json::json!({ "status": "success" }))
-            } else {
-                HttpResponse::NotFound().body("Preset empty")
-            }
-        }
+    match state.call_combination(slot_id as u16, &play.audio_tx) {
+        Ok(true) => HttpResponse::Ok().json(serde_json::json!({ "status": "success" })),
+        Ok(false) => HttpResponse::NotFound().body("Preset slot is empty"),
         Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
     }
 }
@@ -681,9 +686,75 @@ async fn save_preset(
     }
 
     let mut state = play.app_state.lock().unwrap();
-    state.save_preset(slot_id - 1, body.name.clone());
-    state.add_midi_log(format!("API: Saved Preset F{} as '{}'", slot_id, body.name));
+    state.save_combination(slot_id as u16, Some(body.name.clone()));
     HttpResponse::Ok().json(serde_json::json!({ "status": "success" }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CombinationNameRequest {
+    name: String,
+}
+
+/// The numbered combinations, and the state of their buttons.
+#[utoipa::path(
+    get, path = "/combinations", tag = "Combinations",
+    responses((status = 200, body = CombinationsView))
+)]
+async fn get_combinations(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let state = play.app_state.lock().unwrap();
+    HttpResponse::Ok().json(state.combinations_view())
+}
+
+/// Presses a button: a number calls its combination, or saves it after "set".
+#[utoipa::path(
+    post, path = "/combinations/press", tag = "Combinations",
+    request_body = CombinationButton,
+    responses((status = 200, body = CombinationsView), (status = 409))
+)]
+async fn press_combination_button(
+    body: web::Json<CombinationButton>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    match state.press_button(body.into_inner(), &play.audio_tx) {
+        Ok(()) => HttpResponse::Ok().json(state.combinations_view()),
+        Err(e) => HttpResponse::Conflict().body(e.to_string()),
+    }
+}
+
+#[utoipa::path(
+    put, path = "/combinations/{number}", tag = "Combinations",
+    params(("number" = u16, Path, description = "Number of the combination (0-999)")),
+    request_body = CombinationNameRequest,
+    responses((status = 200, body = CombinationsView), (status = 404))
+)]
+async fn rename_combination(
+    path: web::Path<u16>,
+    body: web::Json<CombinationNameRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    if !state.rename_combination(path.into_inner(), body.name.trim().to_string()) {
+        return HttpResponse::NotFound().body("No such combination");
+    }
+    HttpResponse::Ok().json(state.combinations_view())
+}
+
+#[utoipa::path(
+    delete, path = "/combinations/{number}", tag = "Combinations",
+    params(("number" = u16, Path, description = "Number of the combination (0-999)")),
+    responses((status = 200, body = CombinationsView), (status = 404))
+)]
+async fn delete_combination(path: web::Path<u16>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    if !state.delete_combination(path.into_inner()) {
+        return HttpResponse::NotFound().body("No such combination");
+    }
+    HttpResponse::Ok().json(state.combinations_view())
 }
 
 // --- Audio & Config Handlers ---
@@ -1369,7 +1440,7 @@ async fn set_tremulant(
     HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
 }
 
-/// Lists all 12 preset slots with their names (if any) and occupied state.
+/// Lists the combinations 1 to 12, which are on the function keys, with their names (if any).
 #[utoipa::path(
     get, path = "/presets", tag = "Presets",
     responses((status = 200, body = Vec<PresetSlotResponse>))
@@ -1377,17 +1448,17 @@ async fn set_tremulant(
 async fn get_presets(data: web::Data<ApiData>) -> impl Responder {
     let play = require_play!(data);
     let state = play.app_state.lock().unwrap();
-    let last_loaded = state.last_recalled_preset_slot;
-    let mut list = Vec::with_capacity(state.presets.len());
-    for (i, slot) in state.presets.iter().enumerate() {
-        let slot_num = i + 1;
-        list.push(PresetSlotResponse {
-            slot: slot_num,
-            name: slot.as_ref().map(|p| p.name.clone()),
-            occupied: slot.is_some(),
-            is_last_loaded: last_loaded == Some(slot_num),
-        });
-    }
+    let current = state.current_combination.map(usize::from);
+    let names = state.list_function_keys().into_iter();
+    let list: Vec<_> = (1..)
+        .zip(names)
+        .map(|(slot, name)| PresetSlotResponse {
+            slot,
+            occupied: name.is_some(),
+            name,
+            is_last_loaded: current == Some(slot),
+        })
+        .collect();
     HttpResponse::Ok().json(list)
 }
 
@@ -1481,11 +1552,15 @@ async fn midi_learn_start(
                 _ => return HttpResponse::BadRequest().body("preset_slot must be 1..=12"),
             };
             (
-                WebLearnTarget::Preset {
-                    slot_index: slot - 1,
-                },
+                WebLearnTarget::Combination(function_key_button(slot - 1)),
                 format!("Preset F{}", slot),
             )
+        }
+        "combination" => {
+            let Some(button) = body.button else {
+                return HttpResponse::BadRequest().body("button is required");
+            };
+            (WebLearnTarget::Combination(button), button.to_string())
         }
         other => {
             return HttpResponse::BadRequest()
@@ -1562,8 +1637,9 @@ fn tick_learn_session(state: &mut AppState) -> Option<MidiLearnStatusResponse> {
                 .midi_control_map
                 .learn_tremulant(id.clone(), event, *is_enable);
         }
-        WebLearnTarget::Preset { slot_index } => {
-            state.midi_control_map.learn_preset(*slot_index, event);
+        WebLearnTarget::Combination(button) => {
+            state.midi_control_map.learn_button(*button, event);
+            state.ws_broadcast(WsMessage::PresetsChanged);
         }
     }
     let _ = state.midi_control_map.save(&organ_id);
@@ -1673,6 +1749,24 @@ async fn clear_tremulant_binding(
     HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
 }
 
+/// Clears the learned MIDI binding of a button for the numbered combinations.
+#[utoipa::path(
+    post, path = "/midi-bindings/combination/clear", tag = "MIDI Learn",
+    request_body = CombinationButton,
+    responses((status = 200))
+)]
+async fn clear_combination_binding(
+    body: web::Json<CombinationButton>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    state.midi_control_map.clear_button(&body);
+    let _ = state.midi_control_map.save(&state.organ_id);
+    state.ws_broadcast(WsMessage::PresetsChanged);
+    HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
+}
+
 /// Clears the learned MIDI binding for a preset slot (1-based).
 #[utoipa::path(
     delete, path = "/midi-bindings/preset/{slot}", tag = "MIDI Learn",
@@ -1689,7 +1783,8 @@ async fn clear_preset_binding(
         return HttpResponse::BadRequest().body("Invalid slot");
     }
     let mut state = play.app_state.lock().unwrap();
-    state.midi_control_map.clear_preset(slot - 1);
+    let button = function_key_button(slot - 1);
+    state.midi_control_map.clear_button(&button);
     let organ_id = state.organ_id.clone();
     let _ = state.midi_control_map.save(&organ_id);
     state.add_midi_log(format!("Cleared MIDI binding for preset F{}", slot));
@@ -2686,6 +2781,16 @@ pub fn start_api_server(
                 .route("/presets", web::get().to(get_presets))
                 .route("/presets/{slot_id}/load", web::post().to(load_preset))
                 .route("/presets/{slot_id}/save", web::post().to(save_preset))
+                .route("/combinations", web::get().to(get_combinations))
+                .route(
+                    "/combinations/press",
+                    web::post().to(press_combination_button),
+                )
+                .route("/combinations/{number}", web::put().to(rename_combination))
+                .route(
+                    "/combinations/{number}",
+                    web::delete().to(delete_combination),
+                )
                 // Audio
                 .route("/audio/settings", web::get().to(get_audio_settings))
                 .route("/audio/gain", web::post().to(set_gain))
@@ -2738,6 +2843,10 @@ pub fn start_api_server(
                 .route(
                     "/midi-bindings/preset/{slot}",
                     web::delete().to(clear_preset_binding),
+                )
+                .route(
+                    "/midi-bindings/combination/clear",
+                    web::post().to(clear_combination_binding),
                 )
                 // Config-mode routes (return 503 outside config mode)
                 .route("/config", web::get().to(get_config_state))

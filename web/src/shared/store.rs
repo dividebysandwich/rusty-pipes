@@ -2,11 +2,12 @@
 //! every part of the page uses: texts, toasts and dialogs.
 
 use crate::shared::api::{
-    AudioSettings, Config, Console, MidiFile, Mode, OrganEntry, Panels, Preset, Recording, Reverb,
-    Stop, Translations, Tremulant,
+    AudioSettings, CombinationItem, Combinations, Config, Console, MidiFile, Mode, OrganEntry,
+    Panels, Recording, Reverb, Stop, Translations, Tremulant,
 };
 use crate::shared::format::file_title;
-use crate::shared::theme::{Theme, is_system_dark};
+use crate::shared::media;
+use crate::shared::theme::Theme;
 use leptos::prelude::*;
 use std::cell::Cell;
 use std::fmt::Display;
@@ -45,7 +46,6 @@ pub struct Toast {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
-    Primary,
     Plain,
     Destructive,
 }
@@ -55,7 +55,6 @@ pub enum ActionKind {
 pub struct Action {
     pub label: String,
     pub kind: ActionKind,
-    pub disabled: bool,
     pub run: Callback<()>,
 }
 
@@ -64,18 +63,12 @@ impl Action {
         Self {
             label,
             kind: ActionKind::Plain,
-            disabled: false,
             run: Callback::new(move |_| run()),
         }
     }
 
     pub fn kind(mut self, kind: ActionKind) -> Self {
         self.kind = kind;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
         self
     }
 }
@@ -94,7 +87,7 @@ pub enum Dialog {
         confirm: String,
         on_confirm: Callback<()>,
     },
-    SavePreset(Preset),
+    RenameCombination(CombinationItem),
     RenameRecording(Recording),
     /// `extensions` are separated by commas.
     Files {
@@ -110,7 +103,9 @@ pub enum Dialog {
 pub struct Store {
     pub i18n: RwSignal<Option<Arc<Translations>>>,
     pub theme: RwSignal<Theme>,
-    pub is_system_dark: RwSignal<bool>,
+    pub is_system_light: RwSignal<bool>,
+    /// There is room for a panel next to the page.
+    pub is_wide: RwSignal<bool>,
     pub status: RwSignal<Status>,
     pub mode: RwSignal<Mode>,
     pub play_tab: RwSignal<String>,
@@ -119,7 +114,7 @@ pub struct Store {
     pub channel: RwSignal<u8>,
     pub organ_name: RwSignal<String>,
     pub stops: RwSignal<Vec<Stop>>,
-    pub presets: RwSignal<Vec<Preset>>,
+    pub combinations: RwSignal<Option<Combinations>>,
     pub tremulants: RwSignal<Option<Vec<Tremulant>>>,
     pub console: RwSignal<Option<Console>>,
     pub panels: RwSignal<Option<Arc<Panels>>>,
@@ -185,7 +180,8 @@ impl Store {
         let store = Self {
             i18n: RwSignal::new(None),
             theme: RwSignal::new(Theme::read()),
-            is_system_dark: RwSignal::new(is_system_dark()),
+            is_system_light: RwSignal::new(media::matches(media::LIGHT)),
+            is_wide: RwSignal::new(media::matches(media::WIDE)),
             status: RwSignal::new(Status::Connecting),
             mode: RwSignal::new(Mode::Unknown),
             play_tab: RwSignal::new(wanted.to_string()),
@@ -193,7 +189,7 @@ impl Store {
             channel: RwSignal::new(0),
             organ_name: RwSignal::new(String::new()),
             stops: RwSignal::new(Vec::new()),
-            presets: RwSignal::new(Vec::new()),
+            combinations: RwSignal::new(None),
             tremulants: RwSignal::new(None),
             console: RwSignal::new(None),
             panels: RwSignal::new(None),
@@ -220,7 +216,7 @@ impl Store {
     pub fn clear(&self) {
         self.organ_name.set(String::new());
         self.stops.set(Vec::new());
-        self.presets.set(Vec::new());
+        self.combinations.set(None);
         self.tremulants.set(None);
         self.console.set(None);
         self.panels.set(None);

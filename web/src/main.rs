@@ -15,7 +15,7 @@ use crate::organisms::toaster::Toaster;
 use crate::pages::config::ConfigPage;
 use crate::pages::play::PlayPage;
 use crate::shared::api::Mode;
-use crate::shared::{connection, store, theme};
+use crate::shared::{connection, media, store, theme};
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -24,6 +24,7 @@ use wasm_bindgen::prelude::*;
 fn App() -> impl IntoView {
     let s = store::Store::create();
     theme::watch_theme();
+    media::watch(media::WIDE, s.is_wide);
     connection::refetch_all();
     connection::connect();
     // Both stay for as long as the page does.

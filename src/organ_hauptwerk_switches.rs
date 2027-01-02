@@ -1737,7 +1737,7 @@ mod tests {
         turn(&mut console, 0, true);
         let mut wanted = console.engaged_switches.clone();
         wanted.remove(&0);
-        console.turn_switches(&organ, &wanted);
+        console.turn_switches(&organ, &wanted, &BTreeSet::new());
         assert!(!console.engaged_switches.contains(&0) && !console.engaged_switches.contains(&1));
         console.follow_switches(&organ);
 

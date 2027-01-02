@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::PathBuf;
 
+use crate::combinations::{ButtonBinding, CombinationButton, function_key_button};
 use crate::config::MidiEventSpec;
 
 // Defines how a control (Stop channel or Tremulant) is toggled
@@ -26,9 +27,7 @@ pub enum ControlAction {
         id: String,
         active: bool,
     },
-    LoadPreset {
-        slot_index: usize,
-    },
+    PressButton(CombinationButton),
     /// Organ mode: switch a stop on or off, or toggle it (`active` None).
     ConsoleStop {
         id: String,
@@ -82,9 +81,12 @@ pub struct MidiControlMap {
     #[serde(default)]
     pub tremulants: HashMap<String, StopChannelControl>,
 
-    // Map<PresetSlotIndex, Trigger> (0-11)
+    /// Those of older versions, for the presets from 0 to 11
+    #[serde(default, skip_serializing)]
+    presets: HashMap<usize, Option<MidiEventSpec>>,
+    /// For the numbered combinations, with one event per button
     #[serde(default)]
-    pub presets: HashMap<usize, Option<MidiEventSpec>>,
+    buttons: Vec<(CombinationButton, MidiEventSpec)>,
 
     // --- Organ mode (keyed by the ids of the organ definition) ---
     #[serde(default)]
@@ -103,6 +105,7 @@ impl MidiControlMap {
             stops: HashMap::new(),
             tremulants: HashMap::new(),
             presets: HashMap::new(),
+            buttons: Vec::new(),
             console_stops: HashMap::new(),
             console_couplers: HashMap::new(),
             console_combinations: HashMap::new(),
@@ -228,12 +231,22 @@ impl MidiControlMap {
         if path.exists() {
             if let Ok(file) = File::open(&path) {
                 let reader = BufReader::new(file);
-                if let Ok(map) = serde_json::from_reader(reader) {
-                    return map;
+                if let Ok(map) = serde_json::from_reader::<_, Self>(reader) {
+                    return map.with_buttons_of_presets();
                 }
             }
         }
         Self::new()
+    }
+
+    fn with_buttons_of_presets(mut self) -> Self {
+        for (slot, event) in std::mem::take(&mut self.presets) {
+            let button = function_key_button(slot);
+            if let Some(event) = event.filter(|_| self.find_button_event(&button).is_none()) {
+                self.learn_button(button, event);
+            }
+        }
+        self
     }
 
     pub fn save(&self, organ_id: &str) -> Result<()> {
@@ -275,8 +288,23 @@ impl MidiControlMap {
         }
     }
 
-    pub fn learn_preset(&mut self, slot_index: usize, event: MidiEventSpec) {
-        self.presets.insert(slot_index, Some(event));
+    pub fn learn_button(&mut self, button: CombinationButton, event: MidiEventSpec) {
+        self.clear_button(&button);
+        self.buttons.push((button, event));
+    }
+
+    pub fn list_button_events(&self) -> Vec<ButtonBinding> {
+        let buttons = self.buttons.iter();
+        let bindings = buttons.map(|(button, event)| ButtonBinding {
+            button: *button,
+            event: event.to_string(),
+        });
+        bindings.collect()
+    }
+
+    pub fn find_button_event(&self, button: &CombinationButton) -> Option<&MidiEventSpec> {
+        let mut buttons = self.buttons.iter();
+        buttons.find(|(b, _)| b == button).map(|(_, event)| event)
     }
 
     pub fn clear_stop(&mut self, stop_index: usize, internal_channel: u8) {
@@ -289,8 +317,8 @@ impl MidiControlMap {
         self.tremulants.remove(trem_id);
     }
 
-    pub fn clear_preset(&mut self, slot_index: usize) {
-        self.presets.remove(&slot_index);
+    pub fn clear_button(&mut self, button: &CombinationButton) {
+        self.buttons.retain(|(b, _)| b != button);
     }
 
     /// Checks incoming MIDI against the map and returns a list of actions to take.
@@ -341,12 +369,10 @@ impl MidiControlMap {
             }
         }
 
-        // Check Presets
-        for (slot, trigger_opt) in &self.presets {
-            if let Some(trigger) = trigger_opt {
-                if trigger == incoming {
-                    actions.push(ControlAction::LoadPreset { slot_index: *slot });
-                }
+        // Check the buttons for the numbered combinations
+        for (button, trigger) in &self.buttons {
+            if trigger == incoming {
+                actions.push(ControlAction::PressButton(*button));
             }
         }
 

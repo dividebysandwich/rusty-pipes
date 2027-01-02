@@ -18,10 +18,19 @@ pub fn Shell(
     #[prop(into, optional)]
     footer: ViewFn,
     #[prop(into, optional)] has_footer: Signal<bool>,
+    /// On the right, or at the bottom of narrow screens.
+    #[prop(into, optional)]
+    panel: ViewFn,
+    #[prop(into, optional)] has_panel: Signal<bool>,
     children: Children,
 ) -> impl IntoView {
     let node = NodeRef::<html::Footer>::new();
     let height = store().footer_height;
+    let is_wide = store().is_wide;
+    let has_side_panel = Memo::new(move |_| has_panel.get() && is_wide.get());
+    let has_bottom_panel = Memo::new(move |_| has_panel.get() && !is_wide.get());
+    let has_footer = Memo::new(move |_| has_footer.get() || has_bottom_panel.get());
+    let side_panel = panel.clone();
     let observer = StoredValue::new_local(None::<(ResizeObserver, Closure<dyn FnMut()>)>);
     Effect::new(move |_| {
         let Some(footer) = node.get() else {
@@ -72,7 +81,12 @@ pub fn Shell(
                     .collect_view()}
             </nav>
         </header>
-        <main class="mx-auto max-w-7xl px-3 pt-3 pb-6 lg:px-4 lg:pt-4">{children()}</main>
+        <div class="mx-auto flex max-w-7xl items-start gap-4 px-3 pt-3 pb-6 lg:px-4 lg:pt-4">
+            <main class="min-w-0 flex-1">{children()}</main>
+            <Show when=move || has_side_panel.get()>
+                <aside class="sticky top-17 w-64 shrink-0 rounded-lg border bg-card p-3">{side_panel.run()}</aside>
+            </Show>
+        </div>
         // Room for the footer, which covers the end of the page
         <div style=move || format!("height:{}px", height.get())></div>
         <div class="h-[env(safe-area-inset-bottom)]" hidden=move || has_footer.get()></div>
@@ -81,6 +95,10 @@ pub fn Shell(
                 node_ref=node
                 class="fixed inset-x-0 bottom-0 z-40 flex flex-col gap-2 border-t bg-card px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:px-4"
             >
+                {
+                    let panel = panel.clone();
+                    view! { <Show when=move || has_bottom_panel.get()>{panel.run()}</Show> }
+                }
                 {footer.run()}
             </footer>
         </Show>

@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Rec %{format}"
   rec_wav_stop: "⏹ Stop %{format}"
 
-  presets_heading: "Presets"
   recall_label: "Laden (F1-F12):"
   save_label: "Speichern (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Verbunden"
   status_reconnecting_fmt: "Erneuter Verbindungsversuch in %{secs}s…"
 
-  tab_presets: "Presets"
   tab_stops: "Register"
   tab_tremulants: "Tremulanten"
   tab_audio: "Audio"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Erweitert"
 
-  presets_hint: "Tippen Sie auf ein Preset zum Laden. Lange drücken (oder Rechtsklick) zum Speichern oder MIDI-Trigger lernen."
   stops_channel_label: "Kanal:"
   stops_channel_hint: "Alle Umschaltaktionen wirken auf diesen Kanal."
   channel_fmt: "Kanal %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Eingang %{num}"
   midi_modal_done: "Fertig"
 
-  modal_save_preset_title: "Preset speichern"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Preset-Name"
   modal_btn_cancel: "Abbrechen"
   modal_btn_save: "Speichern"
   modal_btn_close: "Schließen"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Laden"
-  preset_action_save: "Aktuellen Stand in diesem Slot speichern…"
-  preset_action_learn: "MIDI-Trigger lernen"
-  preset_action_clear: "MIDI-Bindung löschen"
-  preset_empty: "(leer)"
 
   modal_stop_title: "Register"
   stop_actions_channel_fmt: "Kanal %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Gelernt ✓"
   learn_timed_out: "Zeitüberschreitung — kein MIDI-Ereignis empfangen."
 
-  toast_loaded_fmt: "%{name} geladen"
-  toast_saved_fmt: "Gespeichert als %{name}"
   toast_panic: "Panik — alle Noten aus"
   toast_loading_organ: "Lade Orgel…"
   toast_reloading: "Neuladen…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Audio-Aufnahme gespeichert"
   toast_cleared_stop_fmt: "Bindungen für %{name} Kn %{num} gelöscht"
   toast_cleared_tremulant_fmt: "Bindungen für %{name} gelöscht"
-  toast_cleared_preset_fmt: "MIDI-Bindung für F%{num} gelöscht"
   toast_learned_fmt: "Gelernt: %{event}"
 
   err_stop_toggle_fmt: "Register-Umschaltung fehlgeschlagen: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Warte auf ein MIDI-Ereignis für %{name}…"
   learn_cancel: "Abbrechen"
   learn_hint: "Rechtsklick oder langes Drücken auf ein Register, eine Koppel oder eine Kombination, um ein MIDI-Ereignis zuzuordnen."
+
+combinations:
+  title: "Kombinationen"
+  set_hint: "Die nächste Taste speichert"
+  previous: "Vorherige"
+  next: "Nächste"
+  cancel: "Leeren"
+  delete: "Kombination löschen"
+  name: "Name der Kombination"

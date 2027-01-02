@@ -28,7 +28,6 @@ gui:
   rec_wav_start: "⏺ Spela in %{format}"
   rec_wav_stop: "⏹ Stoppa %{format}"
 
-  presets_heading: "Förinställningar (Presets)"
   recall_label: "Hämta (F1-F12):"
   save_label: "Spara (Shift+F1-F12):"
   default_preset_name_fmt: "Preset F%{num}"
@@ -309,7 +308,6 @@ web:
   status_connected: "Ansluten"
   status_reconnecting_fmt: "Återansluter om %{secs}s…"
 
-  tab_presets: "Presets"
   tab_stops: "Stämmor"
   tab_tremulants: "Tremulanter"
   tab_audio: "Ljud"
@@ -321,7 +319,6 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avancerat"
 
-  presets_hint: "Tryck på en preset för att ladda. Långt tryck (eller högerklick) för att spara eller lära in en MIDI-utlösare."
   stops_channel_label: "Kanal:"
   stops_channel_hint: "Alla växlingsåtgärder gäller denna kanal."
   channel_fmt: "Kanal %{num}"
@@ -409,20 +406,11 @@ web:
   midi_modal_input_fmt: "Ingång %{num}"
   midi_modal_done: "Klar"
 
-  modal_save_preset_title: "Spara preset"
-  modal_save_preset_slot_label: "Slot"
-  modal_save_preset_placeholder: "Preset-namn"
   modal_btn_cancel: "Avbryt"
   modal_btn_save: "Spara"
   modal_btn_close: "Stäng"
 
-  modal_preset_title_fmt: "Preset F%{num}"
-  modal_preset_title_named_fmt: "Preset F%{num} — %{name}"
   preset_action_load: "Ladda"
-  preset_action_save: "Spara nuvarande tillstånd i denna slot…"
-  preset_action_learn: "Lär in MIDI-utlösare"
-  preset_action_clear: "Rensa MIDI-bindning"
-  preset_empty: "(tom)"
 
   modal_stop_title: "Stämma"
   stop_actions_channel_fmt: "Kanal %{num}"
@@ -440,8 +428,6 @@ web:
   learn_done: "Inlärd ✓"
   learn_timed_out: "Tidsfrist överskreds — ingen MIDI-händelse mottagen."
 
-  toast_loaded_fmt: "%{name} laddad"
-  toast_saved_fmt: "Sparad som %{name}"
   toast_panic: "Panik — alla toner av"
   toast_loading_organ: "Laddar orgel…"
   toast_reloading: "Laddar om…"
@@ -451,7 +437,6 @@ web:
   toast_rec_audio_saved: "Ljudinspelning sparad"
   toast_cleared_stop_fmt: "Bindningar rensade för %{name} kn %{num}"
   toast_cleared_tremulant_fmt: "Bindningar rensade för %{name}"
-  toast_cleared_preset_fmt: "MIDI-bindning rensad för F%{num}"
   toast_learned_fmt: "Inlärd: %{event}"
 
   err_stop_toggle_fmt: "Stämmaväxling misslyckades: %{err}"
@@ -540,3 +525,12 @@ console:
   learn_waiting: "Väntar på en MIDI-händelse för %{name}…"
   learn_cancel: "Avbryt"
   learn_hint: "Högerklicka eller tryck länge på en stämma, ett koppel eller en kombination för att knyta en MIDI-händelse till den."
+
+combinations:
+  title: "Kombinationer"
+  set_hint: "Nästa knapp sparar"
+  previous: "Föregående"
+  next: "Nästa"
+  cancel: "Rensa"
+  delete: "Ta bort kombinationen"
+  name: "Kombinationens namn"

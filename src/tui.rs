@@ -24,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::combinations::function_key_button;
 use crate::app::{AppMessage, MainLoopAction};
 use crate::app_state::AppState;
 use crate::config::{MidiEventSpec, load_organ_library};
@@ -536,11 +537,12 @@ pub fn run_tui_loop(
                                                     if let Some(slot) =
                                                         tui_state.preset_list_state.selected()
                                                     {
-                                                        let _ = tui_state
+                                                        let button = function_key_button(slot);
+                                                        tui_state
                                                             .app_state
                                                             .lock()
                                                             .unwrap()
-                                                            .recall_preset(slot, &audio_tx);
+                                                            .press_button_or_log(button, &audio_tx);
                                                     }
                                                 }
                                                 _ => {}
@@ -627,8 +629,11 @@ pub fn run_tui_loop(
                                                 {
                                                     let slot = (n - 1) as usize;
                                                     let current_name =
-                                                        tui_state.app_state.lock().unwrap().presets
-                                                            [slot]
+                                                        tui_state
+                                                            .app_state
+                                                            .lock()
+                                                            .unwrap()
+                                                            .list_function_keys()[slot]
                                                             .as_ref()
                                                             .map_or_else(
                                                                 || {
@@ -638,7 +643,7 @@ pub fn run_tui_loop(
                                                                 )
                                                                     .to_string()
                                                                 },
-                                                                |p| p.name.clone(),
+                                                                |name| name.clone(),
                                                             );
                                                     tui_state.mode =
                                                         AppMode::PresetSaveName(slot, current_name);
@@ -647,24 +652,12 @@ pub fn run_tui_loop(
                                                     if (1..=12).contains(&n)
                                                         && key.modifiers.is_empty() =>
                                                 {
-                                                    if let Err(e) = tui_state
+                                                    let button = function_key_button((n - 1) as usize);
+                                                    tui_state
                                                         .app_state
                                                         .lock()
                                                         .unwrap()
-                                                        .recall_preset((n - 1) as usize, &audio_tx)
-                                                    {
-                                                        tui_state
-                                                            .app_state
-                                                            .lock()
-                                                            .unwrap()
-                                                            .add_midi_log(
-                                                                t!(
-                                                                    "errors.recall_preset_fail",
-                                                                    err = e
-                                                                )
-                                                                .to_string(),
-                                                            );
-                                                    }
+                                                        .press_button_or_log(button, &audio_tx);
                                                 }
                                                 // Gain
                                                 KeyCode::Char('+') | KeyCode::Char('=') => {
@@ -709,7 +702,10 @@ pub fn run_tui_loop(
                                                     .app_state
                                                     .lock()
                                                     .unwrap()
-                                                    .save_preset(*slot, name_buffer.clone());
+                                                    .save_combination(
+                                                        *slot as u16 + 1,
+                                                        Some(name_buffer.clone()),
+                                                    );
                                             }
                                             tui_state.mode = AppMode::MainApp;
                                         }
@@ -1116,14 +1112,13 @@ fn draw_presets_view(
     app_state: &AppState,
     list_state: &mut ListState,
 ) {
-    let items: Vec<ListItem> = (0..12)
-        .map(|i| {
-            let preset_name = app_state.presets[i]
-                .as_ref()
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| "Empty".to_string());
+    let names = app_state.list_function_keys().into_iter().enumerate();
+    let items: Vec<ListItem> = names
+        .map(|(i, name)| {
+            let preset_name = name.unwrap_or_else(|| "Empty".to_string());
 
-            let learned = app_state.midi_control_map.presets.contains_key(&i);
+            let event = app_state.midi_control_map.find_button_event(&function_key_button(i));
+            let learned = event.is_some();
             let learned_mark = if learned { " (M)" } else { "" };
 
             let content = format!("F{:<2}: {}{}", i + 1, preset_name, learned_mark);

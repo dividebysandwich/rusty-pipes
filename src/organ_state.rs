@@ -1,10 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
-use std::thread;
 
-use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::organ::Organ;
@@ -66,37 +63,12 @@ impl OrganState {
                 Self::default()
             })
     }
-
-    /// Replaces the file in one step, so that it is never half written.
-    fn save(&self, path: &Path) -> Result<()> {
-        let temp_path = path.with_extension("json.tmp");
-        fs::write(&temp_path, serde_json::to_string_pretty(self)?)?;
-        fs::rename(&temp_path, path)?;
-        Ok(())
-    }
-}
-
-/// Starts a thread that saves every state it receives. This keeps disk access
-/// away from the threads that handle notes. It ends when the sender is dropped.
-pub fn start_organ_state_writer(path: PathBuf) -> Sender<OrganState> {
-    let (tx, rx) = mpsc::channel::<OrganState>();
-    thread::spawn(move || {
-        while let Ok(mut state) = rx.recv() {
-            // Only the newest state matters
-            while let Ok(newer) = rx.try_recv() {
-                state = newer;
-            }
-            if let Err(e) = state.save(&path) {
-                log::error!("Failed to save the organ state to {:?}: {}", path, e);
-            }
-        }
-    });
-    tx
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json_file;
     use crate::organ::Stop;
 
     fn organ(stops: &[&str]) -> Organ {
@@ -147,7 +119,7 @@ mod tests {
             stops: vec![saved(1, "Flute 4'")],
             tremulants: BTreeSet::from(["001".to_string()]),
         };
-        state.save(&path).unwrap();
+        json_file::write(&path, &state).unwrap();
         assert_eq!(OrganState::load(&path), state);
 
         // Fields that a different version doesn't write are allowed to be missing

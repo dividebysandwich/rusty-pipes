@@ -25,7 +25,6 @@ pub struct Shape {
     manuals: Vec<[usize; 4]>,
     generals: usize,
     switches: usize,
-    has_combinations: bool,
     /// Places of the swell boxes that are listed.
     enclosures: Vec<usize>,
     perspectives: usize,
@@ -48,9 +47,6 @@ impl Shape {
                 .collect(),
             generals: console.generals.len(),
             switches: console.switches.len(),
-            has_combinations: console.has_stepper
-                || !console.generals.is_empty()
-                || manuals.iter().any(|m| !m.divisionals.is_empty()),
             enclosures: (0..console.enclosures.len())
                 .filter(|place| !console.enclosures[*place].unlisted)
                 .collect(),
@@ -107,19 +103,6 @@ fn item_tile(
         Signal::derive(move || item.with(|item| item.as_ref().is_some_and(|item| item.active)));
     view! {
         <Tile look=Look::Small active=is_active title=binding on_tap=Callback::new(tap) on_long=long>
-            {text}
-        </Tile>
-    }
-}
-
-fn plain_tile(
-    look: Look,
-    text: String,
-    active: Signal<bool>,
-    tap: impl Fn() + Send + Sync + 'static,
-) -> impl IntoView {
-    view! {
-        <Tile look=look active=active on_tap=Callback::new(move |_| tap())>
             {text}
         </Tile>
     }
@@ -333,47 +316,37 @@ pub fn controls(shape: Shape) -> impl IntoView {
     let flag = move |pick: fn(&Console) -> bool| {
         Signal::derive(move || console.with(|c| c.as_ref().is_some_and(pick)))
     };
-    let is_armed = flag(|c| c.capture_armed);
     let needs_reload = flag(|c| c.needs_reload);
     let is_direct = flag(|c| !c.organ_mode);
     let Shape {
         manuals,
         generals,
         switches,
-        has_combinations,
         enclosures,
         perspectives,
     } = shape;
 
     view! {
         <div class="flex flex-col gap-4" class:opacity-55=move || is_direct.get()>
-            <TileGroup title=t("console_generals")>
-                {(0..generals)
-                    .map(|at| item_tile(Some("combination"), part(move |c| c.generals.get(at).cloned()), combination))
-                    .collect_view()}
-                {has_combinations
-                    .then(|| {
-                        plain_tile(
-                            Look::Armed,
-                            t("console_set"),
-                            is_armed,
-                            move || operate(vec![json!({ "action": "set_capture", "on": !is_armed.get_untracked() })]),
-                        )
-                    })}
-                {plain_tile(Look::Small, t("console_cancel"), false.into(), || operate(vec![json!({ "action": "cancel" })]))}
-                {(0..switches)
-                    .map(|at| {
-                        item_tile(
-                            None,
-                            part(move |c| c.switches.get(at).cloned()),
-                            |item| json!({ "action": "set_switch", "index": item.index, "on": !item.active }),
-                        )
-                    })
-                    .collect_view()}
-            </TileGroup>
-            <Show when=move || is_armed.get()>
-                <p class="text-muted-foreground">{t("console_set_hint")}</p>
-            </Show>
+            {(generals + switches > 0)
+                .then(|| {
+                    view! {
+                        <TileGroup title=t("console_generals")>
+                            {(0..generals)
+                                .map(|at| item_tile(Some("combination"), part(move |c| c.generals.get(at).cloned()), combination))
+                                .collect_view()}
+                            {(0..switches)
+                                .map(|at| {
+                                    item_tile(
+                                        None,
+                                        part(move |c| c.switches.get(at).cloned()),
+                                        |item| json!({ "action": "set_switch", "index": item.index, "on": !item.active }),
+                                    )
+                                })
+                                .collect_view()}
+                        </TileGroup>
+                    }
+                })}
             <div class="grid items-start gap-4 sm:grid-cols-[repeat(auto-fit,minmax(280px,1fr))]">
                 {manuals.into_iter().enumerate().map(|(place, counts)| manual_card(place, counts)).collect_view()}
             </div>

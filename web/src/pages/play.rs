@@ -1,9 +1,9 @@
 use crate::atoms::button::{Button, Variant};
 use crate::organisms::audio::AudioSection;
+use crate::organisms::combination_panel::CombinationPanel;
 use crate::organisms::console::ConsoleSection;
 use crate::organisms::organs::OrgansSection;
 use crate::organisms::player_bar::PlayerBar;
-use crate::organisms::presets::PresetsSection;
 use crate::organisms::recording::RecordingSection;
 use crate::organisms::recording_bar::RecordingBar;
 use crate::organisms::stops::StopsSection;
@@ -18,7 +18,6 @@ pub fn PlayPage() -> impl IntoView {
     let s = store();
     let tabs = vec![
         ("console", t("console_tab")),
-        ("presets", t("tab_presets")),
         ("stops", t("tab_stops")),
         ("tremulants", t("tab_tremulants")),
         ("audio", t("tab_audio")),
@@ -71,12 +70,18 @@ pub fn PlayPage() -> impl IntoView {
             </Show>
         }
     };
+    // Next to everything that a combination changes
+    let has_panel = Signal::derive(move || {
+        let tab = s.play_tab.get();
+        let is_about_sound = ["audio", "recording", "organs"].contains(&tab.as_str());
+        !is_about_sound && s.combinations.with(Option::is_some)
+    });
+    let panel = || view! { <CombinationPanel /> };
     let has_footer = Signal::derive(move || has_file.get() || is_recording.get());
 
     view! {
-        <Shell title=title tabs=tabs tab=s.play_tab actions=actions footer=footer has_footer=has_footer>
+        <Shell title=title tabs=tabs tab=s.play_tab actions=actions footer=footer has_footer=has_footer panel=panel has_panel=has_panel>
             {move || match s.play_tab.get().as_str() {
-                "presets" => view! { <PresetsSection /> }.into_any(),
                 "stops" => view! { <StopsSection /> }.into_any(),
                 "tremulants" => view! { <TremulantsSection /> }.into_any(),
                 "audio" => view! { <AudioSection /> }.into_any(),

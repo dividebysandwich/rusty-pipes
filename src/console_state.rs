@@ -56,9 +56,7 @@ pub enum ConsoleAction {
     Combination { index: usize },
     /// Arms or disarms capture ("Set").
     SetCapture { on: bool },
-    /// Moves the registration stepper by so many frames and recalls the
-    /// registration of the frame it arrives at, or stores the current one
-    /// there when capture is armed.
+    /// Presses "Next" or "Previous" of the numbered combinations so many times.
     Step { by: i32 },
     /// Switches all stops, couplers and tremulants off.
     Cancel,
@@ -84,13 +82,6 @@ pub enum ConsoleAction {
         index: usize,
     },
 }
-
-/// What the registrations of the stepper are saved as, followed by the
-/// number of their frame.
-const STEPPER_PREFIX: &str = "stepper ";
-
-/// The last frame of the registration stepper.
-pub const LAST_STEPPER_FRAME: usize = 999;
 
 fn default_true() -> bool {
     true
@@ -298,10 +289,6 @@ pub struct ConsoleState {
     division_keys: BTreeSet<(usize, u8)>,
     /// Registrations the user stored into combinations.
     pub captured: HashMap<String, Vec<(ConsoleElement, bool)>>,
-    /// The frame that the registration stepper is at, and the registrations
-    /// that the user stored into its frames.
-    pub stepper_frame: usize,
-    stepper_frames: BTreeMap<usize, Vec<(ConsoleElement, bool)>>,
     /// Those of combinations that the definition doesn't have (any more). They
     /// are only kept for the file.
     unknown_captures: HashMap<String, SavedRegistration>,
@@ -401,7 +388,7 @@ impl ConsoleState {
             let switches = saved.find_switches(organ, &state.engaged_switches);
             if organ.switch_network.is_some() && !state.has_saved_switches {
                 // An older version saved what was drawn: the knobs are turned again
-                state.turn_switches(organ, &switches);
+                state.turn_switches(organ, &switches, &BTreeSet::new());
             } else {
                 state.restore_switches(organ, switches);
             }
@@ -443,11 +430,7 @@ impl ConsoleState {
         }
         state.midi_files = settings.midi_files.clone();
         for (id, saved) in &settings.captured {
-            let frame = id.strip_prefix(STEPPER_PREFIX).and_then(|f| f.parse::<usize>().ok());
-            if let Some(frame) = frame.filter(|_| organ.stepper.is_some()) {
-                let elements = registration_elements(organ, &CombinationKind::General, saved);
-                state.stepper_frames.insert(frame, elements);
-            } else if let Some(combination) = organ.combinations.iter().find(|c| c.id == *id) {
+            if let Some(combination) = organ.combinations.iter().find(|c| c.id == *id) {
                 let elements = registration_elements(organ, &combination.kind, saved);
                 state.captured.insert(id.clone(), elements);
             } else {
@@ -513,9 +496,6 @@ impl ConsoleState {
             .iter()
             .map(|(id, elements)| (id.clone(), saved_registration(organ, elements)))
             .chain(self.unknown_captures.clone())
-            .chain(self.stepper_frames.iter().map(|(frame, elements)| {
-                (format!("{}{}", STEPPER_PREFIX, frame), saved_registration(organ, elements))
-            }))
             .collect();
     }
 
@@ -545,8 +525,14 @@ impl ConsoleState {
     }
 
     /// Turns the switches that the player operates to the given states, one
-    /// after the other, so that what they act on follows.
-    pub fn turn_switches(&mut self, organ: &Organ, engaged: &BTreeSet<usize>) {
+    /// after the other, so that what they act on follows. Only those of `stored`
+    /// are turned back if another one has turned them.
+    pub fn turn_switches(
+        &mut self,
+        organ: &Organ,
+        engaged: &BTreeSet<usize>,
+        stored: &BTreeSet<usize>,
+    ) {
         // Only those that are to change, as they can turn others of them
         let is_wanted = |index: &usize| {
             let on = engaged.contains(index);
@@ -555,6 +541,15 @@ impl ConsoleState {
         let wanted: Vec<usize> = (0..organ.switches.len()).filter(is_wanted).collect();
         for index in wanted {
             self.set_switch(organ, index, engaged.contains(&index));
+        }
+        // Not for ever, two of them could turn each other
+        for _ in 0..3 {
+            for &index in stored {
+                let on = engaged.contains(&index);
+                if on != self.engaged_switches.contains(&index) {
+                    self.set_switch(organ, index, on);
+                }
+            }
         }
     }
 
@@ -1029,15 +1024,14 @@ impl ConsoleState {
             .collect()
     }
 
-    /// Stores the current registration into the frame that the stepper is at.
-    pub fn capture_step(&mut self, organ: &Organ, tremulants: &BTreeSet<String>) {
+    /// What a numbered combination stores, which is the same as for a general.
+    pub fn current_registration(
+        &self,
+        organ: &Organ,
+        tremulants: &BTreeSet<String>,
+    ) -> SavedRegistration {
         let elements = self.list_states(organ, &CombinationKind::General, tremulants);
-        self.stepper_frames.insert(self.stepper_frame, elements);
-    }
-
-    /// The registration of the frame that the stepper is at, if one was stored.
-    pub fn step_elements(&self) -> Option<Vec<(ConsoleElement, bool)>> {
-        self.stepper_frames.get(&self.stepper_frame).cloned()
+        saved_registration(organ, &elements)
     }
 
     /// Gain of an enclosure for its current position.
@@ -1324,6 +1318,13 @@ impl SavedRegistration {
     }
 }
 
+impl SavedRegistration {
+    /// What a numbered combination turns on and off, which is the same as for a general.
+    pub fn list_general_elements(&self, organ: &Organ) -> Vec<(ConsoleElement, bool)> {
+        registration_elements(organ, &CombinationKind::General, self)
+    }
+}
+
 fn registration_elements(
     organ: &Organ,
     kind: &CombinationKind,
@@ -1450,8 +1451,6 @@ pub struct ConsoleView {
     /// Switches apart from the knobs of stops, couplers and tremulants.
     pub switches: Vec<ItemView>,
     pub capture_armed: bool,
-    /// Whether registrations can be stored into the frames of a stepper.
-    pub has_stepper: bool,
     pub needs_reload: bool,
     /// Set while a MIDI-learn request waits for its event.
     pub learning: Option<LearnView>,
@@ -1559,13 +1558,7 @@ impl ConsoleState {
                 .iter()
                 .map(|&index| ItemView {
                     index,
-                    // The button that steps on tells where the stepper is
-                    name: match organ.stepper {
-                        Some(stepper) if stepper.next == index => {
-                            format!("{} [{}]", organ.switches[index].name, self.stepper_frame)
-                        }
-                        _ => organ.switches[index].name.clone(),
-                    },
+                    name: organ.switches[index].name.clone(),
                     active: {
                         let lamp = organ.switches[index].lamp.unwrap_or(index);
                         self.engaged_switches.contains(&lamp)
@@ -1586,7 +1579,6 @@ impl ConsoleState {
                 })
                 .collect(),
             capture_armed: self.capture_armed,
-            has_stepper: organ.stepper.is_some(),
             needs_reload: self.needs_reload(organ),
             learning: None,
         }
@@ -1774,6 +1766,27 @@ pub mod tests {
         assert_eq!(s.sync(&organ), [off(2, 60)]);
         s.engaged_stops.remove(&4);
         assert_eq!(s.sync(&organ), [off(4, 64)]);
+    }
+
+    #[test]
+    fn stored_switches_end_as_they_were_stored() {
+        use crate::switch_network::{Link, LinkAction, SwitchNetwork};
+        // The switch 1 turns the switches 0 and 2 off
+        let mut organ = test_organ();
+        organ.switches = vec![Default::default(); 3];
+        let links = [0, 2].map(|dest| Link {
+            on_activation: LinkAction::Disengage,
+            on_deactivation: LinkAction::Nothing,
+            ..Link::follow(1, dest)
+        });
+        let operated = HashSet::from([0, 1, 2]);
+        let network = SwitchNetwork::new(links.into(), vec![], vec![], vec![], vec![], &operated);
+        organ.switch_network = Some(network);
+        let mut s = state(&organ);
+        s.engaged_switches = [0, 2].into();
+        let wanted = BTreeSet::from([0, 1, 2]);
+        s.turn_switches(&organ, &wanted, &[0, 1].into());
+        assert_eq!(s.engaged_switches, BTreeSet::from([0, 1]));
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub mod entry_list;
 pub mod entry_text;
 pub mod icon_select;
 pub mod name_form;
+pub mod number_display;
 pub mod section_head;
 pub mod segments;
 pub mod tile_group;
