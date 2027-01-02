@@ -23,8 +23,11 @@ Vierne - Organ Symphony No.2 - Finale  - Friesach organ: [[FLAC](https://playspo
 Cesar Franck - Chorale No. 3 - Friesach organ: [[FLAC](https://playspoon.com/files/RustyPipes-CesarFrank-ChoraleNo3.flac)] [[OGG](https://playspoon.com/files/RustyPipes-CesarFrank-ChoraleNo3.ogg)]
 
 
-<img width="1694" height="1384" alt="image" src="https://github.com/user-attachments/assets/cdacf422-df26-4975-bc3f-78dc1695e75e" />
+<img width="1600" height="1000" alt="image" src="https://github.com/user-attachments/assets/bf9f1b99-79ce-4ecb-9e99-b6cfd03d2b22" />
 
+<img width="1400" height="790" alt="image" src="https://github.com/user-attachments/assets/31a87d52-4ece-47b6-a889-f6bbd39ee2fc" />
+
+<img width="1360" height="820" alt="image" src="https://github.com/user-attachments/assets/a73c5187-be62-400f-bc1e-01651bd3ebfc" />
 
 [![Watch the video](https://img.youtube.com/vi/Ewm-s5aoeLc/0.jpg)](https://www.youtube.com/watch?v=Ewm-s5aoeLc)
 
