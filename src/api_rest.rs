@@ -22,6 +22,7 @@ use crate::config::{
 };
 use crate::gui_config::build_runtime_config;
 use crate::organ_library::update_organ_library;
+use crate::midi_file::read_midi_file;
 use crate::recordings::{
     self, Recording, RecordingFormat, find_recording, get_recordings_dir, list_recordings,
     set_recording_title,
@@ -190,8 +191,63 @@ pub struct AudioSettingsResponse {
     reverb_dir: String,
     is_recording_midi: bool,
     is_recording_audio: bool,
+    /// For how long something is being recorded
+    recording_secs: Option<f64>,
     /// The kind of file for audio recordings
     recording_format: RecordingFormat,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MidiFileResponse {
+    /// File name
+    name: String,
+    path: String,
+    is_playing: bool,
+    /// In seconds, like `duration`
+    position: u32,
+    duration: u32,
+    /// The channels with notes. Empty in direct mode.
+    channels: Vec<MidiFileChannelResponse>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MidiFileChannelResponse {
+    /// 0-15
+    channel: u8,
+    /// Name of its track, can be empty
+    name: String,
+    note_count: usize,
+    /// Index of the manual that plays it, or null for silence
+    manual: Option<usize>,
+}
+
+/// Either `path` or `recording` is needed.
+#[derive(Deserialize, ToSchema)]
+pub struct MidiFileOpenRequest {
+    path: Option<String>,
+    /// File name of a recording
+    recording: Option<String>,
+    /// Start playing it right away
+    #[serde(default)]
+    play: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct MidiFileSeekRequest {
+    /// In seconds
+    position: u32,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct MidiFileSkipRequest {
+    /// Negative to go back
+    seconds: i32,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct MidiFileChannelRequest {
+    /// Index of the manual, or null for silence
+    manual: Option<usize>,
 }
 
 #[derive(Serialize, Clone, ToSchema)]
@@ -320,6 +376,14 @@ macro_rules! require_config {
         download_recording,
         rename_recording,
         delete_recording,
+        get_midi_file,
+        open_midi_file,
+        close_midi_file,
+        play_midi_file,
+        stop_midi_file,
+        seek_midi_file,
+        skip_midi_file,
+        set_midi_file_channel,
         get_reverbs,
         set_reverb,
         set_reverb_mix,
@@ -645,6 +709,7 @@ async fn get_audio_settings(data: web::Data<ApiData>) -> impl Responder {
             .map_or_else(|_| String::new(), |dir| dir.display().to_string()),
         is_recording_midi: state.is_recording_midi,
         is_recording_audio: state.is_recording_audio,
+        recording_secs: state.recording_since().map(|start| start.elapsed().as_secs_f64()),
         recording_format: state.recording_format,
     };
     HttpResponse::Ok().json(resp)
@@ -816,16 +881,161 @@ async fn delete_recording(name: web::Path<String>, data: web::Data<ApiData>) -> 
     };
     if let Some(play) = get_play(&data) {
         let mut state = play.app_state.lock().unwrap();
-        if state.is_midi_file(&path) {
-            state.midi_file_path = None;
-            let _ = play.tui_tx.send(TuiMessage::StopMidiFile);
-        }
+        state.forget_midi_file(&path, &play.audio_tx);
     }
     if let Err(e) = recordings::delete_recording(&dir, &name) {
         return HttpResponse::InternalServerError().body(e.to_string());
     }
     broadcast(&data, WsMessage::RecordingsChanged);
     HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
+}
+
+fn respond_to(result: anyhow::Result<()>) -> HttpResponse {
+    match result {
+        Ok(()) => HttpResponse::Ok().json(serde_json::json!({"status": "success"})),
+        Err(e) => HttpResponse::BadRequest().body(format!("{:#}", e)),
+    }
+}
+
+/// Get the open MIDI file with the manuals that play its channels, or null.
+#[utoipa::path(
+    get, path = "/midi-file", tag = "MIDI file",
+    responses((status = 200, body = Option<MidiFileResponse>))
+)]
+async fn get_midi_file(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let state = play.app_state.lock().unwrap();
+    let channels = state.list_file_channels().into_iter();
+    let channels = channels.map(|(channel, manual)| MidiFileChannelResponse {
+        channel: channel.channel,
+        name: channel.name,
+        note_count: channel.note_count,
+        manual,
+    });
+    let file = state.midi_file_path.as_ref().map(|path| MidiFileResponse {
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        path: path.to_string_lossy().into_owned(),
+        is_playing: state.is_midi_file_playing(),
+        position: state.midi_current_time_secs,
+        duration: state.midi_total_time_secs,
+        channels: channels.collect(),
+    });
+    HttpResponse::Ok().json(file)
+}
+
+/// Open a MIDI file that is on the computer the organ runs on.
+#[utoipa::path(
+    post, path = "/midi-file", tag = "MIDI file",
+    request_body = MidiFileOpenRequest,
+    responses((status = 200), (status = 400, description = "Not a readable MIDI file"))
+)]
+async fn open_midi_file(
+    body: web::Json<MidiFileOpenRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let body = body.into_inner();
+    let path = match (body.path, body.recording) {
+        (Some(path), None) => PathBuf::from(path),
+        (None, Some(name)) => {
+            match get_recordings_dir().and_then(|dir| find_recording(&dir, &name)) {
+                Ok(path) => path,
+                Err(e) => return HttpResponse::BadRequest().body(e.to_string()),
+            }
+        }
+        _ => return HttpResponse::BadRequest().body("Either a path or a recording is needed"),
+    };
+    let extension = path.extension().map(|e| e.to_ascii_lowercase());
+    if !extension.is_some_and(|e| e == "mid" || e == "midi") {
+        return HttpResponse::BadRequest().body("Not a MIDI file");
+    }
+    // Reading can take long, so nothing may wait for it
+    let to_read = path.clone();
+    let info = match web::block(move || read_midi_file(&to_read)).await {
+        Ok(Ok(info)) => info,
+        Ok(Err(e)) => return HttpResponse::BadRequest().body(format!("{:#}", e)),
+        Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
+    };
+    let mut state = play.app_state.lock().unwrap();
+    state.open_midi_file(path, info, &play.audio_tx);
+    let result = match body.play {
+        true => state.play_midi_file(&play.tui_tx),
+        false => Ok(()),
+    };
+    respond_to(result)
+}
+
+/// Close the MIDI file, also while it is played. The file itself stays.
+#[utoipa::path(post, path = "/midi-file/close", tag = "MIDI file", responses((status = 200)))]
+async fn close_midi_file(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    play.app_state.lock().unwrap().close_midi_file(&play.audio_tx);
+    respond_to(Ok(()))
+}
+
+/// Play the open MIDI file from its beginning.
+#[utoipa::path(
+    post, path = "/midi-file/play", tag = "MIDI file",
+    responses((status = 200), (status = 400, description = "No MIDI file is open"))
+)]
+async fn play_midi_file(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    respond_to(state.play_midi_file(&play.tui_tx))
+}
+
+#[utoipa::path(post, path = "/midi-file/stop", tag = "MIDI file", responses((status = 200)))]
+async fn stop_midi_file(data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    play.app_state.lock().unwrap().stop_midi_file(&play.audio_tx);
+    respond_to(Ok(()))
+}
+
+/// Jump to a position in the MIDI file that is played.
+#[utoipa::path(
+    post, path = "/midi-file/seek", tag = "MIDI file",
+    request_body = MidiFileSeekRequest,
+    responses((status = 200), (status = 400, description = "No MIDI file is played"))
+)]
+async fn seek_midi_file(
+    body: web::Json<MidiFileSeekRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    respond_to(state.seek_midi_file(body.position, &play.audio_tx))
+}
+
+/// Jump back or forward from the current position of the MIDI file that is played.
+#[utoipa::path(
+    post, path = "/midi-file/skip", tag = "MIDI file",
+    request_body = MidiFileSkipRequest,
+    responses((status = 200), (status = 400, description = "No MIDI file is played"))
+)]
+async fn skip_midi_file(
+    body: web::Json<MidiFileSkipRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    respond_to(state.skip_midi_file(body.seconds, &play.audio_tx))
+}
+
+/// Let a manual play a channel of the open MIDI file, or none.
+#[utoipa::path(
+    post, path = "/midi-file/channels/{channel}", tag = "MIDI file",
+    request_body = MidiFileChannelRequest,
+    params(("channel" = u8, Path, description = "Channel in the file (0-15)")),
+    responses((status = 200), (status = 400))
+)]
+async fn set_midi_file_channel(
+    channel: web::Path<u8>,
+    body: web::Json<MidiFileChannelRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    respond_to(state.set_file_manual(channel.into_inner(), body.manual, &play.audio_tx))
 }
 
 /// Get available Impulse Response (Reverb) files.
@@ -2491,6 +2701,15 @@ pub fn start_api_server(
                 .route("/recordings/{name}", web::get().to(download_recording))
                 .route("/recordings/{name}", web::post().to(rename_recording))
                 .route("/recordings/{name}", web::delete().to(delete_recording))
+                // MIDI file
+                .route("/midi-file", web::get().to(get_midi_file))
+                .route("/midi-file", web::post().to(open_midi_file))
+                .route("/midi-file/close", web::post().to(close_midi_file))
+                .route("/midi-file/play", web::post().to(play_midi_file))
+                .route("/midi-file/stop", web::post().to(stop_midi_file))
+                .route("/midi-file/seek", web::post().to(seek_midi_file))
+                .route("/midi-file/skip", web::post().to(skip_midi_file))
+                .route("/midi-file/channels/{channel}", web::post().to(set_midi_file_channel))
                 // Tremulants
                 .route("/console", web::get().to(get_console))
                 .route("/console/action", web::post().to(console_action))

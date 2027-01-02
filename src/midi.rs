@@ -1,18 +1,18 @@
 use anyhow::Result;
 use midir::{MidiInput, MidiInputPort, MidiOutput, MidiOutputConnection};
 use midly::{MetaMessage, MidiMessage as MidlyMidiMessage, Smf, TrackEventKind};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
-use std::sync::mpsc::{self, TryRecvError};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::app::TuiMessage;
 use crate::config::{MidiDeviceConfig, MidiMappingMode};
+use crate::midi_file::get_ticks_per_beat;
 use crate::midi_keyboards::{
     KeyboardInput, MidiSource, PedalInput, SharedAssignedInputs, is_pedal_controller,
 };
@@ -328,262 +328,150 @@ pub fn get_midi_duration_seconds(smf: &Smf) -> f64 {
     duration
 }
 
-/// Spawns a new thread to play a MIDI file.
-pub fn play_midi_file(
-    path: PathBuf,
-    tui_tx: Sender<TuiMessage>,
-    stop_signal: Arc<AtomicBool>,
-) -> Result<JoinHandle<()>> {
-    // Create a channel for seek commands
-    let (seek_tx, seek_rx) = mpsc::channel::<i32>();
+/// Sends the player of a MIDI file to another position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Jump {
+    /// What comes after it has this number.
+    pub playback: u32,
+    pub seconds: u32,
+}
 
-    // Send the seek channel back to the main thread so the GUI can use it
-    let _ = tui_tx.send(TuiMessage::MidiSeekChannel(seek_tx));
-
-    let handle = thread::spawn(move || {
-        // Load and parse the MIDI file
-        let data = match fs::read(&path) {
-            Ok(d) => d,
-            Err(e) => {
-                let _ = tui_tx.send(TuiMessage::Error(format!("Read fail: {}", e)));
-                return;
-            }
+/// Spawns a new thread to play a MIDI file. Its messages carry the number of the playback.
+/// Dropping the returned sender ends the playback.
+pub fn play_midi_file(path: PathBuf, tui_tx: Sender<TuiMessage>, playback: u32) -> Sender<Jump> {
+    let (seek_tx, seek_rx) = mpsc::channel::<Jump>();
+    thread::spawn(move || {
+        let playback = Cell::new(playback);
+        let send = |message| {
+            let message = Box::new(message);
+            let _ = tui_tx.send(TuiMessage::FromMidiFile(playback.get(), message));
         };
-        let smf = match Smf::parse(&data) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = tui_tx.send(TuiMessage::Error(format!("Parse fail: {}", e)));
-                return;
-            }
-        };
+        if let Err(e) = run_midi_file(&path, &seek_rx, &playback, &send) {
+            send(TuiMessage::Error(format!("MIDI file: {:#}", e)));
+        }
+        send(TuiMessage::MidiPlaybackFinished);
+        // A jump at the last moment has changed the number
+        while let Ok(jump) = seek_rx.recv() {
+            playback.set(jump.playback);
+            send(TuiMessage::MidiPlaybackFinished);
+        }
+    });
+    seek_tx
+}
 
-        let tpqn = match smf.header.timing {
-            midly::Timing::Metrical(t) => t.as_int() as f64,
-            _ => 480.0,
-        };
+/// Plays until the end of the file, or until the sender of `seek_rx` is gone.
+fn run_midi_file(
+    path: &Path,
+    seek_rx: &Receiver<Jump>,
+    playback: &Cell<u32>,
+    send: &dyn Fn(TuiMessage),
+) -> Result<()> {
+    const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
-        // Calculate Total Duration
-        let _ = tui_tx.send(TuiMessage::MidiLog("Calculating duration...".into()));
-        let total_seconds = get_midi_duration_seconds(&smf);
-        let _ = tui_tx.send(TuiMessage::MidiLog(format!(
-            "Duration: {:.0}s",
-            total_seconds
-        )));
+    let data = fs::read(path)?;
+    let smf = Smf::parse(&data)?;
+    let tpqn = get_ticks_per_beat(&smf)?;
+    let sources: Vec<_> = smf.tracks.iter().map(|t| source_of_track(t)).collect();
+    let mut start_at = 0.0;
 
-        // For restarting playback (rewind/seek)
-        let mut start_at_seconds = 0.0;
+    // Starts again from the beginning of the file for each jump
+    'playback: loop {
+        let mut micros_per_quarter = 500_000.0;
+        let mut tracks: Vec<_> = smf.tracks.iter().map(|t| t.iter().peekable()).collect();
+        let mut track_next_tick: Vec<u32> = vec![0; tracks.len()];
+        let mut global_ticks = 0;
+        let mut event_time = 0.0;
+        // When `start_at` is heard. All events count from there, so that no delay adds up.
+        let pause = Duration::from_millis(if start_at == 0.0 { 500 } else { 0 });
+        let started = Instant::now() + pause;
+        let position = || start_at + started.elapsed().as_secs_f64();
+        send(TuiMessage::MidiProgress(start_at as u32));
+        let mut last_progress = Instant::now();
 
         loop {
-            // Yield
-            thread::yield_now();
+            let next_events = tracks.iter_mut().enumerate().filter_map(|(i, track)| {
+                Some((track_next_tick[i] + track.peek()?.delta.as_int(), i))
+            });
+            let Some((next_tick, idx)) = next_events.min() else {
+                send(TuiMessage::MidiLog("Playback finished.".into()));
+                return Ok(());
+            };
+            let Some(event) = tracks[idx].next() else {
+                return Ok(());
+            };
+            track_next_tick[idx] = next_tick;
+            let micros_per_tick = micros_per_quarter / tpqn;
+            event_time += (next_tick - global_ticks) as f64 * micros_per_tick / 1_000_000.0;
+            global_ticks = next_tick;
 
-            // Check stop before starting a loop
-            if stop_signal.load(Ordering::Relaxed) {
-                break;
+            // What is before the position of a jump is only counted
+            let is_skipped = event_time < start_at;
+            if !is_skipped {
+                let due = started + Duration::from_secs_f64(event_time - start_at);
+                loop {
+                    let remaining = due.saturating_duration_since(Instant::now());
+                    match seek_rx.recv_timeout(remaining.min(PROGRESS_INTERVAL)) {
+                        Ok(jump) => {
+                            // Only the last of several quick jumps counts
+                            let jump = seek_rx.try_iter().last().unwrap_or(jump);
+                            playback.set(jump.playback);
+                            start_at = jump.seconds as f64;
+                            continue 'playback;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                    if last_progress.elapsed() >= PROGRESS_INTERVAL {
+                        send(TuiMessage::MidiProgress(position() as u32));
+                        last_progress = Instant::now();
+                    }
+                    if Instant::now() >= due {
+                        break;
+                    }
+                }
             }
 
-            let mut micros_per_quarter = 500_000.0;
-            let mut tracks: Vec<_> = smf.tracks.iter().map(|t| t.iter().peekable()).collect();
-            let sources: Vec<_> = smf.tracks.iter().map(|t| source_of_track(t)).collect();
-            let mut track_next_tick: Vec<u32> = vec![0; tracks.len()];
-            let mut global_ticks = 0;
-            let mut current_time_seconds = 0.0;
-
-            // Should we play audio?
-            // If fast-forwarding to a seek point, we mute NoteOns.
-            let mut is_fast_forwarding = start_at_seconds > 0.0;
-
-            // Delay start only if we are at the very beginning
-            if start_at_seconds == 0.0 {
-                let _ = tui_tx.send(TuiMessage::MidiProgress(0.0, 0, total_seconds as u32));
-                thread::sleep(Duration::from_millis(500));
-            } else {
-                let _ = tui_tx.send(TuiMessage::MidiLog(format!(
-                    "Seeking to {:.0}s...",
-                    start_at_seconds
-                )));
-            }
-
-            let mut last_progress_update = Instant::now();
-
-            // Event processing loop
-            loop {
-                // Yield
-                thread::yield_now();
-
-                // Check stop signal
-                if stop_signal.load(Ordering::Relaxed) {
-                    return;
-                }
-
-                // Check Seek Command
-                match seek_rx.try_recv() {
-                    Ok(skip_sec) => {
-                        let new_time = (current_time_seconds + skip_sec as f64).max(0.0);
-
-                        // Prevent endless restart loop if rewinding past 0 while already at 0
-                        if new_time == 0.0 && current_time_seconds < 0.5 {
-                            // Do nothing, just continue playing
-                        } else {
-                            start_at_seconds = new_time;
-                            // Send "All Notes Off" to clear hanging notes
-                            let _ = tui_tx.send(TuiMessage::TuiAllNotesOff);
-                            // 0xB0 123 is All Notes Off standard CC, do for channel 0 (visual aid mostly)
-                            let _ = tui_tx.send(TuiMessage::MidiChannelNotesOff(0.into()));
-
-                            break; // BREAK inner loop -> Restarts Outer Loop with new `start_at_seconds`
-                        }
-                    }
-                    Err(TryRecvError::Disconnected) => return,
-                    Err(TryRecvError::Empty) => {}
-                }
-
-                // Find next event
-                let mut next_event_tick = u32::MAX;
-                let mut next_track_idx = None;
-
-                for (i, track) in tracks.iter_mut().enumerate() {
-                    if let Some(event) = track.peek() {
-                        let t = track_next_tick[i] + event.delta.as_int();
-                        if t < next_event_tick {
-                            next_event_tick = t;
-                            next_track_idx = Some(i);
-                        }
-                    }
-                }
-
-                // Get the index of the track with the next event
-                let idx = match next_track_idx {
-                    Some(i) => i,
-                    None => {
-                        // End of song
-                        let _ = tui_tx.send(TuiMessage::MidiLog("Playback finished.".into()));
-                        let _ = tui_tx.send(TuiMessage::MidiPlaybackFinished);
-                        return; // Exit thread
-                    }
-                };
-
-                let event = tracks[idx].next().unwrap();
-                track_next_tick[idx] = next_event_tick;
-                let source = |channel| MidiSource {
-                    channel,
-                    ..sources[idx].clone()
-                };
-
-                let ticks_to_wait = next_event_tick - global_ticks;
-                global_ticks = next_event_tick;
-
-                // Time math
-                let micros_per_tick = micros_per_quarter / tpqn;
-                let delta_seconds = (ticks_to_wait as f64 * micros_per_tick) / 1_000_000.0;
-
-                // If we were fast forwarding, check if we reached the target
-                if is_fast_forwarding && (current_time_seconds + delta_seconds) >= start_at_seconds
-                {
-                    is_fast_forwarding = false;
-                    // Adjust current time exactly
-                    current_time_seconds = start_at_seconds;
-                } else {
-                    current_time_seconds += delta_seconds;
-                }
-
-                // Sleep logic
-                if !is_fast_forwarding && ticks_to_wait > 0 {
-                    let wait_micros = (ticks_to_wait as f64 * micros_per_tick) as u64;
-                    thread::sleep(Duration::from_micros(wait_micros));
-                }
-
-                // Check stop signal again after sleep
-                if stop_signal.load(Ordering::Relaxed) {
-                    return;
-                }
-
-                // Send progress (throttled)
-                if last_progress_update.elapsed().as_millis() > 250 {
-                    let progress = if total_seconds > 0.0 {
-                        current_time_seconds / total_seconds
-                    } else {
-                        0.0
+            match event.kind {
+                TrackEventKind::Midi { channel, message } if !is_skipped => {
+                    let source = MidiSource {
+                        channel: channel.as_int(),
+                        ..sources[idx].clone()
                     };
-                    let _ = tui_tx.send(TuiMessage::MidiProgress(
-                        progress as f32,
-                        current_time_seconds as u32,
-                        total_seconds as u32,
-                    ));
-                    last_progress_update = Instant::now();
+                    send_file_event(message, source, send);
                 }
+                TrackEventKind::Meta(MetaMessage::Tempo(micros)) => {
+                    micros_per_quarter = micros.as_int() as f64;
+                }
+                _ => {} // Ignore Sysex or other meta events
+            }
+        }
+    }
+}
 
-                // Process the MIDI event
-                match event.kind {
-                    TrackEventKind::Midi { channel, message } => {
-                        // If fast-forwarding, we SKIP NoteOn messages to avoid noise bursts,
-                        // but we process other events (controllers) if needed.
-                        if !is_fast_forwarding {
-                            let channel_num = channel.as_int();
-                            match message {
-                                MidlyMidiMessage::NoteOn { key, vel } => {
-                                    let key = key.as_int();
-                                    let vel = vel.as_int();
-                                    if vel > 0 {
-                                        let _ = tui_tx.send(TuiMessage::MidiNoteOn(
-                                            key,
-                                            vel,
-                                            source(channel_num),
-                                        ));
-                                        let _ = tui_tx.send(TuiMessage::TuiNoteOn(
-                                            key,
-                                            channel_num,
-                                            Instant::now(),
-                                        ));
-                                    } else {
-                                        let _ =
-                                            tui_tx.send(TuiMessage::MidiNoteOff(key, source(channel_num)));
-                                        let _ = tui_tx.send(TuiMessage::TuiNoteOff(
-                                            key,
-                                            channel_num,
-                                            Instant::now(),
-                                        ));
-                                    }
-                                }
-                                MidlyMidiMessage::NoteOff { key, .. } => {
-                                    let key = key.as_int();
-                                    let _ = tui_tx
-                                        .send(TuiMessage::MidiNoteOff(key, source(channel_num)));
-                                    let _ = tui_tx.send(TuiMessage::TuiNoteOff(
-                                        key,
-                                        channel_num,
-                                        Instant::now(),
-                                    ));
-                                }
-                                MidlyMidiMessage::Controller { controller, value } => {
-                                    if controller.as_int() != 123 {
-                                        let _ = tui_tx.send(TuiMessage::MidiControlChange(
-                                            controller.as_int(),
-                                            value.as_int(),
-                                            source(channel_num),
-                                        ));
-                                    }
-                                    // CC #123 is "All Notes Off"
-                                    if controller.as_int() == 123 {
-                                        let _ = tui_tx
-                                            .send(TuiMessage::MidiChannelNotesOff(source(channel_num)));
-                                        let _ = tui_tx.send(TuiMessage::TuiAllNotesOff);
-                                    }
-                                    // TODO: Handle Sustain command (CC #64)
-                                }
-                                _ => {} // Ignore other MIDI messages
-                            }
-                        }
-                    }
-                    TrackEventKind::Meta(MetaMessage::Tempo(micros)) => {
-                        micros_per_quarter = micros.as_int() as f64;
-                    }
-                    _ => {} // Ignore Sysex or other meta events
-                }
-            } // End Inner Loop
-        } // End Outer Loop
-    });
-    Ok(handle)
+fn send_file_event(message: MidlyMidiMessage, source: MidiSource, send: &dyn Fn(TuiMessage)) {
+    let channel = source.channel;
+    let now = Instant::now();
+    match message {
+        MidlyMidiMessage::NoteOn { key, vel } if vel > 0 => {
+            send(TuiMessage::MidiNoteOn(key.as_int(), vel.as_int(), source));
+            send(TuiMessage::TuiNoteOn(key.as_int(), channel, now));
+        }
+        MidlyMidiMessage::NoteOn { key, .. } | MidlyMidiMessage::NoteOff { key, .. } => {
+            send(TuiMessage::MidiNoteOff(key.as_int(), source));
+            send(TuiMessage::TuiNoteOff(key.as_int(), channel, now));
+        }
+        // All Notes Off
+        MidlyMidiMessage::Controller { controller, .. } if controller.as_int() == 123 => {
+            send(TuiMessage::MidiChannelNotesOff(source));
+            send(TuiMessage::TuiAllNotesOff);
+        }
+        // TODO: Handle Sustain command (CC #64)
+        MidlyMidiMessage::Controller { controller, value } => {
+            let (controller, value) = (controller.as_int(), value.as_int());
+            send(TuiMessage::MidiControlChange(controller, value, source));
+        }
+        _ => {} // Ignore other MIDI messages
+    }
 }
 
 /// Connects to a specific MIDI output port by name.
@@ -678,6 +566,85 @@ mod tests {
                 RecordingTrack::Main
             },
         }
+    }
+
+    /// A note at each of these times (in ms), in a file that is played.
+    fn play_notes(
+        name: &str,
+        times: &[u32],
+    ) -> (PathBuf, mpsc::Receiver<TuiMessage>, Sender<Jump>) {
+        use midly::num::{u4, u7, u15, u28};
+        let path = std::env::temp_dir().join(format!("rp-{}-{name}.mid", std::process::id()));
+        let mut last = 0;
+        let events = times.iter().enumerate().map(|(i, time)| midly::TrackEvent {
+            // 500 ticks per beat of 500 ms
+            delta: u28::from(time - std::mem::replace(&mut last, *time)),
+            kind: TrackEventKind::Midi {
+                channel: u4::from(0),
+                message: MidlyMidiMessage::NoteOn {
+                    key: u7::from(60 + i as u8),
+                    vel: u7::from(100),
+                },
+            },
+        });
+        let timing = midly::Timing::Metrical(u15::from(500));
+        let mut smf = Smf::new(midly::Header::new(midly::Format::SingleTrack, timing));
+        smf.tracks.push(events.collect());
+        smf.save(&path).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let seek_tx = play_midi_file(path.clone(), tx, 7);
+        (path, rx, seek_tx)
+    }
+
+    /// The next note, or `None` at the end.
+    fn next_note(rx: &mpsc::Receiver<TuiMessage>, playback: u32) -> Option<u8> {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                TuiMessage::FromMidiFile(number, _) if number != playback => {}
+                TuiMessage::FromMidiFile(_, message) => match *message {
+                    TuiMessage::MidiNoteOn(note, ..) => return Some(note),
+                    TuiMessage::MidiPlaybackFinished => return None,
+                    _ => {}
+                },
+                other => panic!("without its number: {:?}", other),
+            }
+        }
+    }
+
+    #[test]
+    fn plays_a_midi_file_in_time_and_jumps() {
+        let (path, rx, seek_tx) = play_notes("jump", &[0, 200, 60_000, 90_000, 90_100]);
+        assert_eq!(next_note(&rx, 7), Some(60));
+        let first = Instant::now();
+        assert_eq!(next_note(&rx, 7), Some(61));
+        let gap = first.elapsed().as_millis();
+        assert!((150..1000).contains(&gap), "{gap} ms");
+
+        // Out of a long rest, and only to the last of several positions
+        for (playback, seconds) in [(8, 60), (9, 90)] {
+            seek_tx.send(Jump { playback, seconds }).unwrap();
+        }
+        let start = Instant::now();
+        let notes: Vec<_> = std::iter::from_fn(|| next_note(&rx, 9)).collect();
+        assert_eq!(notes, [63, 64]);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // One that came too late for the player doesn't leave it running
+        let jump = Jump {
+            playback: 10,
+            seconds: 0,
+        };
+        seek_tx.send(jump).unwrap();
+        assert_eq!(next_note(&rx, 10), None);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_midi_file_ends_when_nobody_controls_it() {
+        let (path, rx, seek_tx) = play_notes("stop", &[0, 60_000]);
+        assert_eq!(next_note(&rx, 7), Some(60));
+        drop(seek_tx);
+        assert_eq!(next_note(&rx, 7), None);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

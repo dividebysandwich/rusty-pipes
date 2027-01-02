@@ -254,9 +254,14 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
                 .ok()
                 .and_then(|h| h.as_f64())
                 .unwrap_or(0.0);
-            room.try_set((stage.client_width() as f64, height - top - MARGIN_PX));
+            let bottom = s.footer_height.get_untracked() + MARGIN_PX;
+            room.try_set((stage.client_width() as f64, height - top - bottom));
         }
     };
+    Effect::new(move |_| {
+        s.footer_height.track();
+        measure();
+    });
     let observer = StoredValue::new_local(None::<(ResizeObserver, Closure<dyn FnMut()>)>);
     Effect::new(move |_| {
         let Some(stage) = stage.get() else {

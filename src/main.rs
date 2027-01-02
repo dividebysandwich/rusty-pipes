@@ -45,6 +45,7 @@ mod loading_ui;
 mod midi;
 mod midi_control;
 mod midi_devices;
+mod midi_file;
 mod midi_keyboards;
 mod midi_recorder;
 mod recordings;
@@ -914,24 +915,23 @@ fn main() -> Result<()> {
         };
 
         // --- Start MIDI ---
-        let _midi_file_thread: Option<JoinHandle<()>>;
-
         if let Some(path) = config.midi_file.clone() {
             if tui_mode {
                 println!("{}", t!("main.starting_midi_file", path = path.display()));
             }
 
-            // Update state
-            {
-                let mut state = app_state.lock().unwrap();
-                state.midi_file_path = Some(path.clone());
-                state.is_midi_file_playing = true;
+            let info = midi_file::read_midi_file(&path);
+            let mut state = app_state.lock().unwrap();
+            match info {
+                Ok(info) => {
+                    state.open_midi_file(path, info, &audio_tx);
+                    state.play_midi_file(&tui_tx)?;
+                }
+                Err(e) => {
+                    log::error!("Can't play {}: {:#}", path.display(), e);
+                    state.error_msg = Some(format!("MIDI file: {:#}", e));
+                }
             }
-
-            // We need access to the stop signal from state
-            let stop_signal = app_state.lock().unwrap().midi_file_stop_signal.clone();
-
-            midi::play_midi_file(path, tui_tx.clone(), stop_signal)?;
         }
 
         // Connects the enabled devices now or as soon as they are switched on

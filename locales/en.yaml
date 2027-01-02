@@ -332,7 +332,7 @@ web:
   tab_stops: "Stops"
   tab_tremulants: "Tremulants"
   tab_audio: "Audio"
-  tab_recording: "Recording"
+  tab_recording: "Player & recording"
   tab_organs: "Organs"
 
   # Config-mode tabs
@@ -359,10 +359,10 @@ web:
   reverb_disabled: "(disabled)"
 
   # Recording panel
-  rec_midi_start: "● Start MIDI Recording"
-  rec_midi_stop: "■ Stop MIDI Recording"
-  rec_audio_start: "● Start Audio Recording"
-  rec_audio_stop: "■ Stop Audio Recording"
+  rec_midi_start: "Start MIDI Recording"
+  rec_midi_stop: "Stop MIDI Recording"
+  rec_audio_start: "Start Audio Recording"
+  rec_audio_stop: "Stop Audio Recording"
   rec_midi_hint: "Records the keys you play on your MIDI keyboards. You can play them again later with other stops."
   rec_audio_hint_fmt: "Records the sound of the organ in %{format} format."
   rec_format: "File format"
@@ -374,6 +374,10 @@ web:
   recording_delete_confirm_fmt: "Delete the recording \"%{name}\"? This can't be undone."
   recording_download: "Download"
   recording_nothing: "Nothing was played, so nothing was saved."
+  file_choose: "Select MIDI File"
+  file_channel_fmt: "Channel %{num}: %{count} notes"
+  file_hint: "Choose which manual plays each channel of the file."
+  file_off: "Off"
 
   # Organ list
   organs_hint: "Tap an organ to load it. The application will reload, briefly disconnecting the web UI."

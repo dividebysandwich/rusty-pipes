@@ -2,8 +2,9 @@ use crate::{
     app::{AppMessage, TuiMessage, WsMessage},
     config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings_later},
     input::KeyboardLayout,
-    midi,
+    midi::{self, Jump},
     midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
+    midi_file::{FileChannel, FileManuals, HeldFileKeys, MidiFileInfo, suggest_file_manuals},
     midi_keyboards::{
         AssignedInputs, KeyboardInput, MidiSource, PedalInput, SharedAssignedInputs,
         is_pedal_controller, sync_ports,
@@ -23,7 +24,7 @@ use crate::{
 
 use tokio::sync::broadcast;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use midir::{MidiInput, MidiInputConnection, MidiInputPort, MidiOutputConnection};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -52,6 +53,12 @@ pub type PresetBank = [Option<Preset>; 12];
 pub type PresetConfig = HashMap<String, PresetBank>;
 
 pub const MIDI_LOG_CAPACITY: usize = 10; // Max log lines
+
+/// How the settings name a MIDI file.
+fn get_file_key(path: &Path) -> String {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    path.to_string_lossy().into_owned()
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayedNote {
@@ -125,6 +132,9 @@ pub struct AppState {
     pub active_tremulants: BTreeSet<String>,
     pub is_recording_midi: bool,
     pub is_recording_audio: bool,
+    /// When the recordings that are running were started.
+    midi_recording_since: Option<Instant>,
+    audio_recording_since: Option<Instant>,
     /// Of the latest audio recording
     audio_recording_number: u32,
     /// Of the next audio recording, or of the one that runs
@@ -133,9 +143,12 @@ pub struct AppState {
     // Stores the last raw midi event received and when, used by the Learn UI
     pub last_midi_event_received: Option<(MidiEventSpec, Instant)>,
     pub midi_file_path: Option<PathBuf>,
-    pub is_midi_file_playing: bool,
-    pub midi_playback_progress: f32,
-    pub midi_file_stop_signal: Arc<AtomicBool>,
+    midi_file_channels: Vec<FileChannel>,
+    /// The manuals chosen or suggested for the channels of the MIDI file.
+    midi_file_manuals: FileManuals,
+    held_file_keys: HeldFileKeys,
+    /// Changes with each start, stop and jump, to tell apart what the player has sent before.
+    midi_playback: u32,
     pub midi_current_time_secs: u32,
     pub midi_total_time_secs: u32,
 
@@ -146,7 +159,8 @@ pub struct AppState {
     pub last_recalled_preset_slot: Option<usize>,
     pub last_stop_change_name: String,
 
-    pub midi_seek_tx: Option<Sender<i32>>, // Sends seconds to skip (+15 or -15)
+    /// Sends the player of the MIDI file to a position in seconds. It stops without this.
+    midi_seek_tx: Option<Sender<Jump>>,
     pub last_sysex: Option<Vec<u8>>, // Kept for legacy compatibility if needed, but MidiEventSpec::SysEx covers this
 
     // LCD / MIDI Out
@@ -303,6 +317,8 @@ impl AppState {
             active_tremulants: BTreeSet::new(),
             is_recording_midi: false,
             is_recording_audio: false,
+            midi_recording_since: None,
+            audio_recording_since: None,
             audio_recording_number: 0,
             recording_format: RecordingFormat::default(),
             midi_control_map,
@@ -312,9 +328,10 @@ impl AppState {
             console_moved_at: None,
             console_is_moving: Arc::new(AtomicBool::new(false)),
             midi_file_path: None,
-            is_midi_file_playing: false,
-            midi_playback_progress: 0.0,
-            midi_file_stop_signal: Arc::new(AtomicBool::new(false)),
+            midi_file_channels: Vec::new(),
+            midi_file_manuals: FileManuals::new(),
+            held_file_keys: HeldFileKeys::default(),
+            midi_playback: 0,
             midi_current_time_secs: 0,
             midi_total_time_secs: 0,
             last_recalled_preset_name: "None".to_string(),
@@ -437,7 +454,7 @@ impl AppState {
             AppMessage::StopAudioRecording
         };
         self.is_recording_audio = self.send_recording_message(message, audio_tx) && active;
-        self.ws_broadcast(WsMessage::AudioChanged);
+        self.recording_changed();
     }
 
     /// Starts or stops recording what is played.
@@ -451,7 +468,21 @@ impl AppState {
             AppMessage::StopMidiRecording
         };
         self.is_recording_midi = self.send_recording_message(message, audio_tx) && active;
+        self.recording_changed();
+    }
+
+    fn recording_changed(&mut self) {
+        let since = |old: Option<Instant>| Some(old.unwrap_or_else(Instant::now));
+        let (midi, audio) = (self.midi_recording_since, self.audio_recording_since);
+        self.midi_recording_since = since(midi).filter(|_| self.is_recording_midi);
+        self.audio_recording_since = since(audio).filter(|_| self.is_recording_audio);
         self.ws_broadcast(WsMessage::AudioChanged);
+    }
+
+    /// When the first one of the recordings that are running was started.
+    pub fn recording_since(&self) -> Option<Instant> {
+        let started = [self.midi_recording_since, self.audio_recording_since];
+        started.into_iter().flatten().min()
     }
 
     fn send_recording_message(&mut self, message: AppMessage, tx: &Sender<AppMessage>) -> bool {
@@ -486,19 +517,183 @@ impl AppState {
         self.ws_broadcast(WsMessage::RecordingDone { kind, name });
     }
 
+    /// Whether this is the open MIDI file.
     pub fn is_midi_file(&self, path: &Path) -> bool {
         let open = self.midi_file_path.as_ref().and_then(|p| p.canonicalize().ok());
         open.is_some() && open == path.canonicalize().ok()
     }
 
-    fn stop_midi_file(&mut self, audio_tx: &Sender<AppMessage>) {
-        if self.is_midi_file_playing {
-            self.midi_file_stop_signal.store(true, Ordering::Relaxed);
-            self.is_midi_file_playing = false;
-            self.silence(audio_tx);
+    pub fn is_midi_file_playing(&self) -> bool {
+        self.midi_seek_tx.is_some()
+    }
+
+    /// Chooses the MIDI file to play and the manuals for its channels: those of the last
+    /// time, or else a suggestion.
+    pub fn open_midi_file(
+        &mut self,
+        path: PathBuf,
+        info: MidiFileInfo,
+        audio_tx: &Sender<AppMessage>,
+    ) {
+        self.stop_midi_file(audio_tx);
+        // The channels of a recording are already those of the manuals
+        self.midi_file_manuals = if info.is_recording {
+            FileManuals::new()
+        } else {
+            suggest_file_manuals(&self.organ, &info.channels)
+        };
+        let saved = self.console.midi_files.get(&get_file_key(&path));
+        for (channel, id) in saved.into_iter().flatten() {
+            let manual = self
+                .organ
+                .manuals
+                .iter()
+                .position(|m| Some(&m.id) == id.as_ref());
+            // The organ may have got other manuals since
+            if manual.is_some() || id.is_none() {
+                self.midi_file_manuals.insert(*channel, manual);
+            }
         }
-        self.midi_playback_progress = 0.0;
-        self.midi_current_time_secs = 0;
+        self.midi_file_channels = info.channels;
+        self.midi_total_time_secs = info.duration_secs;
+        self.midi_file_path = Some(path);
+        self.ws_broadcast(WsMessage::MidiFileChanged);
+    }
+
+    /// Plays the open MIDI file from its beginning.
+    pub fn play_midi_file(&mut self, tui_tx: &Sender<TuiMessage>) -> Result<()> {
+        if self.is_midi_file_playing() {
+            return Ok(());
+        }
+        let path = self.midi_file_path.clone();
+        let path = path.context("No MIDI file is open")?;
+        self.midi_playback += 1;
+        let seek_tx = midi::play_midi_file(path, tui_tx.clone(), self.midi_playback);
+        self.midi_seek_tx = Some(seek_tx);
+        self.set_midi_file_position(0);
+        Ok(())
+    }
+
+    /// Stops playing. What the player has sent but wasn't heard yet no longer counts.
+    pub fn stop_midi_file(&mut self, audio_tx: &Sender<AppMessage>) {
+        if self.midi_seek_tx.take().is_none() {
+            return;
+        }
+        self.midi_playback += 1;
+        self.release_file_keys(None, audio_tx);
+        self.handle_tui_all_notes_off();
+        self.set_midi_file_position(0);
+    }
+
+    pub fn close_midi_file(&mut self, audio_tx: &Sender<AppMessage>) {
+        self.stop_midi_file(audio_tx);
+        self.midi_file_path = None;
+        self.midi_file_channels.clear();
+        self.midi_file_manuals.clear();
+        self.midi_total_time_secs = 0;
+        self.ws_broadcast(WsMessage::MidiFileChanged);
+    }
+
+    /// Jumps to a position in the file that is played.
+    pub fn seek_midi_file(&mut self, seconds: u32, audio_tx: &Sender<AppMessage>) -> Result<()> {
+        let seek_tx = self.midi_seek_tx.as_ref();
+        let seek_tx = seek_tx.context("No MIDI file is played")?;
+        let seconds = seconds.min(self.midi_total_time_secs);
+        let playback = self.midi_playback + 1;
+        seek_tx.send(Jump { playback, seconds })?;
+        self.midi_playback = playback;
+        self.release_file_keys(None, audio_tx);
+        self.handle_tui_all_notes_off();
+        self.set_midi_file_position(seconds);
+        Ok(())
+    }
+
+    /// Jumps back or forward from the current position.
+    pub fn skip_midi_file(&mut self, seconds: i32, audio_tx: &Sender<AppMessage>) -> Result<()> {
+        let position = self.midi_current_time_secs.saturating_add_signed(seconds);
+        self.seek_midi_file(position, audio_tx)
+    }
+
+    fn set_midi_file_position(&mut self, seconds: u32) {
+        self.midi_current_time_secs = seconds;
+        self.ws_broadcast(WsMessage::MidiFileProgress {
+            is_playing: self.is_midi_file_playing(),
+            position: seconds,
+            duration: self.midi_total_time_secs,
+        });
+    }
+
+    /// The channels of the MIDI file with the manuals that play them. Empty in direct mode,
+    /// where stops listen to channels.
+    pub fn list_file_channels(&self) -> Vec<(FileChannel, Option<usize>)> {
+        if !self.organ_mode {
+            return Vec::new();
+        }
+        let channels = self.midi_file_channels.iter();
+        channels
+            .map(|c| {
+                let manuals = self.manuals_for(&MidiSource::from(c.channel));
+                (c.clone(), manuals.first().copied())
+            })
+            .collect()
+    }
+
+    /// Lets a manual play a channel of the MIDI file, or none, and remembers it.
+    pub fn set_file_manual(
+        &mut self,
+        channel: u8,
+        manual: Option<usize>,
+        audio_tx: &Sender<AppMessage>,
+    ) -> Result<()> {
+        let path = self.midi_file_path.as_ref();
+        let key = get_file_key(path.context("No MIDI file is open")?);
+        let has_channel = self.midi_file_channels.iter().any(|c| c.channel == channel);
+        ensure!(has_channel, "The MIDI file has no notes on this channel");
+        let id = match manual {
+            Some(index) => {
+                let manual = self.organ.manuals.get(index);
+                Some(manual.context("No such manual")?.id.clone())
+            }
+            None => None,
+        };
+        self.release_file_keys(Some(channel), audio_tx);
+        self.midi_file_manuals.insert(channel, manual);
+        let files = &mut self.console.midi_files;
+        files.entry(key).or_default().insert(channel, id);
+        self.save_console_settings();
+        self.ws_broadcast(WsMessage::MidiFileChanged);
+        Ok(())
+    }
+
+    /// Forgets the manuals chosen for a file that is deleted, and closes it.
+    pub fn forget_midi_file(&mut self, path: &Path, audio_tx: &Sender<AppMessage>) {
+        if self.is_midi_file(path) {
+            self.close_midi_file(audio_tx);
+        }
+        if self
+            .console
+            .midi_files
+            .remove(&get_file_key(path))
+            .is_some()
+        {
+            self.save_console_settings();
+        }
+    }
+
+    /// The manuals that a message is for.
+    fn manuals_for(&self, source: &MidiSource) -> Vec<usize> {
+        let of_file = self.midi_file_manuals.get(&source.channel);
+        match of_file.filter(|_| source.keyboard.is_none()) {
+            Some(manual) => manual.iter().copied().collect(),
+            None => self.console.manuals_for(source),
+        }
+    }
+
+    /// Releases the keys that the MIDI file holds, on one of its channels or all.
+    fn release_file_keys(&mut self, channel: Option<u8>, audio_tx: &Sender<AppMessage>) {
+        for (channel, note) in self.held_file_keys.list(channel) {
+            self.release_key(note, &MidiSource::from(channel), audio_tx);
+        }
     }
 
     /// Releases all keys.
@@ -507,6 +702,7 @@ impl AppState {
         self.console.release_all_keys();
         self.console.forget_sounding();
         self.channel_active_notes.clear();
+        self.held_file_keys.clear();
         self.handle_tui_all_notes_off();
     }
 
@@ -566,7 +762,7 @@ impl AppState {
         let gain_str = format!("Gain: {:.2}", self.gain);
         let reverb_str = format!("Rev: {:.2}", self.reverb_mix);
 
-        let midi_status = if self.is_midi_file_playing {
+        let midi_status = if self.is_midi_file_playing() {
             let current = format_mm_ss(self.midi_current_time_secs);
             let total = format_mm_ss(self.midi_total_time_secs);
             format!("{}/{}", current, total)
@@ -868,6 +1064,7 @@ impl AppState {
         self.add_midi_log(if on { "Organ mode" } else { "Direct mode" }.to_string());
         self.save_console_settings();
         self.ws_broadcast(WsMessage::ConsoleChanged);
+        self.ws_broadcast(WsMessage::MidiFileChanged);
     }
 
     /// What the user interfaces draw in organ mode.
@@ -1083,6 +1280,7 @@ impl AppState {
                     self.console.manual_channels[index] = channel.filter(|c| *c < 16);
                     self.console.separate_keyboard_channels();
                     self.update_assigned_inputs();
+                    self.ws_broadcast(WsMessage::MidiFileChanged);
                 }
             }
             ConsoleAction::Learn {
@@ -1520,7 +1718,6 @@ impl AppState {
             own.iter().copied().min_by_key(shared_by)
         };
         let target = self
-            .console
             .manuals_for(source)
             .into_iter()
             .find_map(enclosure_of_manual)
@@ -1754,9 +1951,21 @@ impl AppState {
                     .entry(channel)
                     .or_default()
                     .insert(note, vel);
+                let manuals = match self.organ_mode {
+                    true => self.manuals_for(&source),
+                    false => Vec::new(),
+                };
+                if source.keyboard.is_none() {
+                    for manual in self.held_file_keys.press(channel, note, manuals.clone()) {
+                        self.console.file_key_up(manual, note);
+                    }
+                }
                 if self.organ_mode {
-                    for manual in self.console.manuals_for(&source) {
-                        self.console.key_down(manual, note, vel);
+                    for manual in manuals {
+                        match source.keyboard {
+                            Some(_) => self.console.key_down(manual, note, vel),
+                            None => self.console.file_key_down(manual, note, vel),
+                        }
                     }
                     self.sync_console(audio_tx);
                     return Ok(());
@@ -1789,26 +1998,7 @@ impl AppState {
                     return Ok(());
                 }
 
-                // Stop tracking the active note
-                if let Some(notes) = self.channel_active_notes.get_mut(&channel) {
-                    notes.remove(&note);
-                }
-                if self.organ_mode {
-                    for manual in self.console.manuals_for(&source) {
-                        self.console.key_up(manual, note);
-                    }
-                    self.sync_console(audio_tx);
-                    return Ok(());
-                }
-                // Find all stops mapped to this channel and send AppMessage
-                for (stop_index, active_channels) in &self.stop_channels {
-                    if active_channels.contains(&channel) {
-                        if let Some(stop) = self.organ.stops.get(*stop_index) {
-                            let stop_name = stop.name.clone();
-                            audio_tx.send(AppMessage::NoteOff(note, stop_name))?;
-                        }
-                    }
-                }
+                self.release_key(note, &source, audio_tx);
             }
             TuiMessage::MidiPortsChanged(ports, new_ports) => {
                 self.find_keyboards_again(&ports, &new_ports, audio_tx);
@@ -1830,7 +2020,7 @@ impl AppState {
                 // Another one may have been started in the meantime
                 if result.is_err() && number == self.audio_recording_number {
                     self.is_recording_audio = false;
-                    self.ws_broadcast(WsMessage::AudioChanged);
+                    self.recording_changed();
                 }
                 self.report_recording(RecordingKind::Audio, result);
             }
@@ -1852,6 +2042,9 @@ impl AppState {
             }
             TuiMessage::MidiControlChange(controller, value, source) => {
                 self.handle_control_change(controller, value, &source, audio_tx);
+            }
+            TuiMessage::MidiChannelNotesOff(source) if source.keyboard.is_none() => {
+                self.release_file_keys(Some(source.channel), audio_tx);
             }
             TuiMessage::MidiChannelNotesOff(source) if self.organ_mode => {
                 self.channel_active_notes.remove(&source.channel);
@@ -1891,25 +2084,51 @@ impl AppState {
                 self.handle_tui_note_off(note, channel, end_time)
             }
             TuiMessage::TuiAllNotesOff => self.handle_tui_all_notes_off(),
-            TuiMessage::MidiProgress(progress_0_to_1, current_time_secs, total_time_secs) => {
-                self.midi_playback_progress = progress_0_to_1;
-                self.midi_current_time_secs = current_time_secs;
-                self.midi_total_time_secs = total_time_secs;
-                // TODO: Throttle LCD updates?
-                self.refresh_lcds();
+            TuiMessage::FromMidiFile(playback, message) => {
+                if playback == self.midi_playback {
+                    self.handle_tui_message(*message, audio_tx)?;
+                }
             }
-            TuiMessage::MidiSeekChannel(tx) => {
-                self.midi_seek_tx = Some(tx);
+            TuiMessage::MidiProgress(seconds) => {
+                if seconds != self.midi_current_time_secs {
+                    self.set_midi_file_position(seconds);
+                    self.refresh_lcds();
+                }
             }
-            TuiMessage::StopMidiFile => self.stop_midi_file(audio_tx),
-            TuiMessage::MidiPlaybackFinished => {
-                self.is_midi_file_playing = false;
-                self.midi_file_stop_signal.store(false, Ordering::Relaxed);
-                self.midi_playback_progress = 0.0;
-                self.handle_tui_all_notes_off();
-            }
+            TuiMessage::MidiPlaybackFinished => self.stop_midi_file(audio_tx),
         }
         Ok(())
+    }
+
+    /// Releases a key where it was pressed.
+    fn release_key(&mut self, note: u8, source: &MidiSource, audio_tx: &Sender<AppMessage>) {
+        let channel = source.channel;
+        // Stop tracking the active note
+        if let Some(notes) = self.channel_active_notes.get_mut(&channel) {
+            notes.remove(&note);
+        }
+        if source.keyboard.is_none() {
+            let manuals = self.held_file_keys.release(channel, note);
+            for manual in manuals.unwrap_or_default() {
+                self.console.file_key_up(manual, note);
+            }
+        } else if self.organ_mode {
+            for manual in self.manuals_for(source) {
+                self.console.key_up(manual, note);
+            }
+        }
+        if self.organ_mode {
+            self.sync_console(audio_tx);
+            return;
+        }
+        // Find all stops mapped to this channel and send AppMessage
+        for (stop_index, active_channels) in &self.stop_channels {
+            if active_channels.contains(&channel) {
+                if let Some(stop) = self.organ.stops.get(*stop_index) {
+                    let _ = audio_tx.send(AppMessage::NoteOff(note, stop.name.clone()));
+                }
+            }
+        }
     }
 
     pub fn get_stop_activity_label(&self, active: bool) -> String {
@@ -3552,25 +3771,154 @@ mod tests {
         assert!(pedals(&state)[1].is_some());
     }
 
+    fn part(channel: u8, name: &str) -> FileChannel {
+        FileChannel {
+            channel,
+            name: name.to_string(),
+            note_count: 2,
+            lowest_note: 60,
+            highest_note: 72,
+        }
+    }
+
+    /// Opens a file with two channels and behaves as if it was played.
+    fn play_file(state: &mut AppState, is_recording: bool, tx: &Sender<AppMessage>) {
+        let info = MidiFileInfo {
+            channels: vec![part(0, "Swell"), part(5, "")],
+            is_recording,
+            duration_secs: 100,
+        };
+        state.open_midi_file(PathBuf::from("/files/piece.mid"), info, tx);
+        state.midi_playback += 1;
+        state.midi_seek_tx = Some(mpsc::channel().0);
+    }
+
+    fn send_from_file(state: &mut AppState, message: TuiMessage, tx: &Sender<AppMessage>) {
+        let message = TuiMessage::FromMidiFile(state.midi_playback, Box::new(message));
+        state.handle_tui_message(message, tx).unwrap();
+    }
+
     #[test]
     fn a_stopped_midi_file_leaves_no_keys_held() {
         let (_d, mut state, rx, tx) = console_setup();
         state.set_organ_mode(true, &tx);
         state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
-        state.is_midi_file_playing = true;
-        let chord = TuiMessage::MidiNoteOn(60, 100, 0.into());
-        state.handle_tui_message(chord, &tx).unwrap();
+        play_file(&mut state, true, &tx);
+        send_from_file(&mut state, TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx);
         assert_eq!(state.console.held_keys(0).count(), 1);
+        // What the player has sent already may arrive later
+        let late = TuiMessage::MidiNoteOn(62, 100, 0.into());
+        let late = TuiMessage::FromMidiFile(state.midi_playback, Box::new(late));
         drain(&rx);
 
-        state.handle_tui_message(TuiMessage::StopMidiFile, &tx).unwrap();
-        assert!(!state.is_midi_file_playing);
-        assert!(state.midi_file_stop_signal.load(Ordering::Relaxed));
+        state.stop_midi_file(&tx);
+        assert!(!state.is_midi_file_playing());
+        assert_eq!(drain(&rx), ["off 60 Stop A"]);
+        state.handle_tui_message(late, &tx).unwrap();
         assert_eq!(state.console.held_keys(0).count(), 0);
         // Nothing starts again with the next change
-        drain(&rx);
         state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
         assert!(drain(&rx).iter().all(|message| !message.starts_with("on ")));
+    }
+
+    #[test]
+    fn stopping_a_midi_file_keeps_the_keys_of_the_player() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
+        let piano = MidiSource {
+            keyboard: Some(KeyboardInput::new("Piano 20:0", 0)),
+            ..MidiSource::from(0)
+        };
+        let key = TuiMessage::MidiNoteOn(48, 100, piano);
+        state.handle_tui_message(key, &tx).unwrap();
+        play_file(&mut state, true, &tx);
+        send_from_file(&mut state, TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx);
+        // The same key, which goes on
+        send_from_file(&mut state, TuiMessage::MidiNoteOn(48, 100, 0.into()), &tx);
+        drain(&rx);
+        state.stop_midi_file(&tx);
+        assert_eq!(drain(&rx), ["off 60 Stop A"]);
+        assert_eq!(state.console.held_keys(0).collect::<Vec<_>>(), [48]);
+    }
+
+    #[test]
+    fn manuals_can_be_chosen_for_the_channels_of_a_midi_file() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        for index in [0, 1] {
+            state.console_action(ConsoleAction::SetStop { index, on: true }, &tx);
+        }
+        let manuals = |state: &AppState| -> Vec<_> {
+            let channels = state.list_file_channels().into_iter();
+            channels.map(|(c, manual)| (c.channel, manual)).collect()
+        };
+        // A recording plays the manuals that it was made on
+        play_file(&mut state, true, &tx);
+        assert_eq!(manuals(&state), [(0, Some(0)), (5, None)]);
+        // For other files it's a suggestion
+        play_file(&mut state, false, &tx);
+        assert_eq!(manuals(&state), [(0, Some(1)), (5, Some(0))]);
+        drain(&rx);
+        send_from_file(&mut state, TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx);
+        assert_eq!(drain(&rx), ["on 60 Stop B"]);
+
+        // A key that is held moves with its release, not without it
+        state.set_file_manual(0, Some(0), &tx).unwrap();
+        assert_eq!(drain(&rx), ["off 60 Stop B"]);
+        send_from_file(&mut state, TuiMessage::MidiNoteOff(60, 0.into()), &tx);
+        send_from_file(&mut state, TuiMessage::MidiNoteOn(62, 100, 0.into()), &tx);
+        assert_eq!(drain(&rx), ["on 62 Stop A"]);
+        state.set_file_manual(5, None, &tx).unwrap();
+        send_from_file(&mut state, TuiMessage::MidiNoteOn(64, 100, 5.into()), &tx);
+        assert!(!drain(&rx).iter().any(|message| message.starts_with("on ")));
+        assert!(state.set_file_manual(7, Some(0), &tx).is_err());
+        assert!(state.set_file_manual(0, Some(9), &tx).is_err());
+
+        // They are remembered
+        let mut settings = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut settings);
+        state.console = ConsoleState::new(&state.organ, &settings);
+        play_file(&mut state, false, &tx);
+        assert_eq!(manuals(&state), [(0, Some(0)), (5, None)]);
+        // The channels of real keyboards stay as they are
+        let piano = MidiSource {
+            keyboard: Some(KeyboardInput::new("Piano 20:0", 0)),
+            ..MidiSource::from(1)
+        };
+        assert_eq!(state.manuals_for(&piano), [1]);
+        state.forget_midi_file(Path::new("/files/piece.mid"), &tx);
+        assert!(state.console.midi_files.is_empty());
+    }
+
+    #[test]
+    fn a_jump_releases_what_the_midi_file_holds() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
+        assert!(state.seek_midi_file(10, &tx).is_err());
+        play_file(&mut state, true, &tx);
+        let (seek_tx, seek_rx) = mpsc::channel();
+        state.midi_seek_tx = Some(seek_tx);
+        send_from_file(&mut state, TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx);
+        drain(&rx);
+        state.seek_midi_file(90, &tx).unwrap();
+        assert_eq!(drain(&rx), ["off 60 Stop A"]);
+        // Several taps add up, but don't leave the file
+        state.skip_midi_file(-15, &tx).unwrap();
+        state.skip_midi_file(-15, &tx).unwrap();
+        state.skip_midi_file(60, &tx).unwrap();
+        state.skip_midi_file(-300, &tx).unwrap();
+        let jumps: Vec<Jump> = seek_rx.try_iter().collect();
+        let seconds: Vec<_> = jumps.iter().map(|jump| jump.seconds).collect();
+        assert_eq!(seconds, [90, 75, 60, 100, 0]);
+
+        // What the player sent before the last jump doesn't count, what comes after does
+        let old = TuiMessage::MidiNoteOn(62, 100, 0.into());
+        let old = TuiMessage::FromMidiFile(jumps[3].playback, Box::new(old));
+        state.handle_tui_message(old, &tx).unwrap();
+        assert!(drain(&rx).is_empty());
+        assert_eq!(jumps[4].playback, state.midi_playback);
     }
 
     #[test]
@@ -3593,6 +3941,20 @@ mod tests {
         assert!(fail(&mut state, 1));
         assert!(!fail(&mut state, 2));
         assert!(state.error_msg.take().unwrap().contains("disk full"));
+
+        // The time is that of what is still running
+        state.set_midi_recording(true, &tx);
+        let midi_since = state.recording_since().unwrap();
+        state.set_audio_recording(true, &tx);
+        assert_eq!(state.recording_since(), Some(midi_since));
+        state.set_midi_recording(false, &tx);
+        assert!(
+            state
+                .recording_since()
+                .is_some_and(|since| since > midi_since)
+        );
+        state.set_audio_recording(false, &tx);
+        assert_eq!(state.recording_since(), None);
 
         drop(rx);
         state.set_audio_recording(true, &tx);

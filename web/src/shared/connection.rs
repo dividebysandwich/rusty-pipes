@@ -2,7 +2,9 @@
 //! changes, and the requests that fetch what has changed.
 
 use crate::shared::api;
-use crate::shared::api::{Console, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations};
+use crate::shared::api::{
+    AudioSettings, Console, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations,
+};
 use crate::shared::store::{Learn, LearnPhase, attempt, store, t, tf, toast, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -46,6 +48,12 @@ enum ServerMessage {
         name: Option<String>,
     },
     RecordingsChanged,
+    MidiFileChanged,
+    MidiFileProgress {
+        is_playing: bool,
+        position: u32,
+        duration: u32,
+    },
     MidiLearn {
         state: String,
         event_description: Option<String>,
@@ -71,11 +79,12 @@ pub enum Resource {
     Audio,
     Reverbs,
     Recordings,
+    MidiFile,
     Organs,
     Config,
 }
 
-const PLAY_RESOURCES: [Resource; 10] = [
+const PLAY_RESOURCES: [Resource; 11] = [
     Resource::Organ,
     Resource::Stops,
     Resource::Presets,
@@ -85,6 +94,7 @@ const PLAY_RESOURCES: [Resource; 10] = [
     Resource::Audio,
     Resource::Reverbs,
     Resource::Recordings,
+    Resource::MidiFile,
     Resource::Organs,
 ];
 
@@ -140,6 +150,14 @@ fn put<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T, aske
     }
 }
 
+fn put_audio(audio: AudioSettings, asked_in: u32) {
+    let since = audio
+        .recording_secs
+        .map(|seconds| js_sys::Date::now() - seconds * 1000.0);
+    put(store().recording_since, since, asked_in);
+    put(store().audio, Some(audio), asked_in);
+}
+
 // ---------- Fetching ----------
 
 async fn fetch(resource: Resource) {
@@ -177,7 +195,7 @@ async fn fetch(resource: Resource) {
         }
         Resource::Audio => {
             if let Ok(audio) = api::get("/audio/settings").await {
-                put(s.audio, Some(audio), asked_in);
+                put_audio(audio, asked_in);
             }
         }
         Resource::Reverbs => {
@@ -186,13 +204,18 @@ async fn fetch(resource: Resource) {
                 let audio = api::get("/audio/settings").await;
                 put(s.reverbs, Some(reverbs), asked_in);
                 if let Ok(audio) = audio {
-                    put(s.audio, Some(audio), asked_in);
+                    put_audio(audio, asked_in);
                 }
             }
         }
         Resource::Recordings => {
             if let Ok(recordings) = api::get("/recordings").await {
                 put(s.recordings, Some(recordings), asked_in);
+            }
+        }
+        Resource::MidiFile => {
+            if let Ok(file) = api::get("/midi-file").await {
+                put(s.midi_file, file, asked_in);
             }
         }
         Resource::Organs => {
@@ -459,6 +482,25 @@ fn handle_message(message: ServerMessage) {
             }));
         }
         ServerMessage::RecordingsChanged => refresh(Resource::Recordings),
+        ServerMessage::MidiFileChanged => refresh(Resource::MidiFile),
+        ServerMessage::MidiFileProgress {
+            is_playing,
+            position,
+            duration,
+        } => {
+            let midi_file = store().midi_file;
+            let was_playing = midi_file.with_untracked(|f| f.as_ref().map(|f| f.is_playing));
+            midi_file.update(|file| {
+                if let Some(file) = file {
+                    (file.is_playing, file.position, file.duration) =
+                        (is_playing, position, duration);
+                }
+            });
+            // An older answer that is still on its way would bring back what was before
+            if was_playing != Some(is_playing) {
+                refresh(Resource::MidiFile);
+            }
+        }
         ServerMessage::RecordingFailed { reason } => {
             // What was written until then is kept
             refresh(Resource::Recordings);

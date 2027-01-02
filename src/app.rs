@@ -1,6 +1,5 @@
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use crate::midi_keyboards::MidiSource;
@@ -33,6 +32,14 @@ pub enum WsMessage {
     },
     /// A recording got another title or was deleted.
     RecordingsChanged,
+    /// Another MIDI file was opened, or other manuals play its channels.
+    MidiFileChanged,
+    /// Whether the MIDI file is played, and where, in seconds.
+    MidiFileProgress {
+        is_playing: bool,
+        position: u32,
+        duration: u32,
+    },
     /// Organ-mode console state changed (stops, couplers, enclosures, mode…).
     ConsoleChanged,
     /// Instructs the web client to reload all state. Pushed by the server
@@ -127,8 +134,6 @@ pub enum MainLoopAction {
 pub enum TuiMessage {
     /// The chosen reverb file can't be used. (path, reason)
     ReverbFailed(PathBuf, String),
-    /// Stops playing. It is sent like the notes of the file, so that it comes after them.
-    StopMidiFile,
     /// An audio recording has ended by itself or was stopped: its number, and the file,
     /// nothing if there was no sound, or why the file isn't complete.
     AudioRecordingDone(u32, Result<Option<PathBuf>, String>),
@@ -156,9 +161,12 @@ pub enum TuiMessage {
     MidiChannelNotesOff(MidiSource),
     /// MIDI devices were connected. (names of all ports, names of the new ones in use)
     MidiPortsChanged(Vec<String>, Vec<String>),
+    /// A message of the thread that plays a MIDI file, with the number of the playback.
+    /// Those that are still on their way when it is stopped don't count any more.
+    FromMidiFile(u32, Box<TuiMessage>),
     MidiPlaybackFinished,
-    MidiProgress(f32, u32, u32),
-    MidiSeekChannel(Sender<i32>),
+    /// The position in the MIDI file, in seconds.
+    MidiProgress(u32),
     MidiSysEx(Vec<u8>),
     /// A continuous controller moved. (controller, value, source)
     MidiControlChange(u8, u8, MidiSource),

@@ -162,6 +162,9 @@ pub struct ConsoleSettings {
     pub enclosures: HashMap<String, f32>,
     /// Combination id -> registration captured by the user.
     pub captured: HashMap<String, SavedRegistration>,
+    /// Path of a MIDI file -> channel in the file -> id of the manual that plays it, or
+    /// nothing for silence. Only what the user has chosen.
+    pub midi_files: BTreeMap<String, BTreeMap<u8, Option<String>>>,
 }
 
 /// A registration in terms of ids, which survive reordering in the definition.
@@ -192,6 +195,7 @@ impl Default for ConsoleSettings {
             switches: None,
             enclosures: HashMap::new(),
             captured: HashMap::new(),
+            midi_files: BTreeMap::new(),
         }
     }
 }
@@ -285,6 +289,8 @@ pub struct ConsoleState {
     pub keyboards: Vec<Option<KeyboardInput>>,
     /// Keys held per manual (note -> velocity).
     held: Vec<BTreeMap<u8, u8>>,
+    /// The same for those that a MIDI file holds, which don't release the others.
+    held_by_file: Vec<BTreeMap<u8, u8>>,
     /// What the router has told the audio engine to sound.
     sounding: BTreeSet<(usize, u8)>,
     /// The keys that the divisions are played with, couplers included, as the
@@ -299,6 +305,8 @@ pub struct ConsoleState {
     /// Those of combinations that the definition doesn't have (any more). They
     /// are only kept for the file.
     unknown_captures: HashMap<String, SavedRegistration>,
+    /// See `ConsoleSettings::midi_files`.
+    pub midi_files: BTreeMap<String, BTreeMap<u8, Option<String>>>,
     /// Whether the switches come from the file, not from what followed them.
     pub has_saved_switches: bool,
     pub capture_armed: bool,
@@ -324,6 +332,7 @@ impl ConsoleState {
             perspectives_enabled: organ.perspectives.iter().map(|p| p.loaded).collect(),
             manual_channels: vec![None; organ.manuals.len()],
             held: vec![BTreeMap::new(); organ.manuals.len()],
+            held_by_file: vec![BTreeMap::new(); organ.manuals.len()],
             ..Default::default()
         };
 
@@ -432,6 +441,7 @@ impl ConsoleState {
             let names: Vec<String> = organ.perspectives.iter().map(|p| p.name.clone()).collect();
             state.perspectives_enabled = selection.resolve(&names, 0);
         }
+        state.midi_files = settings.midi_files.clone();
         for (id, saved) in &settings.captured {
             let frame = id.strip_prefix(STEPPER_PREFIX).and_then(|f| f.parse::<usize>().ok());
             if let Some(frame) = frame.filter(|_| organ.stepper.is_some()) {
@@ -449,6 +459,7 @@ impl ConsoleState {
 
     /// Writes the parts worth keeping into `settings`.
     pub fn store(&self, organ: &Organ, settings: &mut ConsoleSettings) {
+        settings.midi_files = self.midi_files.clone();
         settings.manual_channels = organ
             .manuals
             .iter()
@@ -867,6 +878,18 @@ impl ConsoleState {
         }
     }
 
+    pub fn file_key_down(&mut self, manual: usize, note: u8, velocity: u8) {
+        if let Some(keys) = self.held_by_file.get_mut(manual) {
+            keys.insert(note, velocity.max(1));
+        }
+    }
+
+    pub fn file_key_up(&mut self, manual: usize, note: u8) {
+        if let Some(keys) = self.held_by_file.get_mut(manual) {
+            keys.remove(&note);
+        }
+    }
+
     pub fn release_manual(&mut self, manual: usize) {
         if let Some(keys) = self.held.get_mut(manual) {
             keys.clear();
@@ -874,7 +897,7 @@ impl ConsoleState {
     }
 
     pub fn release_all_keys(&mut self) {
-        for keys in &mut self.held {
+        for keys in self.held.iter_mut().chain(&mut self.held_by_file) {
             keys.clear();
         }
     }
@@ -886,15 +909,21 @@ impl ConsoleState {
     }
 
     pub fn held_keys(&self, manual: usize) -> impl Iterator<Item = u8> + '_ {
-        self.held.get(manual).into_iter().flat_map(|k| k.keys().copied())
+        self.all_keys(manual).into_keys()
+    }
+
+    fn all_keys(&self, manual: usize) -> BTreeMap<u8, u8> {
+        let mut keys = self.held_by_file.get(manual).cloned().unwrap_or_default();
+        keys.extend(self.held.get(manual).into_iter().flatten());
+        keys
     }
 
     /// Every (stop, note) that should sound for the keys currently held, and
     /// the keys that reach each division.
     fn wanted(&self, organ: &Organ) -> (BTreeMap<(usize, u8), u8>, BTreeSet<(usize, u8)>) {
         let mut router = Router::new(self, organ);
-        for (manual, keys) in self.held.iter().enumerate() {
-            for (&note, &velocity) in keys {
+        for manual in 0..self.held.len() {
+            for (note, velocity) in self.all_keys(manual) {
                 router.press(manual, note as i16, velocity);
             }
         }

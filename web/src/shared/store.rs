@@ -2,9 +2,10 @@
 //! every part of the page uses: texts, toasts and dialogs.
 
 use crate::shared::api::{
-    AudioSettings, Config, Console, Mode, OrganEntry, Panels, Preset, Recording, Reverb, Stop,
-    Translations, Tremulant,
+    AudioSettings, Config, Console, MidiFile, Mode, OrganEntry, Panels, Preset, Recording, Reverb,
+    Stop, Translations, Tremulant,
 };
+use crate::shared::format::file_title;
 use crate::shared::theme::{Theme, is_system_dark};
 use leptos::prelude::*;
 use std::cell::Cell;
@@ -127,9 +128,15 @@ pub struct Store {
     /// The panel chosen; the default one of the organ until then.
     pub panel_index: RwSignal<Option<usize>>,
     pub audio: RwSignal<Option<AudioSettings>>,
+    /// When the recording that is running began, in milliseconds since 1970.
+    pub recording_since: RwSignal<Option<f64>>,
     pub reverbs: RwSignal<Option<Vec<Reverb>>>,
     /// The finished ones, the latest first.
     pub recordings: RwSignal<Option<Vec<Recording>>>,
+    /// The open MIDI file.
+    pub midi_file: RwSignal<Option<MidiFile>>,
+    /// The height of the bar at the bottom, in pixels.
+    pub footer_height: RwSignal<f64>,
     pub organs: RwSignal<Option<Vec<OrganEntry>>>,
     pub config: RwSignal<Option<Config>>,
     /// Progress from 0 to 1 and what is being done, while an organ loads.
@@ -158,6 +165,15 @@ thread_local! {
 }
 
 impl Store {
+    /// How the open MIDI file is called.
+    pub fn midi_file_title(&self) -> Option<String> {
+        let recordings = self.recordings.get().unwrap_or_default();
+        self.midi_file.with(|file| {
+            let file = file.as_ref()?;
+            Some(file_title(file, &recordings, &t("recording_untitled")))
+        })
+    }
+
     /// Has to be called once, where the page is built, before anything else here is used.
     pub fn create() -> Self {
         // Deep link, e.g. /ui/#stops opens the Stops tab.
@@ -184,8 +200,11 @@ impl Store {
             graphical: RwSignal::new(graphical),
             panel_index: RwSignal::new(None),
             audio: RwSignal::new(None),
+            recording_since: RwSignal::new(None),
             reverbs: RwSignal::new(None),
             recordings: RwSignal::new(None),
+            midi_file: RwSignal::new(None),
+            footer_height: RwSignal::new(0.0),
             organs: RwSignal::new(None),
             config: RwSignal::new(None),
             loading: RwSignal::new(None),
@@ -207,8 +226,10 @@ impl Store {
         self.panels.set(None);
         self.panel_index.set(None);
         self.audio.set(None);
+        self.recording_since.set(None);
         self.reverbs.set(None);
         self.recordings.set(None);
+        self.midi_file.set(None);
         self.organs.set(None);
         self.config.set(None);
         self.dialog.set(None);

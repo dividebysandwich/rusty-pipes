@@ -283,6 +283,8 @@ pub struct AudioSettings {
     pub reverb_dir: String,
     pub is_recording_midi: bool,
     pub is_recording_audio: bool,
+    /// For how long something is being recorded.
+    pub recording_secs: Option<f64>,
     /// `wav`, `flac` or `ogg`
     pub recording_format: String,
 }
@@ -307,6 +309,28 @@ pub struct Recording {
     pub modified: f64,
     /// In seconds, if the file can be read
     pub duration: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MidiFile {
+    /// File name
+    pub name: String,
+    pub is_playing: bool,
+    /// In seconds, like `duration`
+    pub position: u32,
+    pub duration: u32,
+    /// Empty in direct mode
+    pub channels: Vec<MidiFileChannel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MidiFileChannel {
+    pub channel: u8,
+    /// Name of its track, can be empty
+    pub name: String,
+    pub note_count: u32,
+    /// Index of the manual that plays it, if any
+    pub manual: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

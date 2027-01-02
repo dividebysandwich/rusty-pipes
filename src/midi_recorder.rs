@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::midi_file::RECORDING_MARK;
 use crate::midi_keyboards::MidiSource;
 use crate::organ::Organ;
 use crate::recordings::create_recording_file;
@@ -162,6 +163,13 @@ impl MidiRecorder {
         if smf.tracks.is_empty() {
             smf.tracks.push(Vec::new());
         }
+        // After the name of the track, which has to come first
+        let mark = TrackEvent {
+            delta: u28::from(0),
+            kind: TrackEventKind::Meta(MetaMessage::Text(RECORDING_MARK)),
+        };
+        let has_name = names.first().is_some_and(|name| !name.is_empty());
+        smf.tracks[0].insert(has_name as usize, mark);
         // Some programs don't read a track without its end
         for track in &mut smf.tracks {
             track.push(TrackEvent {
@@ -243,7 +251,7 @@ mod tests {
         assert_eq!(smf.header.format, Format::Parallel);
         assert_eq!(
             smf.tracks.iter().map(Vec::len).collect::<Vec<_>>(),
-            [2, 4, 3]
+            [3, 4, 3]
         );
         let mut file = Vec::new();
         smf.write_std(&mut file).unwrap();

@@ -1,7 +1,7 @@
 //! How things are worded. Translated texts are passed in, so that nothing
 //! here needs a browser.
 
-use crate::shared::api::{MidiDevice, Recording, RecordingKind, Stop};
+use crate::shared::api::{MidiDevice, MidiFile, Recording, RecordingKind, Stop};
 
 // Keep in sync with organ_grandorgue.rs::infer_division_from_name and
 // organ_hauptwerk.rs::get_division_prefix.
@@ -74,6 +74,14 @@ pub fn file_size(bytes: u64) -> String {
         format!("{:.1} MB", size / (KB * KB))
     } else {
         format!("{:.2} GB", size / (KB * KB * KB))
+    }
+}
+
+/// The title of a recording, or the name of the file without its extension.
+pub fn file_title(file: &MidiFile, recordings: &[Recording], untitled: &str) -> String {
+    match recordings.iter().find(|r| r.name == file.name) {
+        Some(recording) => recording_title(recording, untitled),
+        None => split_extension(&file.name).0.to_string(),
     }
 }
 

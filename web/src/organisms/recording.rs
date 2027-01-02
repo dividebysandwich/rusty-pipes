@@ -1,8 +1,11 @@
 use crate::atoms::card::Card;
 use crate::atoms::select_box::SelectBox;
 use crate::molecules::section_head::SectionHead;
+use crate::organisms::midi_file_card::MidiFileCard;
+use crate::organisms::record_button::RecordButton;
 use crate::organisms::recording_list::RecordingList;
 use crate::shared::api;
+use crate::shared::api::RecordingKind;
 use crate::shared::connection::{Resource, refresh};
 use crate::shared::store::{attempt, store, t, tf};
 use leptos::prelude::*;
@@ -45,75 +48,48 @@ fn FormatSelect() -> impl IntoView {
         });
     });
     view! {
-        <label class="mt-3 flex items-center gap-3">
-            <span>{t("rec_format")}</span>
-            <SelectBox
-                label=t("rec_format")
-                class="flex-1"
-                value=format
-                choices=choices.to_vec()
-                on_select=choose
-                disabled=is_recording
-            />
-        </label>
-        <p class="mt-2 text-sm text-muted-foreground">
-            {move || tf("rec_audio_hint_fmt", &[("format", &format.get().to_uppercase())])}
-        </p>
-    }
-}
-
-#[component]
-fn RecordButton(kind: &'static str, children: Children) -> impl IntoView {
-    let audio = store().audio;
-    let is_recording = Memo::new(move |_| {
-        audio.with(|audio| {
-            audio.as_ref().is_some_and(|a| {
-                if kind == "midi" {
-                    a.is_recording_midi
-                } else {
-                    a.is_recording_audio
-                }
-            })
-        })
-    });
-    let toggle = move |_| {
-        let active = !is_recording.get_untracked();
-        // The server tells when the file is complete
-        let done = active.then(|| t(&format!("toast_rec_{kind}_started")));
-        spawn_local(async move {
-            let request = api::post(format!("/record/{kind}"), json!({ "active": active }));
-            attempt(request, "err_recording_fmt", done).await;
-            refresh(Resource::Audio);
-        });
-    };
-    view! {
-        <Card>
-            <button
-                type="button"
-                class="min-h-16 w-full rounded-md border bg-secondary font-semibold tracking-wide transition hover:brightness-110 aria-pressed:border-destructive aria-pressed:bg-destructive aria-pressed:text-white"
-                aria-pressed=move || is_recording.get().to_string()
-                on:click=toggle
-            >
-                {move || t(&format!("rec_{kind}_{}", if is_recording.get() { "stop" } else { "start" }))}
-            </button>
-            {children()}
-        </Card>
+        <SelectBox
+            label=t("rec_format")
+            class="min-h-11"
+            value=format
+            choices=choices.to_vec()
+            on_select=choose
+            disabled=is_recording
+        />
     }
 }
 
 #[component]
 pub fn RecordingSection() -> impl IntoView {
     let is_known = Memo::new(move |_| store().audio.with(Option::is_some));
+    let format = Memo::new(move |_| {
+        store().audio.with(|audio| {
+            let format = audio.as_ref().map(|a| a.recording_format.to_uppercase());
+            format.unwrap_or_default()
+        })
+    });
     view! {
         <SectionHead title=t("tab_recording") />
-        <Show when=move || is_known.get()>
-            <RecordButton kind="midi">
-                <p class="mt-2 text-sm text-muted-foreground">{t("rec_midi_hint")}</p>
-            </RecordButton>
-            <RecordButton kind="audio">
-                <FormatSelect />
-            </RecordButton>
-        </Show>
-        <RecordingList />
+        <MidiFileCard />
+        <Card title=t("recordings_title")>
+            <Show when=move || is_known.get()>
+                <div class="mb-4 grid gap-4 border-b pb-4 sm:grid-cols-2">
+                    <div>
+                        <RecordButton kind=RecordingKind::Midi class="min-h-11 w-full" />
+                        <p class="mt-2 text-sm text-muted-foreground">{t("rec_midi_hint")}</p>
+                    </div>
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <RecordButton kind=RecordingKind::Audio class="min-h-11 flex-1" />
+                            <FormatSelect />
+                        </div>
+                        <p class="mt-2 text-sm text-muted-foreground">
+                            {move || tf("rec_audio_hint_fmt", &[("format", &format.get())])}
+                        </p>
+                    </div>
+                </div>
+            </Show>
+            <RecordingList />
+        </Card>
     }
 }

@@ -745,6 +745,43 @@ impl EguiApp {
         }
     }
 
+    /// Lets the user choose which manual plays each channel of the MIDI file.
+    fn draw_file_channels(&self, ui: &mut egui::Ui) {
+        let mut state = self.app_state.lock().unwrap();
+        let organ = Arc::clone(&state.organ);
+        let mut change = None;
+        for (channel, manual) in state.list_file_channels() {
+            let label = if channel.name.is_empty() {
+                let (num, count) = (channel.channel + 1, channel.note_count);
+                t!("web.file_channel_fmt", num = num, count = count).to_string()
+            } else {
+                channel.name
+            };
+            ui.add(egui::Label::new(label).truncate())
+                .on_hover_text(t!("web.file_hint"));
+            let manuals = organ.manuals.iter().enumerate();
+            let choices = manuals.map(|(index, m)| (Some(index), m.name.clone()));
+            let off = (None, t!("web.file_off").to_string());
+            let choices: Vec<_> = choices.chain([off]).collect();
+            let chosen = choices.iter().find(|(choice, _)| *choice == manual);
+            egui::ComboBox::from_id_salt(("midi_file_channel", channel.channel))
+                .width(ui.available_width())
+                .selected_text(chosen.map_or("", |(_, name)| name))
+                .show_ui(ui, |ui| {
+                    for (choice, name) in &choices {
+                        if ui.selectable_label(*choice == manual, name).clicked() {
+                            change = Some((channel.channel, *choice));
+                        }
+                    }
+                });
+        }
+        if let Some((channel, manual)) = change {
+            if let Err(e) = state.set_file_manual(channel, manual, &self.audio_tx) {
+                state.add_midi_log(format!("ERROR: {}", e));
+            }
+        }
+    }
+
     /// The last error, until it is closed.
     fn draw_error(&mut self, root_ui: &mut egui::Ui) {
         let error = self.app_state.lock().unwrap().error_msg.clone();
@@ -1113,20 +1150,22 @@ impl EguiApp {
                         ui.heading(t!("gui.midi_player_label"));
                         ui.add_space(5.0);
 
-                        let (is_playing, has_file, filename_display, progress, curr_sec, total_sec) = {
+                        let (is_playing, has_file, filename_display, curr_sec, total_sec) = {
                             let state = self.app_state.lock().unwrap();
                             let raw_name = state.midi_file_path.as_ref()
                                 .and_then(|p| p.file_name())
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_else(|| t!("gui.midi_player_nofile").to_string());
                             
-                            let display = if raw_name.len() > 38 {
-                                format!("{}...{}", &raw_name[0..12], &raw_name[raw_name.len()-14..])
+                            let letters: Vec<char> = raw_name.chars().collect();
+                            let display = if letters.len() > 38 {
+                                let (start, end) = (&letters[..12], &letters[letters.len() - 14..]);
+                                format!("{}...{}", String::from_iter(start), String::from_iter(end))
                             } else {
                                 raw_name
                             };
                             
-                            (state.is_midi_file_playing, state.midi_file_path.is_some(), display, state.midi_playback_progress, state.midi_current_time_secs, state.midi_total_time_secs)
+                            (state.is_midi_file_playing(), state.midi_file_path.is_some(), display, state.midi_current_time_secs, state.midi_total_time_secs)
                         };
 
                         // Button row
@@ -1140,14 +1179,14 @@ impl EguiApp {
                             // Open file browser
                             if ui.add_sized(ctrl_btn_size, egui::Button::new("📂")).on_hover_text(t!("config.picker_midi")).clicked() {
                                 if let Some(path) = rfd::FileDialog::new().add_filter("MIDI", &["mid", "midi"]).pick_file() {
+                                    let info = crate::midi_file::read_midi_file(&path);
                                     let mut state = self.app_state.lock().unwrap();
-                                    state.midi_file_path = Some(path);
-                                    if state.is_midi_file_playing {
-                                        state.midi_file_stop_signal.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    match info {
+                                        Ok(info) => {
+                                            state.open_midi_file(path, info, &self.audio_tx)
+                                        }
+                                        Err(e) => state.add_midi_log(format!("ERROR: {:#}", e)),
                                     }
-                                    state.midi_playback_progress = 0.0;
-                                    state.midi_current_time_secs = 0;
-                                    state.midi_total_time_secs = 0;
                                 }
                             }
 
@@ -1155,32 +1194,22 @@ impl EguiApp {
                             if ui.add_enabled_ui(is_playing, |ui| {
                                 ui.add_sized(ctrl_btn_size, egui::Button::new("⏪"))
                             }).inner.on_hover_text(t!("gui.midi_player_rewind")).clicked() {
-                                let state = self.app_state.lock().unwrap();
-                                let _ = self.audio_tx.send(AppMessage::AllNotesOff);
-                                if let Some(tx) = &state.midi_seek_tx {
-                                    let _ = tx.send(-15);
-                                }
+                                let _ = self.app_state.lock().unwrap().skip_midi_file(-15, &self.audio_tx);
                             }
 
                             // Play / Stop button
                             if is_playing {
                                 if ui.add_sized(ctrl_btn_size, egui::Button::new("⏹").fill(crate::gui_theme::current(ui).danger)).on_hover_text(t!("gui.midi_player_stop")).clicked() {
-                                    let _ = self.tui_tx.send(TuiMessage::StopMidiFile);
+                                    self.app_state.lock().unwrap().stop_midi_file(&self.audio_tx);
                                 }
                             } else {
                                 // We use add_enabled so the button looks disabled if no file is selected
                                 ui.add_enabled_ui(has_file, |ui| {
                                     if ui.add_sized(ctrl_btn_size, egui::Button::new("▶")).on_hover_text(t!("gui.midi_player_play")).clicked() {
                                         let mut state = self.app_state.lock().unwrap();
-                                        if let Some(path) = state.midi_file_path.clone() {
-                                            state.is_midi_file_playing = true;
-                                            state.midi_file_stop_signal.store(false, std::sync::atomic::Ordering::Relaxed);
-                                            let stop_sig = state.midi_file_stop_signal.clone();
-                                            let tui_tx_clone = self.tui_tx.clone();
-                                            if let Err(e) = crate::midi::play_midi_file(path, tui_tx_clone, stop_sig) {
-                                                state.add_midi_log(format!("Error playing MIDI: {}", e));
-                                                state.is_midi_file_playing = false;
-                                            }
+                                        if let Err(e) = state.play_midi_file(&self.tui_tx) {
+                                            state
+                                                .add_midi_log(format!("Error playing MIDI: {}", e));
                                         }
                                     }
                                 });
@@ -1190,17 +1219,14 @@ impl EguiApp {
                             if ui.add_enabled_ui(is_playing, |ui| {
                                 ui.add_sized(ctrl_btn_size, egui::Button::new("⏩"))
                             }).inner.on_hover_text(t!("gui.midi_player_fastforward")).clicked() {
-                                let state = self.app_state.lock().unwrap();
-                                let _ = self.audio_tx.send(AppMessage::AllNotesOff);
-                                if let Some(tx) = &state.midi_seek_tx {
-                                    let _ = tx.send(15);
-                                }
+                                let _ = self.app_state.lock().unwrap().skip_midi_file(15, &self.audio_tx);
                             }
                         });
 
                         ui.add_space(5.0);
                         
                         // Progress bar
+                        let progress = curr_sec as f32 / total_sec.max(1) as f32;
                         let progress_bar = egui::ProgressBar::new(progress)
                             .animate(false) // Animate if playing
                             .corner_radius(0.0)
@@ -1223,22 +1249,12 @@ impl EguiApp {
                                 // Clamp ensure we don't go out of bounds if clicked on the very edge
                                 let ratio = ((hover_pos.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
                                 
-                                // Calculate target time in seconds
-                                let target_time = ratio as f64 * total_sec as f64;
-                                let current_time = curr_sec as f64;
-                                
-                                // Calculate delta (seconds to skip) needed by midi.rs
-                                let delta = (target_time - current_time) as i32;
-
-                                // Send command
-                                let state = self.app_state.lock().unwrap();
-                                // Silence notes before jumping
-                                let _ = self.audio_tx.send(AppMessage::AllNotesOff);
-                                
-                                if let Some(tx) = &state.midi_seek_tx {
-                                    // midi.rs handles the math: new_time = current + delta
-                                    let _ = tx.send(delta);
-                                }
+                                let target = (ratio * total_sec as f32) as u32;
+                                let _ = self
+                                    .app_state
+                                    .lock()
+                                    .unwrap()
+                                    .seek_midi_file(target, &self.audio_tx);
                             }
                         }
 
@@ -1252,6 +1268,7 @@ impl EguiApp {
                             // Filename
                             ui.label(egui::RichText::new(filename_display).weak().italics());
                         });
+                        self.draw_file_channels(ui);
 
                         ui.separator();
 

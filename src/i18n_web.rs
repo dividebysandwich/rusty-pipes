@@ -255,6 +255,18 @@ pub fn web_translations() -> Value {
     );
     s.insert("player_play".into(), t!("gui.midi_player_play").into());
     s.insert("player_stop".into(), t!("gui.midi_player_stop").into());
+    s.insert("player_title".into(), t!("gui.midi_player_label").into());
+    s.insert("player_no_file".into(), t!("gui.midi_player_nofile").into());
+    s.insert("player_back".into(), t!("gui.midi_player_rewind").into());
+    s.insert(
+        "player_forward".into(),
+        t!("gui.midi_player_fastforward").into(),
+    );
+    s.insert("recording_active".into(), t!("gui.recording_active").into());
+    s.insert("file_choose".into(), t!("web.file_choose").into());
+    s.insert("file_channel_fmt".into(), t!("web.file_channel_fmt").into());
+    s.insert("file_hint".into(), t!("web.file_hint").into());
+    s.insert("file_off".into(), t!("web.file_off").into());
     s.insert(
         "rec_audio_hint_fmt".into(),
         t!("web.rec_audio_hint_fmt").into(),
