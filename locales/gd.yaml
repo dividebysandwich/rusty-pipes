@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Cha deach uidheam MIDI a lorg."
 
 gui:
+  coupler_melody: "fonn"
+  coupler_bass: "beus"
+  coupler_unison_off: "Aon-ghuth dheth"
+  swell_pedal: "Troighean at"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Leid: F1-F12 Ath-ghairm, Shift+F1-F12 Sàbhail, 'P' Clisgeadh, E/R Ochdamh, +/- Meudachadh, [ / ] Polafonaidh"
@@ -298,6 +302,17 @@ web:
   status_connected: "Ceangailte"
   status_reconnecting_fmt: "Ag ath-cheangal an ceann %{secs}d…"
 
+  keyboards_title: "Meur-chlàir"
+  keyboards_hint: "Gus sònrachadh, briog air ainm, an uair sin cluich am fìor mheur-chlàr no gluais am fìor chasan. Gabhaidh na h-iuchraichean is na casain an-seo cluich cuideachd."
+  keyboards_not_assigned: "Gun sònrachadh"
+  manuals: "Làmh-chlàir"
+  pedals: "Casain"
+  tab_stops_couplers: "Stadan is càraidichean"
+  stops_assign_hint: "Chan eil meur-chlàr air a shònrachadh fhathast. Sònraich an fheadhainn agad fo “%{tab}” gus an cluich gach fear na stadan aige fhèin."
+  learn_done: "Air ionnsachadh ✓"
+  learn_waiting: "A' feitheamh ri tachartas MIDI…"
+  modal_learn_title: "Ionnsachadh MIDI"
+  key_noise_heading: "Fuaim nan iuchraichean"
   tab_audio: "Fuaim"
   tab_recording: "Cluicheadair is clàradh"
   tab_organs: "Oarganan"

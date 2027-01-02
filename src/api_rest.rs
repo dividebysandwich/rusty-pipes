@@ -1,10 +1,12 @@
 use actix_files::NamedFile;
 use actix_web::dev::ServerHandle;
+use actix_web::rt::time::{Instant, sleep_until};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, Responder, web};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -14,7 +16,7 @@ use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::app::{AppMessage, LoadingState, MainLoopAction, TuiMessage, WsMessage};
-use crate::app_state::AppState;
+use crate::app_state::{AppState, HeldKeysSender};
 use crate::control_learning::LearningState;
 use crate::midi_control::Control;
 use crate::audio::get_supported_sample_rates;
@@ -242,6 +244,7 @@ pub struct ApiData {
     pub mode: Arc<Mutex<Mode>>,
     pub loading_state: Arc<Mutex<LoadingState>>,
     pub ws_tx: broadcast::Sender<WsMessage>,
+    pub held_keys_tx: HeldKeysSender,
 }
 
 fn broadcast(data: &web::Data<ApiData>, msg: WsMessage) {
@@ -2081,15 +2084,68 @@ async fn config_remove_organ(
 
 // --- WebSocket ---
 
+/// What a client can send over the WebSocket.
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WsCommand {
+    /// All keys that this client holds now as (index of the manual, MIDI note). Has to be
+    /// repeated while there are any, see `KEYS_TIMEOUT`.
+    SetKeys { keys: BTreeSet<(usize, u8)> },
+}
+
+/// Keys are released if a client that holds them is silent for longer, e.g. because a tablet
+/// has lost its network.
+const KEYS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Tells the clients apart that hold keys.
+static CLIENT_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Browsers let every website open a WebSocket to the organ, but they say which one it was.
+/// Other programs don't send an origin. Pages of this computer can come from `trunk serve`.
+fn is_own_page(req: &HttpRequest) -> bool {
+    let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
+    let Some(origin) = header("Origin") else {
+        return true;
+    };
+    let Some((_, host)) = origin.split_once("://") else {
+        return false;
+    };
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    [header("Host"), header("X-Forwarded-Host")].contains(&Some(host))
+        || ["localhost", "127.0.0.1", "[::1]"].contains(&name)
+}
+
+/// Releases the keys that are not in `keys` any more and presses the new ones.
+fn set_client_keys(
+    data: &web::Data<ApiData>,
+    client: u64,
+    held: &mut BTreeSet<(usize, u8)>,
+    keys: BTreeSet<(usize, u8)>,
+) {
+    if *held == keys {
+        return;
+    }
+    if let Some(play) = get_play(data) {
+        let mut state = play.app_state.lock().unwrap();
+        state.change_client_keys(client, held, &keys, &play.audio_tx);
+    }
+    *held = keys;
+}
+
 /// WebSocket endpoint that streams state-change hints to the connected
 /// client. Each broadcast message is forwarded as a single JSON text frame.
+/// Clients can send a `WsCommand` as a JSON text frame.
 async fn ws_handler(
     req: HttpRequest,
     stream: web::Payload,
     data: web::Data<ApiData>,
 ) -> Result<HttpResponse, actix_web::Error> {
     let (response, mut session, mut msg_stream) = actix_ws::handle(&req, stream)?;
+    let can_play = is_own_page(&req);
     let mut rx = data.ws_tx.subscribe();
+    let mut held_keys_rx = data.held_keys_tx.subscribe();
+    // Keys can already be held
+    held_keys_rx.mark_changed();
     // If a load is in flight, capture a snapshot to send right after Refetch
     // so the freshly-connected client sees the loading modal immediately.
     let initial_loading = {
@@ -2122,8 +2178,14 @@ async fn ws_handler(
             }
         }
 
+        let client = CLIENT_COUNT.fetch_add(1, Ordering::Relaxed);
+        let mut client_keys = BTreeSet::new();
+        let mut last_command = Instant::now();
         loop {
             tokio::select! {
+                () = sleep_until(last_command + KEYS_TIMEOUT), if !client_keys.is_empty() => {
+                    set_client_keys(&data, client, &mut client_keys, BTreeSet::new());
+                }
                 ws_msg = msg_stream.next() => match ws_msg {
                     Some(Ok(actix_ws::Message::Ping(b))) => {
                         if session.pong(&b).await.is_err() {
@@ -2134,9 +2196,27 @@ async fn ws_handler(
                         let _ = session.close(reason).await;
                         break;
                     }
+                    Some(Ok(actix_ws::Message::Text(text))) if can_play => {
+                        last_command = Instant::now();
+                        match serde_json::from_str(&text) {
+                            Ok(WsCommand::SetKeys { keys }) => {
+                                let keys = keys.into_iter().filter(|(_, note)| *note < 128);
+                                set_client_keys(&data, client, &mut client_keys, keys.collect());
+                            }
+                            Err(e) => log::warn!("Unknown WebSocket command: {}", e),
+                        }
+                    }
                     Some(Err(_)) | None => break,
                     _ => {}
                 },
+                Ok(()) = held_keys_rx.changed() => {
+                    let held = held_keys_rx.borrow_and_update().clone();
+                    if let Ok(json) = serde_json::to_string(&WsMessage::KeysChanged { held }) {
+                        if session.text(json).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 bcast = rx.recv() => match bcast {
                     Ok(msg) => {
                         // Server lives across mode changes now, so we no
@@ -2155,6 +2235,7 @@ async fn ws_handler(
                 },
             }
         }
+        set_client_keys(&data, client, &mut client_keys, BTreeSet::new());
     });
 
     Ok(response)
@@ -2249,6 +2330,7 @@ pub fn start_api_server(
     mode: Arc<Mutex<Mode>>,
     loading_state: Arc<Mutex<LoadingState>>,
     ws_tx: broadcast::Sender<WsMessage>,
+    held_keys_tx: HeldKeysSender,
     port: u16,
 ) -> ApiServerHandle {
     // Background ticker: ends learning that nobody answered. With the unified
@@ -2292,6 +2374,7 @@ pub fn start_api_server(
             mode,
             loading_state,
             ws_tx,
+            held_keys_tx,
         });
 
         let openapi = ApiDoc::openapi();
@@ -2444,6 +2527,22 @@ pub fn start_api_server(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use actix_web::test::TestRequest;
+
+    #[test]
+    fn only_our_own_page_can_play() {
+        let can_play = |origin: Option<&str>| {
+            let request = TestRequest::default().insert_header(("Host", "organ:8080"));
+            let request = origin
+                .into_iter()
+                .fold(request, |r, o| r.insert_header(("Origin", o)));
+            is_own_page(&request.to_http_request())
+        };
+        assert!(can_play(None) && can_play(Some("http://organ:8080")));
+        assert!(can_play(Some("http://localhost:3000")) && can_play(Some("http://[::1]:3000")));
+        assert!(!can_play(Some("https://example.com")) && !can_play(Some("null")));
+        assert!(!can_play(Some("http://localhost.example.com")));
+    }
 
     #[test]
     fn a_reverb_from_an_older_list_is_found_by_its_name() {

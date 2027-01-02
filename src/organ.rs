@@ -2,7 +2,7 @@ use anyhow::{Context, Result, anyhow};
 use bytemuck::{cast_slice, cast_slice_mut};
 use rayon::prelude::*;
 use rust_i18n::t;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use crate::organ_grandorgue;
 use crate::organ_hauptwerk;
 use crate::organ_library;
 use crate::organ_manuals;
-use crate::organ_switches::{Switch, SwitchLogic, find_knobs, find_shared_switches};
+use crate::organ_switches::{Switch, SwitchLogic, find_knobs, find_shared_switches, needs_switch};
 use crate::switch_network::SwitchNetwork;
 
 /// Top-level structure for the entire organ definition.
@@ -50,6 +50,8 @@ pub struct Organ {
     pub key_switches: HashMap<(usize, u8), usize>,
     /// Switches that the player operates apart from the knobs, e.g. the blower.
     pub shared_switches: Vec<usize>,
+    /// The one of them that turns the wind on.
+    pub blower: Option<usize>,
     /// What the definition keeps out of generals and divisionals.
     pub unstored_in_generals: HashSet<ConsoleElement>,
     pub unstored_in_divisionals: HashSet<ConsoleElement>,
@@ -76,6 +78,8 @@ pub struct Stop {
     /// Division/register prefix for grouping (e.g. "HW", "SW", "P").
     /// Empty when the organ format doesn't carry division metadata.
     pub division_id: String,
+    /// Whether it only makes the sound of the keys.
+    pub is_key_noise: bool,
     /// How this stop's keys map onto rank pipes. When empty, every rank in
     /// `rank_ids` is played at the key's own MIDI note over the whole compass.
     pub links: Vec<StopRankLink>,
@@ -133,7 +137,37 @@ impl StopRankLink {
     }
 }
 
+/// Drops the word that all stops of a manual start with: it only says which manual it is, as
+/// in "II Gedackt 8'". A few stops can have a word in common by chance.
+pub fn drop_shared_word(names: &[&str]) -> Option<Vec<String>> {
+    let is_separator = |c: char| c.is_whitespace() || matches!(c, '.' | ':');
+    let split = |name: &str| {
+        let (word, rest) = name.trim_start().split_once(is_separator)?;
+        let rest = rest.trim_start_matches(is_separator);
+        // "Flute 8'" and "Flute 4'" only differ in their length
+        let has_name = rest.starts_with(char::is_alphabetic);
+        has_name.then(|| (word.to_string(), rest.to_string()))
+    };
+    let parts: Vec<(String, String)> = names
+        .iter()
+        .map(|name| split(name))
+        .collect::<Option<_>>()?;
+    let is_shared = parts.len() > 2 && parts.iter().all(|(word, _)| *word == parts[0].0);
+    is_shared.then(|| parts.into_iter().map(|(_, rest)| rest).collect())
+}
+
 impl Stop {
+    /// The name without the division in front of it, as in "HW Principal 8'".
+    pub fn name_in_division(&self) -> &str {
+        let name = self.name.trim_start();
+        let is_separator = |c: char| c.is_whitespace() || matches!(c, '.' | ':');
+        name.strip_prefix(self.division_id.as_str())
+            .filter(|rest| !self.division_id.is_empty() && rest.starts_with(is_separator))
+            .map(|rest| rest.trim_start_matches(is_separator))
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(&self.name)
+    }
+
     /// The rank links of this stop; falls back to `rank_ids` played at pitch.
     pub fn effective_links(&self) -> Vec<StopRankLink> {
         if self.links.is_empty() {
@@ -310,6 +344,20 @@ pub struct Perspective {
     /// False when the user has not enabled this perspective: its samples
     /// are not loaded and it cannot sound until the organ is reloaded.
     pub loaded: bool,
+}
+
+impl Manual {
+    /// The name without the number that some organs put in front.
+    pub fn plain_name(&self) -> &str {
+        match self.name.split_once('.') {
+            Some((number, rest))
+                if !rest.trim().is_empty() && number.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                rest.trim()
+            }
+            _ => &self.name,
+        }
+    }
 }
 
 /// Something a combination can switch.
@@ -664,6 +712,31 @@ impl Organ {
         for (knob, found) in knobs.into_iter().zip(found) {
             *knob = found;
         }
+        self.blower = self.find_blower();
+    }
+
+    /// Finds the switch of the wind: no stop sounds without it. Hauptwerk organs don't tell it
+    /// from other switches, so there it is known by its name.
+    pub fn find_blower(&self) -> Option<usize> {
+        let silences_all = |index: usize| {
+            let mut stops = self
+                .stops
+                .iter()
+                .filter(|stop| !stop.is_key_noise)
+                .peekable();
+            stops.peek().is_some()
+                && stops.all(|stop| {
+                    let logic = stop.follows.as_ref();
+                    logic.is_some_and(|logic| needs_switch(&self.switches, logic, index))
+                })
+        };
+        let is_called_so = |index: usize| {
+            let name = self.switches[index].name.to_lowercase();
+            name.contains("blower") && !name.contains("noise") && !name.contains("sound")
+        };
+        let mut shared = self.shared_switches.iter().copied();
+        let by_effect = shared.clone().find(|&index| silences_all(index));
+        by_effect.or_else(|| shared.find(|&index| is_called_so(index)))
     }
 
     /// What a button that operates a switch stands for: the first element whose
@@ -680,6 +753,58 @@ impl Organ {
         match tremulants.map(|(id, _)| id).min() {
             Some(id) => ConsoleElement::Tremulant(id.clone()),
             None => ConsoleElement::Switch(index),
+        }
+    }
+
+    /// The boxes that each rank of the manual stands in. The noises of all keys can stand in the
+    /// box of one manual, so they don't count.
+    fn boxes_of_ranks<'a>(&'a self, manual: &'a Manual) -> impl Iterator<Item = Vec<usize>> + 'a {
+        let divisions = manual.division_indices.iter();
+        divisions
+            .filter_map(|&d| self.divisions.get(d))
+            .flat_map(|d| &d.stop_indices)
+            .map(|&s| &self.stops[s])
+            .filter(|stop| !stop.is_key_noise)
+            .flat_map(|stop| stop.effective_links())
+            .filter_map(|l| Some(&self.ranks.get(&l.rank_id)?.enclosures))
+            .map(|enclosures| {
+                // Levels that sliders set are kept as enclosures as well
+                let is_box = |e: &usize| !self.enclosures[*e].is_fixed;
+                enclosures.iter().copied().filter(is_box).collect()
+            })
+    }
+
+    /// The boxes that the first enclosed rank of the manual stands in.
+    pub fn list_boxes_of(&self, manual: &Manual) -> Vec<usize> {
+        let mut boxes = self.boxes_of_ranks(manual);
+        boxes.find(|boxes| !boxes.is_empty()).unwrap_or_default()
+    }
+
+    /// The boxes that any rank of the manual stands in.
+    pub fn list_all_boxes_of(&self, manual: &Manual) -> BTreeSet<usize> {
+        self.boxes_of_ranks(manual).flatten().collect()
+    }
+
+    /// What the coupler adds to its manual, such as "+ Swell 4'".
+    pub fn coupler_label(&self, coupler: &Coupler) -> String {
+        if coupler.unison_off {
+            return t!("gui.coupler_unison_off").to_string();
+        }
+        let shift = match coupler.key_shift {
+            0 => String::new(),
+            12 => " 4'".to_string(),
+            -12 => " 16'".to_string(),
+            keys => format!(" {:+}", keys),
+        };
+        let kind = match coupler.kind {
+            CouplerKind::Normal => String::new(),
+            CouplerKind::Bass => format!(" ({})", t!("gui.coupler_bass")),
+            CouplerKind::Melody => format!(" ({})", t!("gui.coupler_melody")),
+        };
+        let is_wanted = |m: &&Manual| m.division_indices.contains(&coupler.dest_division);
+        match self.manuals.iter().find(is_wanted) {
+            Some(manual) => format!("+ {}{shift}{kind}", manual.plain_name()),
+            None => coupler.name.clone(),
         }
     }
 
@@ -1660,6 +1785,82 @@ pub fn plan_perspectives_preferring<'a>(
 #[cfg(test)]
 mod console_model_tests {
     use super::*;
+
+    #[test]
+    fn noises_of_the_keys_do_not_put_a_manual_into_a_box() {
+        let rank = Rank {
+            enclosures: [0].into(),
+            ..Default::default()
+        };
+        let mut organ = Organ {
+            stops: vec![Stop {
+                rank_ids: vec!["1".to_string()],
+                ..Default::default()
+            }],
+            ranks: HashMap::from([("1".to_string(), rank)]),
+            divisions: vec![Division {
+                stop_indices: vec![0],
+                ..Default::default()
+            }],
+            manuals: vec![Manual {
+                division_indices: vec![0],
+                ..Default::default()
+            }],
+            enclosures: vec![Enclosure::default()],
+            ..Default::default()
+        };
+        assert_eq!(organ.list_boxes_of(&organ.manuals[0]), [0]);
+        organ.stops[0].is_key_noise = true;
+        assert!(organ.list_boxes_of(&organ.manuals[0]).is_empty());
+        assert!(organ.list_all_boxes_of(&organ.manuals[0]).is_empty());
+    }
+
+    #[test]
+    fn manuals_have_a_name_without_their_number() {
+        let plain = |name: &str| {
+            let name = name.to_string();
+            Manual {
+                name,
+                ..Default::default()
+            }
+            .plain_name()
+            .to_string()
+        };
+        assert_eq!(plain("2. Hauptwerk"), "Hauptwerk");
+        assert_eq!(plain("Great"), "Great");
+        assert_eq!(plain("2."), "2.");
+        assert_eq!(plain("St. Cecilia"), "St. Cecilia");
+    }
+
+    #[test]
+    fn stops_have_a_name_without_their_division() {
+        let name = |name: &str, division: &str| {
+            let stop = Stop {
+                name: name.to_string(),
+                division_id: division.to_string(),
+                ..Default::default()
+            };
+            stop.name_in_division().to_string()
+        };
+        assert_eq!(name("HW Principal 8'", "HW"), "Principal 8'");
+        assert_eq!(name("P. Subbass", "P"), "Subbass");
+        // Not the division, or nothing else
+        assert_eq!(name("Principal 8'", "P"), "Principal 8'");
+        assert_eq!(name("HW", "HW"), "HW");
+        assert_eq!(name("Flute 4'", ""), "Flute 4'");
+    }
+
+    #[test]
+    fn a_word_that_all_stops_share_is_dropped() {
+        let drop = |names: &[&str]| drop_shared_word(names).map(|names| names.join(", "));
+        let second = ["II Gedackt 8'", "II  Viola 8'", "II. Aeoline"];
+        assert_eq!(drop(&second).unwrap(), "Gedackt 8', Viola 8', Aeoline");
+        assert_eq!(drop(&["I Gedackt", "II Viola", "I Aeoline"]), None);
+        assert_eq!(drop(&["Flute 8'", "Flute 4'", "Flute 2'"]), None);
+        assert_eq!(drop(&["Viola", "Viola", "Viola"]), None);
+        assert_eq!(drop(&["Vox humana", "Vox coelestis"]), None);
+        assert_eq!(drop(&[]), None);
+    }
 
     #[test]
     fn link_key_mapping() {

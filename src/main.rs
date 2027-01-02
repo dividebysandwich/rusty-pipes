@@ -60,6 +60,7 @@ mod organ_grandorgue_panels;
 mod organ_hauptwerk;
 mod organ_hauptwerk_display;
 mod organ_hauptwerk_switches;
+mod organ_knobs;
 mod organ_library;
 mod organ_manuals;
 mod organ_pallets;
@@ -368,6 +369,7 @@ fn main() -> Result<()> {
     let loading_state: Arc<Mutex<app::LoadingState>> =
         Arc::new(Mutex::new(app::LoadingState::default()));
     let (ws_broadcaster, _) = tokio::sync::broadcast::channel::<app::WsMessage>(256);
+    let held_keys_tx = app_state::HeldKeysSender::default();
 
     // Start the unified web server up-front, regardless of auto-start, so
     // any web client connected before the first organ load can see the
@@ -380,6 +382,7 @@ fn main() -> Result<()> {
             Arc::clone(&web_mode),
             Arc::clone(&loading_state),
             ws_broadcaster.clone(),
+            Arc::clone(&held_keys_tx),
             args.api_server_port,
         ));
 
@@ -781,6 +784,7 @@ fn main() -> Result<()> {
 
         {
             let mut state = app_state.lock().unwrap();
+            state.set_held_keys_sender(Arc::clone(&held_keys_tx));
             state.reverb_mix = config.reverb_mix;
             state.recording_format = recording_format;
             state.reverb_choice = config.ir_file.clone();

@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Neniu MIDI-aparato trovita."
 
 gui:
+  coupler_melody: "melodio"
+  coupler_bass: "baso"
+  coupler_unison_off: "Unisono malŝaltita"
+  swell_pedal: "Ŝvelpedalo"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Konsilo: F1-F12 Revoki, Shift+F1-F12 Konservi, 'P' Paniko, E/R Oktavo, +/- Gajno, [ / ] Polifonio"
@@ -298,6 +302,17 @@ web:
   status_connected: "Konektita"
   status_reconnecting_fmt: "Rekonekto post %{secs}s…"
 
+  keyboards_title: "Klavaroj"
+  keyboards_hint: "Por asigni, alklaku nomon, poste ludu la veran klavaron aŭ movu la veran pedalon. La klavoj kaj pedaloj ĉi tie ankaŭ estas ludeblaj."
+  keyboards_not_assigned: "Ne asignita"
+  manuals: "Manualoj"
+  pedals: "Pedaloj"
+  tab_stops_couplers: "Registroj kaj kupliloj"
+  stops_assign_hint: "Ankoraŭ neniu klavaro estas asignita. Asignu viajn sub «%{tab}», por ke ĉiu ludu siajn proprajn registrojn."
+  learn_done: "Lernita ✓"
+  learn_waiting: "Atendas MIDI-eventon…"
+  modal_learn_title: "MIDI-lerno"
+  key_noise_heading: "Bruoj de klavoj"
   tab_audio: "Aŭdio"
   tab_recording: "Ludilo kaj registrado"
   tab_organs: "Orgenoj"

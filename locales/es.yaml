@@ -19,6 +19,10 @@ main:
   list_devices_none: "  No se encontraron dispositivos MIDI."
 
 gui:
+  coupler_melody: "melodía"
+  coupler_bass: "bajo"
+  coupler_unison_off: "Unísono desactivado"
+  swell_pedal: "Pedal de expresión"
   app_title_fmt: "Rusty Pipes - %{name}"
 
   footer_tip: "Tip: F1-F12 Cargar, Shift+F1-F12 Guardar, 'P' Pánico, E/R Octava, +/- Ganancia, [ / ] Polifonía"
@@ -291,6 +295,17 @@ web:
   status_connected: "Conectado"
   status_reconnecting_fmt: "Reconectando en %{secs}s…"
 
+  keyboards_title: "Teclados"
+  keyboards_hint: "Para asignar, haz clic en un nombre y toca el teclado real o mueve el pedal real. Las teclas y los pedales de aquí también se pueden tocar."
+  keyboards_not_assigned: "Sin asignar"
+  manuals: "Manuales"
+  pedals: "Pedales"
+  tab_stops_couplers: "Registros y acoplamientos"
+  stops_assign_hint: "Aún no hay ningún teclado asignado. Asigna los tuyos en «%{tab}» para que cada uno toque sus registros."
+  learn_done: "Aprendido ✓"
+  learn_waiting: "Esperando evento MIDI…"
+  modal_learn_title: "Aprendizaje MIDI"
+  key_noise_heading: "Ruido de teclas"
   tab_audio: "Audio"
   tab_recording: "Reproductor y grabación"
   tab_organs: "Órganos"

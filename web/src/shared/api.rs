@@ -143,6 +143,12 @@ pub struct Item {
     /// In the definition of the organ.
     pub id: String,
     pub name: String,
+    /// The name of a stop without that of its division.
+    pub short_name: Option<String>,
+    /// The column of a stop on the console, counted from the player outwards.
+    pub column: Option<u16>,
+    /// Whether it is a stop that only makes the sound of the keys.
+    pub is_key_noise: bool,
     pub active: bool,
     /// The MIDI events and the key that operate it, as text.
     pub binding: Option<String>,
@@ -152,6 +158,12 @@ pub struct Item {
 pub struct Manual {
     pub index: usize,
     pub name: String,
+    /// The name without a number in front.
+    pub short_name: String,
+    pub is_pedal: bool,
+    /// The lowest key (MIDI note).
+    pub first_note: u8,
+    pub key_count: u8,
     pub channel: Option<u8>,
     /// The real keyboard assigned to it, which plays it on any channel.
     pub keyboard: Option<String>,
@@ -166,9 +178,13 @@ pub struct Manual {
 pub struct Enclosure {
     pub index: usize,
     pub name: String,
+    /// Tells which manuals it is for, if it is the only one for them.
+    pub label: String,
     pub position: f64,
     /// The real pedal assigned to it.
     pub pedal: Option<String>,
+    /// Indices of the manuals with stops in it.
+    pub manuals: Vec<usize>,
     /// Whether it is only found on a page of the graphical console.
     #[serde(default)]
     pub unlisted: bool,
@@ -205,6 +221,8 @@ pub struct Console {
     /// Switches apart from the knobs of stops, couplers and tremulants.
     #[serde(default)]
     pub switches: Vec<Item>,
+    /// The one of these that turns the wind on, by its `index`.
+    pub blower: Option<usize>,
     pub capture_armed: bool,
     pub needs_reload: bool,
     pub learning: Option<Learning>,

@@ -225,7 +225,7 @@ impl ControlLink {
         }
     }
 
-    fn value(&self, values: &[f32]) -> Option<f32> {
+    pub fn value(&self, values: &[f32]) -> Option<f32> {
         let mut first = *values.get(self.source)?;
         if self.inverted {
             first = CONTROL_MAX - first;

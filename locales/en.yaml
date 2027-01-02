@@ -18,6 +18,10 @@ main:
   list_devices_none: "  No MIDI devices found."
 
 gui:
+  coupler_melody: "melody"
+  coupler_bass: "bass"
+  coupler_unison_off: "Unison off"
+  swell_pedal: "Swell pedal"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tip: F1-F12 to Recall, Shift+F1-F12 to Save, 'P' for Panic, E/R for Octave, +/- for Gain, [ / ] for Polyphony"
@@ -317,6 +321,17 @@ web:
   status_reconnecting_fmt: "Reconnecting in %{secs}s…"
 
   # Play-mode tabs
+  keyboards_title: "Keyboards"
+  keyboards_hint: "To assign, click a name, then press a key on the real keyboard or move the real pedal. The keys and pedals here can be played, too."
+  keyboards_not_assigned: "Not assigned"
+  manuals: "Manuals"
+  pedals: "Pedals"
+  tab_stops_couplers: "Stops & couplers"
+  stops_assign_hint: "No keyboard is assigned yet. Assign yours under “%{tab}”, so that each one plays its own stops."
+  learn_done: "Learned ✓"
+  learn_waiting: "Waiting for MIDI event…"
+  modal_learn_title: "MIDI Learn"
+  key_noise_heading: "Key noise"
   tab_audio: "Audio"
   tab_recording: "Player & recording"
   tab_organs: "Organs"

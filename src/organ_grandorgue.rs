@@ -1161,6 +1161,7 @@ where
             }
             if !rank_ids.is_empty() {
                 let division_id = infer_division_from_name(&name);
+                let is_key_noise = name.to_lowercase().contains("key action");
                 stops_map.insert(
                     id_str.clone(),
                     Stop {
@@ -1168,6 +1169,7 @@ where
                         id_str,
                         rank_ids,
                         division_id,
+                        is_key_noise,
                         ..Default::default()
                     },
                 );
@@ -2065,6 +2067,15 @@ Pipe001=samples\p1.wav
         let knobs: Vec<_> = organ.stops.iter().map(|s| s.knob).collect();
         assert_eq!(knobs, [Some(1), Some(2), None]);
         assert_eq!(organ.shared_switches, [0]);
+        assert_eq!(organ.blower, Some(0));
+        // It doesn't have to be called like that if all but the noises need it
+        organ.switches[0].name = "Motor".to_string();
+        assert_eq!(organ.find_blower(), None);
+        organ.stops[2].is_key_noise = true;
+        assert_eq!(organ.find_blower(), Some(0));
+        organ.switches[0].name = "Blower noise".to_string();
+        organ.stops[0].follows = None;
+        assert_eq!(organ.find_blower(), None);
         let unstored = HashSet::from([ConsoleElement::Switch(0)]);
         assert_eq!(organ.unstored_in_generals, unstored);
         assert!(organ.unstored_in_divisionals.is_empty());

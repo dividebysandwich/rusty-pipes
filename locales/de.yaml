@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Keine MIDI-Geräte gefunden."
 
 gui:
+  coupler_melody: "Melodie"
+  coupler_bass: "Bass"
+  coupler_unison_off: "Äquallage ab"
+  swell_pedal: "Schwellpedal"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tipp: F1-F12 Laden, Shift+F1-F12 Speichern, 'P' Panik, E/R Oktave, +/- Gain, [ / ] Polyphonie"
@@ -298,6 +302,17 @@ web:
   status_connected: "Verbunden"
   status_reconnecting_fmt: "Erneuter Verbindungsversuch in %{secs}s…"
 
+  keyboards_title: "Klaviaturen"
+  keyboards_hint: "Zum Zuweisen auf einen Namen klicken, dann die echte Tastatur spielen oder das echte Pedal bewegen. Die Tasten und Pedale hier lassen sich auch spielen."
+  keyboards_not_assigned: "Nicht zugewiesen"
+  manuals: "Manuale"
+  pedals: "Pedale"
+  tab_stops_couplers: "Register und Koppeln"
+  stops_assign_hint: "Noch ist keine Klaviatur zugewiesen. Weisen Sie Ihre unter „%{tab}“ zu, damit jede ihre eigenen Register spielt."
+  learn_done: "Gelernt ✓"
+  learn_waiting: "Warte auf MIDI-Ereignis…"
+  modal_learn_title: "MIDI Lernen"
+  key_noise_heading: "Tastengeräusche"
   tab_audio: "Audio"
   tab_recording: "Player & Aufnahme"
   tab_organs: "Orgeln"

@@ -6,7 +6,7 @@ use crate::shared::api::{
     AudioSettings, Control, LearningState, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations,
 };
 use crate::shared::combinations::is_pressing;
-use crate::shared::store::{Learning, attempt, store, t, tf, toast, toast_error};
+use crate::shared::store::{ConsoleLearning, Learning, attempt, store, t, tf, toast, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -32,7 +32,11 @@ enum ServerMessage {
     Refetch,
     CombinationsChanged,
     TremulantsChanged,
+    KeysChanged {
+        held: Vec<Vec<u8>>,
+    },
     ConsoleChanged,
+    ConsoleLearning(ConsoleLearning),
     AudioChanged,
     ReverbsChanged,
     ReverbFailed {
@@ -437,6 +441,8 @@ fn handle_message(message: ServerMessage) {
             refresh(Resource::Console);
             refresh(Resource::Combinations);
         }
+        ServerMessage::ConsoleLearning(change) => store().console_learning.set(Some(change)),
+        ServerMessage::KeysChanged { held } => store().held_keys.set(held),
         ServerMessage::AudioChanged => refresh(Resource::Audio),
         ServerMessage::ReverbsChanged => {
             refresh(Resource::Audio);
@@ -500,6 +506,17 @@ fn handle_message(message: ServerMessage) {
         }
         ServerMessage::Unknown => {}
     }
+}
+
+/// Sends a command to the server. It is lost if there is no connection.
+pub fn send(command: Value) {
+    with(|c| {
+        if let Some(socket) = &c.socket
+            && socket.ws.ready_state() == WebSocket::OPEN
+        {
+            let _ = socket.ws.send_with_str(&command.to_string());
+        }
+    });
 }
 
 fn set_loading_timer() {

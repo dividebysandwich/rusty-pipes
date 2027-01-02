@@ -19,6 +19,10 @@ main:
   list_devices_none: "  MIDI-устройства не найдены."
 
 gui:
+  coupler_melody: "мелодия"
+  coupler_bass: "бас"
+  coupler_unison_off: "Унисон выключен"
+  swell_pedal: "Швеллер"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Подсказка: F1-F12 Загрузить, Shift+F1-F12 Сохранить, 'P' Паника, E/R Октава, +/- Усиление, [ / ] Полифония"
@@ -298,6 +302,17 @@ web:
   status_connected: "Подключено"
   status_reconnecting_fmt: "Повторное подключение через %{secs}с…"
 
+  keyboards_title: "Клавиатуры"
+  keyboards_hint: "Чтобы назначить, нажмите на название, затем сыграйте на настоящей клавиатуре или сдвиньте настоящую педаль. На клавишах и педалях здесь тоже можно играть."
+  keyboards_not_assigned: "Не назначена"
+  manuals: "Мануалы"
+  pedals: "Педали"
+  tab_stops_couplers: "Регистры и копулы"
+  stops_assign_hint: "Клавиатуры ещё не назначены. Назначьте свои в разделе «%{tab}», чтобы каждая играла своими регистрами."
+  learn_done: "Обучено ✓"
+  learn_waiting: "Ожидание события MIDI…"
+  modal_learn_title: "Обучение MIDI"
+  key_noise_heading: "Шум клавиш"
   tab_audio: "Звук"
   tab_recording: "Проигрыватель и запись"
   tab_organs: "Органы"

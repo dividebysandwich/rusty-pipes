@@ -137,6 +137,32 @@ pub fn web_translations() -> Value {
 
     // Play view
     s.insert("console_tab".into(), t!("console.tab").into());
+    s.insert("keyboards_title".into(), t!("web.keyboards_title").into());
+    s.insert("keyboards_hint".into(), t!("web.keyboards_hint").into());
+    s.insert(
+        "keyboards_not_assigned".into(),
+        t!("web.keyboards_not_assigned").into(),
+    );
+    s.insert("manuals".into(), t!("web.manuals").into());
+    s.insert("pedals".into(), t!("web.pedals").into());
+    s.insert(
+        "tab_stops_couplers".into(),
+        t!("web.tab_stops_couplers").into(),
+    );
+    s.insert(
+        "stops_assign_hint".into(),
+        t!("web.stops_assign_hint").into(),
+    );
+    s.insert(
+        "modal_learn_title".into(),
+        t!("web.modal_learn_title").into(),
+    );
+    s.insert("learn_waiting".into(), t!("web.learn_waiting").into());
+    s.insert("learn_done".into(), t!("web.learn_done").into());
+    s.insert(
+        "key_noise_heading".into(),
+        t!("web.key_noise_heading").into(),
+    );
     s.insert(
         "console_keyboard_assign".into(),
         t!("console.keyboard_assign").into(),

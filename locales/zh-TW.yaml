@@ -19,6 +19,10 @@ main:
   list_devices_none: "  未找到 MIDI 裝置。"
 
 gui:
+  coupler_melody: "旋律"
+  coupler_bass: "低音"
+  coupler_unison_off: "同度關閉"
+  swell_pedal: "表情踏板"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "提示: F1-F12 讀取, Shift+F1-F12 存檔, 'P' 緊急靜音, E/R 八度, +/- 增益, [ / ] 複音數"
@@ -298,6 +302,17 @@ web:
   status_connected: "已連接"
   status_reconnecting_fmt: "%{secs}秒後重新連接…"
 
+  keyboards_title: "鍵盤"
+  keyboards_hint: "要指派，請點擊名稱，然後彈奏實體鍵盤或移動實體踏板。這裡的琴鍵和踏板也可以演奏。"
+  keyboards_not_assigned: "未指派"
+  manuals: "手鍵盤"
+  pedals: "踏板"
+  tab_stops_couplers: "音栓與聯鍵"
+  stops_assign_hint: "尚未指派鍵盤。請在「%{tab}」中指派,使每個鍵盤演奏各自的音栓。"
+  learn_done: "已學習 ✓"
+  learn_waiting: "等待MIDI事件…"
+  modal_learn_title: "MIDI學習"
+  key_noise_heading: "琴鍵噪音"
   tab_audio: "音訊"
   tab_recording: "播放與錄製"
   tab_organs: "管風琴"

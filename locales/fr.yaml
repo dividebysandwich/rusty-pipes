@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Aucun périphérique MIDI trouvé."
 
 gui:
+  coupler_melody: "mélodie"
+  coupler_bass: "basse"
+  coupler_unison_off: "Unisson coupé"
+  swell_pedal: "Pédale d'expression"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Astuce: F1-F12 Rappel, Shift+F1-F12 Sauver, 'P' Panique, E/R Octave, +/- Gain, [ / ] Polyphonie"
@@ -298,6 +302,17 @@ web:
   status_connected: "Connecté"
   status_reconnecting_fmt: "Reconnexion dans %{secs} s…"
 
+  keyboards_title: "Claviers"
+  keyboards_hint: "Pour attribuer, cliquez sur un nom, puis jouez sur le vrai clavier ou bougez la vraie pédale. Les touches et les pédales de cette page se jouent aussi."
+  keyboards_not_assigned: "Non attribué"
+  manuals: "Claviers manuels"
+  pedals: "Pédales"
+  tab_stops_couplers: "Jeux et accouplements"
+  stops_assign_hint: "Aucun clavier n'est encore attribué. Attribuez les vôtres dans « %{tab} » pour que chacun joue ses propres jeux."
+  learn_done: "Appris ✓"
+  learn_waiting: "En attente d'un événement MIDI…"
+  modal_learn_title: "Apprentissage MIDI"
+  key_noise_heading: "Bruits de touches"
   tab_audio: "Audio"
   tab_recording: "Lecteur et enregistrement"
   tab_organs: "Orgues"

@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Tidak ada perangkat MIDI ditemukan."
 
 gui:
+  coupler_melody: "melodi"
+  coupler_bass: "bas"
+  coupler_unison_off: "Unison mati"
+  swell_pedal: "Pedal swell"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tip: F1-F12 Panggil, Shift+F1-F12 Simpan, 'P' Panik, E/R Oktaf, +/- Gain, [ / ] Polifoni"
@@ -298,6 +302,17 @@ web:
   status_connected: "Terhubung"
   status_reconnecting_fmt: "Menghubungkan ulang dalam %{secs}d…"
 
+  keyboards_title: "Papan tuts"
+  keyboards_hint: "Untuk menetapkan, klik sebuah nama, lalu mainkan kibor asli atau gerakkan pedal asli. Tuts dan pedal di sini juga bisa dimainkan."
+  keyboards_not_assigned: "Belum ditetapkan"
+  manuals: "Manual"
+  pedals: "Pedal"
+  tab_stops_couplers: "Register & kopel"
+  stops_assign_hint: "Belum ada papan tuts yang ditetapkan. Tetapkan milik Anda di “%{tab}” agar masing-masing memainkan registernya sendiri."
+  learn_done: "Dipelajari ✓"
+  learn_waiting: "Menunggu peristiwa MIDI…"
+  modal_learn_title: "Pelajari MIDI"
+  key_noise_heading: "Suara tuts"
   tab_audio: "Audio"
   tab_recording: "Pemutar & rekaman"
   tab_organs: "Organ"

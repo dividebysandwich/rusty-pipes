@@ -19,6 +19,10 @@ main:
   list_devices_none: "  No s'han trobat dispositius MIDI."
 
 gui:
+  coupler_melody: "melodia"
+  coupler_bass: "baix"
+  coupler_unison_off: "Uníson desactivat"
+  swell_pedal: "Pedal expressiu"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Consell: F1-F12 Carregar, Shift+F1-F12 Desar, 'P' Pànic, E/R Octava, +/- Guany, [ / ] Polifonia"
@@ -298,6 +302,17 @@ web:
   status_connected: "Connectat"
   status_reconnecting_fmt: "Reconnectant en %{secs}s…"
 
+  keyboards_title: "Teclats"
+  keyboards_hint: "Fes clic en un nom i després toca el teclat real o mou el pedal real per assignar-lo. Les tecles i els pedals d'aquí també es poden tocar."
+  keyboards_not_assigned: "No assignat"
+  manuals: "Manuals"
+  pedals: "Pedals"
+  tab_stops_couplers: "Registres i acoblaments"
+  stops_assign_hint: "Encara no hi ha cap teclat assignat. Assigna els teus a «%{tab}» perquè cadascun toqui els seus registres."
+  learn_done: "Après ✓"
+  learn_waiting: "Esperant un esdeveniment MIDI…"
+  modal_learn_title: "Aprenentatge MIDI"
+  key_noise_heading: "Soroll de les tecles"
   tab_audio: "Àudio"
   tab_recording: "Reproductor i gravació"
   tab_organs: "Orgues"

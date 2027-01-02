@@ -17,6 +17,9 @@ pub fn Slider(
     #[prop(optional)] decimals: usize,
     #[prop(optional)] unit: &'static str,
     #[prop(into, optional)] disabled: Signal<bool>,
+    /// Gets the values on the way there, too.
+    #[prop(optional)]
+    on_move: Option<Callback<f64>>,
     on_commit: Callback<f64>,
 ) -> impl IntoView {
     let moved = RwSignal::new(None::<f64>);
@@ -44,7 +47,11 @@ pub fn Slider(
                 prop:value=shown
                 on:input=move |event| {
                     clear_timer();
-                    moved.set(parse(&event));
+                    let chosen = parse(&event);
+                    moved.set(chosen);
+                    if let Some((on_move, chosen)) = on_move.zip(chosen) {
+                        on_move.run(chosen);
+                    }
                 }
                 on:change=move |event| {
                     let Some(chosen) = parse(&event) else {

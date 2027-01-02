@@ -56,7 +56,7 @@
 }
 
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
 
   --animate-blink: blink 1.2s ease-in-out infinite;
   --animate-ring: ring 1.4s ease-out infinite;

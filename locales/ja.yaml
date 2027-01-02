@@ -19,6 +19,10 @@ main:
   list_devices_none: "  MIDIデバイスが見つかりませんでした。"
 
 gui:
+  coupler_melody: "メロディー"
+  coupler_bass: "バス"
+  coupler_unison_off: "ユニゾンオフ"
+  swell_pedal: "スウェルペダル"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "ヒント: F1-F12 呼び出し, Shift+F1-F12 保存, 'P' パニック, E/R オクターブ, +/- ゲイン, [ / ] 同時発音数"
@@ -298,6 +302,17 @@ web:
   status_connected: "接続済み"
   status_reconnecting_fmt: "%{secs}秒後に再接続します…"
 
+  keyboards_title: "鍵盤"
+  keyboards_hint: "割り当てるには、名前をクリックしてから実際の鍵盤を弾くか、実際のペダルを動かします。ここの鍵盤とペダルも演奏できます。"
+  keyboards_not_assigned: "未割り当て"
+  manuals: "手鍵盤"
+  pedals: "ペダル"
+  tab_stops_couplers: "ストップとカプラー"
+  stops_assign_hint: "まだ鍵盤が割り当てられていません。「%{tab}」で割り当てると、それぞれが自分のストップを演奏します。"
+  learn_done: "学習済み ✓"
+  learn_waiting: "MIDIイベントを待機中…"
+  modal_learn_title: "MIDI学習"
+  key_noise_heading: "鍵盤の動作音"
   tab_audio: "オーディオ"
   tab_recording: "再生と録音"
   tab_organs: "オルガン"

@@ -19,6 +19,10 @@ main:
   list_devices_none: "  MIDI 장치를 찾을 수 없습니다."
 
 gui:
+  coupler_melody: "멜로디"
+  coupler_bass: "베이스"
+  coupler_unison_off: "유니즌 끔"
+  swell_pedal: "스웰 페달"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "팁: F1-F12 불러오기, Shift+F1-F12 저장, 'P' 패닉, E/R 옥타브, +/- 게인, [ / ] 동시발음수"
@@ -298,6 +302,17 @@ web:
   status_connected: "연결됨"
   status_reconnecting_fmt: "%{secs}초 후 재연결…"
 
+  keyboards_title: "건반"
+  keyboards_hint: "지정하려면 이름을 클릭한 다음 실제 건반을 누르거나 실제 페달을 움직이세요. 여기의 건반과 페달도 연주할 수 있습니다."
+  keyboards_not_assigned: "할당되지 않음"
+  manuals: "손건반"
+  pedals: "페달"
+  tab_stops_couplers: "스톱 및 커플러"
+  stops_assign_hint: "아직 할당된 건반이 없습니다. '%{tab}'에서 건반을 할당하면 각 건반이 자기 스톱을 연주합니다."
+  learn_done: "학습됨 ✓"
+  learn_waiting: "MIDI 이벤트 대기 중…"
+  modal_learn_title: "MIDI 학습"
+  key_noise_heading: "건반 소음"
   tab_audio: "오디오"
   tab_recording: "재생 및 녹음"
   tab_organs: "오르간"

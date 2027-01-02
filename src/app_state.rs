@@ -4,8 +4,8 @@ use crate::{
         CombinationButton, CombinationItem, Combinations, CombinationsView, FUNCTION_KEY_COUNT,
         MAX_NUMBER, SavedCombination, TypedNumber,
     },
-    control_learning::{ControlLearning, ControllerButtons},
     config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings_later},
+    control_learning::{ControlLearning, ControllerButtons, LearningState},
     input::KeyboardLayout,
     json_file,
     midi::{self, Jump},
@@ -28,7 +28,7 @@ use crate::{
     organ_switches::{set_member, turn_on},
 };
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use anyhow::{Context, Result, ensure};
 use midir::{MidiInput, MidiInputConnection, MidiInputPort, MidiOutputConnection};
@@ -89,6 +89,9 @@ pub fn connect_to_midi(
 }
 
 // --- Shared State Struct ---
+
+/// The keys (MIDI notes) that are held on each manual, for the web clients.
+pub type HeldKeysSender = Arc<watch::Sender<Vec<BTreeSet<u8>>>>;
 
 /// Holds the shared state for both TUI and GUI.
 pub struct AppState {
@@ -162,6 +165,8 @@ pub struct AppState {
     /// Broadcast channel used to push state-change hints to connected web
     /// clients. None when no API server is running.
     pub ws_broadcaster: Option<broadcast::Sender<WsMessage>>,
+    /// Tells the web clients which keys are held on each manual.
+    held_keys_tx: Option<HeldKeysSender>,
 
     /// Shows the graphical console instead of the lists.
     pub console_graphical: bool,
@@ -292,6 +297,7 @@ impl AppState {
             midi_out: Vec::new(),
             lcd_displays: Vec::new(),
             ws_broadcaster: None,
+            held_keys_tx: None,
             console_graphical: console_settings.graphical,
             console_window: console_settings.separate_window,
             console,
@@ -806,11 +812,32 @@ impl AppState {
             };
             let _ = audio_tx.send(msg);
         }
+        self.publish_held_keys();
         if !self.organ.key_switches.is_empty() {
             // The keys can move things on the console
             self.send_voicing(audio_tx);
             self.watch_console();
         }
+    }
+
+    pub fn set_held_keys_sender(&mut self, sender: HeldKeysSender) {
+        self.held_keys_tx = Some(sender);
+        self.publish_held_keys();
+    }
+
+    /// Clients that can't keep up skip to the latest keys, so this needs no throttling.
+    fn publish_held_keys(&self) {
+        let Some(sender) = &self.held_keys_tx else {
+            return;
+        };
+        let manuals = 0..self.organ.manuals.len();
+        let held = manuals.map(|manual| self.console.held_keys(manual).collect());
+        let held: Vec<BTreeSet<u8>> = held.collect();
+        sender.send_if_modified(|shown| {
+            let is_changed = *shown != held;
+            *shown = held;
+            is_changed
+        });
     }
 
     /// Sends the perspective levels and enclosure positions to the engine.
@@ -1028,12 +1055,63 @@ impl AppState {
         self.sync_console(audio_tx);
     }
 
+    /// Plays the keys of a web client, given by their manual and note. A key sounds as long as
+    /// anything holds it, e.g. a real keyboard or another client.
+    pub fn change_client_keys(
+        &mut self,
+        client: u64,
+        before: &BTreeSet<(usize, u8)>,
+        after: &BTreeSet<(usize, u8)>,
+        audio_tx: &Sender<AppMessage>,
+    ) {
+        let now = Instant::now();
+        for &(manual, note) in before.symmetric_difference(after) {
+            let channel = self.console.manual_channels.get(manual).copied().flatten().unwrap_or(0);
+            let is_held = |console: &ConsoleState| console.held_keys(manual).any(|n| n == note);
+            let was_held = is_held(&self.console);
+            if after.contains(&(manual, note)) {
+                self.console.client_key_down(client, manual, note);
+            } else {
+                self.console.client_key_up(client, manual, note);
+            }
+            match (was_held, is_held(&self.console)) {
+                (false, true) => self.handle_tui_note_on(note, channel, now),
+                (true, false) => self.handle_tui_note_off(note, channel, now),
+                _ => {}
+            }
+        }
+        self.sync_console(audio_tx);
+    }
+
+    fn cancel_console_learn(&mut self) {
+        if let Some(learn) = self.console_learn.take() {
+            self.announce_console_learn(learn, LearningState::Cancelled, None);
+        }
+    }
+
+    /// Tells the page that asked for it how waiting for an input has ended.
+    fn announce_console_learn(
+        &self,
+        learn: ConsoleLearn,
+        state: LearningState,
+        input: Option<String>,
+    ) {
+        self.ws_broadcast(WsMessage::ConsoleLearning {
+            target: learn.target,
+            index: learn.index,
+            state,
+            input,
+        });
+    }
+
     /// Applies one console action (from any UI, the web API or MIDI).
     pub fn console_action(&mut self, action: ConsoleAction, audio_tx: &Sender<AppMessage>) {
         // Removing what something is assigned to also means not to wait for it any more
         if let ConsoleAction::ClearBinding { target, index } = &action {
-            self.console_learn
-                .take_if(|l| (&l.target, &l.index) == (target, index));
+            let learn = self.console_learn.as_ref();
+            if learn.is_some_and(|l| (&l.target, &l.index) == (target, index)) {
+                self.cancel_console_learn();
+            }
         }
         match action {
             ConsoleAction::SetStop { index, on } => self.set_console_stop(index, on, audio_tx),
@@ -1144,6 +1222,10 @@ impl AppState {
                 if let Some(name) = self.console_target_name(&target, index) {
                     let enable = enable || !target.has_off_event();
                     self.cancel_control_learning();
+                    let learn = self.console_learn.as_ref();
+                    if learn.is_some_and(|l| (&l.target, l.index) != (&target, index)) {
+                        self.cancel_console_learn();
+                    }
                     self.console_learn = Some(ConsoleLearn {
                         target,
                         index,
@@ -1162,7 +1244,7 @@ impl AppState {
                 }
             }
             ConsoleAction::CancelLearn => {
-                self.console_learn = None;
+                self.cancel_console_learn();
                 self.update_assigned_inputs();
             }
             ConsoleAction::ClearBinding {
@@ -1479,9 +1561,11 @@ impl AppState {
         let mut moved = learn.moved_controllers.iter();
         match moved.find(|(p, _)| *p == pedal) {
             Some((_, first)) if first.abs_diff(value) >= MIN_MOVEMENT => {
-                let index = learn.index;
-                self.console_learn = None;
-                self.assign_pedal(index, pedal);
+                if let Some(learn) = self.console_learn.take() {
+                    self.assign_pedal(learn.index, pedal);
+                    let input = self.console.describe_pedal(learn.index);
+                    self.announce_console_learn(learn, LearningState::Learned, input);
+                }
             }
             Some(_) => {}
             None => learn.moved_controllers.push((pedal, value)),
@@ -1509,31 +1593,17 @@ impl AppState {
             return false;
         }
         let organ = Arc::clone(&self.organ);
-        // The boxes of the first enclosed rank of a manual
-        let enclosures_of_manual = |manual: &crate::organ::Manual| -> Arc<[usize]> {
-            let divisions = manual
-                .division_indices
-                .iter()
-                .filter_map(|&d| organ.divisions.get(d));
-            divisions
-                .flat_map(|d| &d.stop_indices)
-                .flat_map(|&s| organ.stops[s].effective_links())
-                .filter_map(|l| Some(&organ.ranks.get(&l.rank_id)?.enclosures))
-                .map(|enclosures| {
-                    // Levels that sliders set are kept as enclosures as well
-                    let is_box = |e: &&usize| !organ.enclosures[**e].is_fixed;
-                    enclosures.iter().filter(is_box).copied().collect::<Arc<[usize]>>()
-                })
-                .find(|enclosures| !enclosures.is_empty())
-                .unwrap_or_default()
-        };
         // A box that several manuals share isn't the one of this manual
         let enclosure_of_manual = |manual: usize| -> Option<usize> {
-            let own = enclosures_of_manual(organ.manuals.get(manual)?);
+            let own = organ.list_boxes_of(organ.manuals.get(manual)?);
             if own.len() < 2 {
                 return own.first().copied();
             }
-            let all: Vec<_> = organ.manuals.iter().map(enclosures_of_manual).collect();
+            let all: Vec<_> = organ
+                .manuals
+                .iter()
+                .map(|m| organ.list_boxes_of(m))
+                .collect();
             let shared_by = |index: &usize| all.iter().filter(|e| e.contains(index)).count();
             own.iter().copied().min_by_key(shared_by)
         };
@@ -1615,6 +1685,8 @@ impl AppState {
             } else if learn.target == ConsoleTargetKind::Manual {
                 if let Some(input) = keyboard {
                     self.assign_keyboard(learn.index, input.clone());
+                    let input = self.console.describe_keyboard(learn.index);
+                    self.announce_console_learn(learn, LearningState::Learned, input);
                     self.sync_console(audio_tx);
                     return Ok(true);
                 }
@@ -1714,7 +1786,8 @@ impl AppState {
 
     /// Only one thing can wait for the next event.
     pub fn cancel_other_learning(&mut self) {
-        if self.console_learn.take().is_some() {
+        if self.console_learn.is_some() {
+            self.cancel_console_learn();
             self.update_assigned_inputs();
             self.ws_broadcast(WsMessage::ConsoleChanged);
         }
@@ -2386,6 +2459,57 @@ mod tests {
             .handle_tui_message(TuiMessage::MidiChannelNotesOff(0.into()), &tx)
             .unwrap();
         assert_eq!(drain(&rx), ["off 60 Stop A", "off 64 Stop A"]);
+    }
+
+    #[test]
+    fn web_clients_hear_of_held_keys() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        note_on(&mut state, &tx, 60, 0);
+        let sender = HeldKeysSender::default();
+        let mut keys = sender.subscribe();
+        state.set_held_keys_sender(sender);
+        assert_eq!(keys.borrow_and_update()[0], BTreeSet::from([60]));
+        state.play_manual_key(0, 64, 100, &tx);
+        assert_eq!(keys.borrow_and_update()[0], BTreeSet::from([60, 64]));
+        // Nothing new
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
+        assert!(!keys.has_changed().unwrap());
+        state.panic(&tx);
+        assert!(keys.borrow_and_update().iter().all(BTreeSet::is_empty));
+    }
+
+    #[test]
+    fn a_key_sounds_as_long_as_anything_holds_it() {
+        let (_d, mut state, rx, tx) = console_setup();
+        let set = ConsoleAction::SetStop { index: 0, on: true };
+        state.console_action(set, &tx);
+        drain(&rx);
+        let keys = |notes: &[u8]| notes.iter().map(|&n| (0, n)).collect::<BTreeSet<_>>();
+        let change = |state: &mut AppState, client, before: &[u8], after: &[u8]| {
+            state.change_client_keys(client, &keys(before), &keys(after), &tx);
+            drain(&rx)
+        };
+        let sent = change(&mut state, 1, &[], &[60, 64]);
+        assert_eq!(sent, ["on 60 Stop A", "on 64 Stop A"]);
+        // Another page holds one of them as well
+        assert!(change(&mut state, 2, &[], &[60]).is_empty());
+        assert_eq!(change(&mut state, 1, &[60, 64], &[]), ["off 64 Stop A"]);
+        assert_eq!(change(&mut state, 2, &[60], &[]), ["off 60 Stop A"]);
+
+        // So does a real keyboard
+        state.play_manual_key(0, 60, 80, &tx);
+        change(&mut state, 1, &[], &[60]);
+        assert!(change(&mut state, 1, &[60], &[]).is_empty());
+        state.play_manual_key(0, 60, 0, &tx);
+        assert_eq!(change(&mut state, 1, &[], &[]), ["off 60 Stop A"]);
+
+        // Panic lets go of all. The first page then can't release the key of the second one.
+        change(&mut state, 1, &[], &[60]);
+        state.panic(&tx);
+        change(&mut state, 1, &[60], &[60]);
+        assert_eq!(change(&mut state, 2, &[], &[60]), ["on 60 Stop A"]);
+        assert!(change(&mut state, 1, &[60], &[]).is_empty());
+        assert_eq!(change(&mut state, 2, &[60], &[]), ["off 60 Stop A"]);
     }
 
     #[test]

@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Nu s-au găsit dispozitive MIDI."
 
 gui:
+  coupler_melody: "melodie"
+  coupler_bass: "bas"
+  coupler_unison_off: "Unison oprit"
+  swell_pedal: "Pedală de expresie"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Sfat: F1-F12 Încarcă, Shift+F1-F12 Salvează, 'P' Panică, E/R Octavă, +/- Câștig, [ / ] Polifonie"
@@ -298,6 +302,17 @@ web:
   status_connected: "Conectat"
   status_reconnecting_fmt: "Reconectare în %{secs}s…"
 
+  keyboards_title: "Claviaturi"
+  keyboards_hint: "Pentru atribuire, apasă pe un nume, apoi cântă la claviatura reală sau mișcă pedala reală. Și clapele și pedalele de aici pot fi folosite."
+  keyboards_not_assigned: "Neatribuită"
+  manuals: "Manuale"
+  pedals: "Pedale"
+  tab_stops_couplers: "Registre și cuplaje"
+  stops_assign_hint: "Nicio claviatură nu este atribuită încă. Atribuie-le pe ale tale în „%{tab}”, ca fiecare să cânte propriile registre."
+  learn_done: "Învățat ✓"
+  learn_waiting: "Așteaptă un eveniment MIDI…"
+  modal_learn_title: "Învățare MIDI"
+  key_noise_heading: "Zgomotul clapelor"
   tab_audio: "Audio"
   tab_recording: "Player și înregistrare"
   tab_organs: "Orgi"

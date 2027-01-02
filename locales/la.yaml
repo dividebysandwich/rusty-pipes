@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Nulla instrumenta MIDI inventa sunt."
 
 gui:
+  coupler_melody: "melodia"
+  coupler_bass: "bassus"
+  coupler_unison_off: "Unisonus exclusus"
+  swell_pedal: "Pedale expressivum"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Consilium: F1-F12 Revocare, Shift+F1-F12 Servare, 'P' Pavor, E/R Octava, +/- Lucrum, [ / ] Polyphonia"
@@ -298,6 +302,17 @@ web:
   status_connected: "Connexus"
   status_reconnecting_fmt: "Reconnectens post %{secs}s…"
 
+  keyboards_title: "Claviaturae"
+  keyboards_hint: "Ut assignes, nomen preme, deinde claviaturam veram pulsa aut pedale verum move. Claves et pedalia hic quoque pulsari possunt."
+  keyboards_not_assigned: "Non assignata"
+  manuals: "Manualia"
+  pedals: "Pedalia"
+  tab_stops_couplers: "Registra et copulae"
+  stops_assign_hint: "Nulla claviatura adhuc assignata est. Assigna tuas sub «%{tab}», ut quaeque registra sua canat."
+  learn_done: "Discitum ✓"
+  learn_waiting: "Exspectans eventum MIDI…"
+  modal_learn_title: "Disciplina MIDI"
+  key_noise_heading: "Strepitus clavium"
   tab_audio: "Sonus"
   tab_recording: "Lusor et inscriptio"
   tab_organs: "Organa"

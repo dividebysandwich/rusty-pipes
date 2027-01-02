@@ -1,11 +1,14 @@
 use crate::atoms::button::{Button, Size, Variant};
 use crate::organisms::audio::AudioSection;
+use crate::organisms::blower_button::BlowerButton;
 use crate::organisms::combination_panel::CombinationPanel;
 use crate::organisms::console::ConsoleSection;
+use crate::organisms::keyboards::KeyboardsSection;
 use crate::organisms::organs::OrgansSection;
 use crate::organisms::player_bar::PlayerBar;
 use crate::organisms::recording::RecordingSection;
 use crate::organisms::recording_bar::RecordingBar;
+use crate::organisms::stops::StopsSection;
 use crate::shared::api;
 use crate::shared::learned_keys::listen_to_learned_keys;
 use crate::shared::store::{attempt_spawn, store, t};
@@ -18,6 +21,8 @@ pub fn PlayPage() -> impl IntoView {
     let s = store();
     let tabs = Signal::derive(move || {
         vec![
+            ("stops", t("tab_stops_couplers")),
+            ("keyboards", t("keyboards_title")),
             ("console", t("console_tab")),
             ("audio", t("tab_audio")),
             ("recording", t("tab_recording")),
@@ -29,7 +34,7 @@ pub fn PlayPage() -> impl IntoView {
         let is_known =
             tabs.with(|tabs| tabs.iter().any(|(id, _)| s.play_tab.with(|tab| tab == id)));
         if !is_known {
-            s.play_tab.set("console".to_string());
+            s.play_tab.set("stops".to_string());
         }
     });
     listen_to_learned_keys();
@@ -49,6 +54,7 @@ pub fn PlayPage() -> impl IntoView {
         )
     };
     let actions = view! {
+        <BlowerButton />
         <Button
             variant=Variant::Outline
             size=Size::Icon
@@ -80,21 +86,24 @@ pub fn PlayPage() -> impl IntoView {
         }
     };
     // Next to everything that a combination changes
-    let has_panel = Signal::derive(move || {
+    let is_console = Memo::new(move |_| {
         let tab = s.play_tab.get();
-        let is_about_sound = ["audio", "recording", "organs"].contains(&tab.as_str());
-        !is_about_sound && s.combinations.with(Option::is_some)
+        !["audio", "recording", "organs"].contains(&tab.as_str())
     });
+    let has_panel =
+        Signal::derive(move || is_console.get() && s.combinations.with(Option::is_some));
     let panel = || view! { <CombinationPanel /> };
     let has_footer = Signal::derive(move || has_file.get() || is_recording.get());
 
     view! {
-        <Shell title=title tabs=tabs tab=s.play_tab actions=actions footer=footer has_footer=has_footer panel=panel has_panel=has_panel>
+        <Shell title=title tabs=tabs tab=s.play_tab actions=actions footer=footer has_footer=has_footer panel=panel has_panel=has_panel is_wide_tab=is_console>
             {move || match s.play_tab.get().as_str() {
                 "audio" => view! { <AudioSection /> }.into_any(),
                 "recording" => view! { <RecordingSection /> }.into_any(),
                 "organs" => view! { <OrgansSection /> }.into_any(),
-                _ => view! { <ConsoleSection /> }.into_any(),
+                "console" => view! { <ConsoleSection /> }.into_any(),
+                "keyboards" => view! { <KeyboardsSection /> }.into_any(),
+                _ => view! { <StopsSection /> }.into_any(),
             }}
         </Shell>
     }

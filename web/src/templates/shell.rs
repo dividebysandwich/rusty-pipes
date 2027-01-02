@@ -22,6 +22,9 @@ pub fn Shell(
     #[prop(into, optional)]
     panel: ViewFn,
     #[prop(into, optional)] has_panel: Signal<bool>,
+    /// Uses the whole width of the window. Text and forms are hard to read that way.
+    #[prop(into, optional)]
+    is_wide_tab: Signal<bool>,
     children: Children,
 ) -> impl IntoView {
     let node = NodeRef::<html::Footer>::new();
@@ -81,7 +84,10 @@ pub fn Shell(
                     .collect_view()}
             </nav>
         </header>
-        <div class="mx-auto flex max-w-7xl items-start gap-4 px-3 pt-3 pb-6 lg:px-4 lg:pt-4">
+        <div
+            class="mx-auto flex items-start gap-4 px-3 pt-3 pb-6 lg:px-4 lg:pt-4"
+            class:max-w-7xl=move || !is_wide_tab.get()
+        >
             <main class="min-w-0 flex-1">{children()}</main>
             <Show when=move || has_side_panel.get()>
                 <aside class="sticky top-17 w-64 shrink-0 rounded-lg border bg-card p-3">{side_panel.run()}</aside>

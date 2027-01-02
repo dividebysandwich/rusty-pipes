@@ -19,6 +19,10 @@ main:
   list_devices_none: "  MIDI-laitteita ei löytynyt."
 
 gui:
+  coupler_melody: "melodia"
+  coupler_bass: "basso"
+  coupler_unison_off: "Perussoitto pois"
+  swell_pedal: "Paisutuspoljin"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Vihje: F1-F12 Lataa, Shift+F1-F12 Tallenna, 'P' Paniikki, E/R Oktaavi, +/- Gain, [ / ] Polyfonia"
@@ -298,6 +302,17 @@ web:
   status_connected: "Yhdistetty"
   status_reconnecting_fmt: "Yhdistetään uudelleen %{secs}s kuluttua…"
 
+  keyboards_title: "Koskettimistot"
+  keyboards_hint: "Määritä napsauttamalla nimeä ja soittamalla sitten oikeaa koskettimistoa tai liikuttamalla oikeaa poljinta. Myös tämän sivun koskettimia ja polkimia voi soittaa."
+  keyboards_not_assigned: "Ei määritetty"
+  manuals: "Sormiot"
+  pedals: "Polkimet"
+  tab_stops_couplers: "Äänikerrat ja yhdistimet"
+  stops_assign_hint: "Yhtään koskettimistoa ei ole vielä määritetty. Määritä omasi kohdassa ”%{tab}”, jotta kukin soittaa omia äänikertojaan."
+  learn_done: "Opittu ✓"
+  learn_waiting: "Odotetaan MIDI-tapahtumaa…"
+  modal_learn_title: "MIDI Oppi"
+  key_noise_heading: "Koskettimien äänet"
   tab_audio: "Ääni"
   tab_recording: "Soitin ja tallennus"
   tab_organs: "Urut"

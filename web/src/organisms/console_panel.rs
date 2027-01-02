@@ -5,14 +5,14 @@ use crate::shared::api;
 use crate::shared::api::{
     PanelButton, PanelElement, PanelEnclosure, PanelKeyboard, PanelText, Panels, Rect,
 };
-use crate::shared::connection::{operate, operate_quietly};
+use crate::shared::connection::operate;
 use crate::shared::panel_logic::{Fingers, Key, KeyChange, PanelState, find_learnable};
+use crate::shared::pedal::create_pedal_mover;
 use crate::shared::store::{open_control_dialog, store};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde_json::json;
 use std::collections::HashSet;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -90,36 +90,11 @@ fn switch_picture(
 /// The area of a swell pedal: dragging up opens it. A slider that is wider
 /// than high goes from left to right.
 fn swell_area(hit: Rect, name: String, index: usize) -> impl IntoView {
-    #[derive(Clone, Copy, Default)]
-    struct Drag {
-        is_dragging: bool,
-        is_sending: bool,
-        wanted: Option<f64>,
-    }
     let node = NodeRef::<html::Div>::new();
-    let drag = StoredValue::new(Drag::default());
-    // One request at a time, and only the newest position.
-    let send = move || {
-        if drag.get_value().is_sending {
-            return;
-        }
-        drag.update_value(|drag| drag.is_sending = true);
-        spawn_local(async move {
-            while let Some(position) = drag.try_update_value(|drag| drag.wanted.take()).flatten() {
-                // The next movement tries again.
-                let _ = operate_quietly(
-                    json!({ "action": "set_enclosure", "index": index, "position": position }),
-                )
-                .await;
-            }
-            drag.try_update_value(|drag| drag.is_sending = false);
-        });
-    };
+    let is_dragging = StoredValue::new(false);
+    let move_pedal = create_pedal_mover();
     let follow = move |event: &ev::PointerEvent| {
-        let Some(area) = node
-            .get_untracked()
-            .filter(|_| drag.get_value().is_dragging)
-        else {
+        let Some(area) = node.get_untracked().filter(|_| is_dragging.get_value()) else {
             return;
         };
         let area = area.get_bounding_client_rect();
@@ -128,10 +103,9 @@ fn swell_area(hit: Rect, name: String, index: usize) -> impl IntoView {
         } else {
             1.0 - (event.client_y() as f64 - area.top()) / area.height().max(1.0)
         };
-        drag.update_value(|drag| drag.wanted = Some(along.clamp(0.0, 1.0)));
-        send();
+        move_pedal(index, along.clamp(0.0, 1.0));
     };
-    let stop = move |_| drag.update_value(|drag| drag.is_dragging = false);
+    let stop = move |_| is_dragging.set_value(false);
     view! {
         <div
             node_ref=node
@@ -146,7 +120,7 @@ fn swell_area(hit: Rect, name: String, index: usize) -> impl IntoView {
                 if let Some(area) = node.get_untracked() {
                     let _ = area.set_pointer_capture(event.pointer_id());
                 }
-                drag.update_value(|drag| drag.is_dragging = true);
+                is_dragging.set_value(true);
                 follow(&event);
             }
             on:pointermove=move |event: ev::PointerEvent| follow(&event)

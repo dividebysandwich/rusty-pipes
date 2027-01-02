@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Níor aimsíodh aon ghléas MIDI."
 
 gui:
+  coupler_melody: "fonn"
+  coupler_bass: "dord"
+  coupler_unison_off: "Aonsan as"
+  swell_pedal: "Troitheán borrtha"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Leid: F1-F12 Aisghairm, Shift+F1-F12 Sábháil, 'P' Scaoll, E/R Ochtabh, +/- Gnóthachan, [ / ] Polafónacht"
@@ -298,6 +302,17 @@ web:
   status_connected: "Nasctha"
   status_reconnecting_fmt: "Ag athnascadh i %{secs}s…"
 
+  keyboards_title: "Méarchláir"
+  keyboards_hint: "Chun sannadh, cliceáil ar ainm, ansin seinn an fíormhéarchlár nó bog an fíorthroitheán. Is féidir na heochracha agus na troitheáin anseo a sheinm freisin."
+  keyboards_not_assigned: "Gan sannadh"
+  manuals: "Lámhchláir"
+  pedals: "Troitheáin"
+  tab_stops_couplers: "Stopanna agus cúplálaithe"
+  stops_assign_hint: "Níl aon mhéarchlár sannta fós. Sann do chuid féin faoi “%{tab}” chun go seinnfidh gach ceann a stopanna féin."
+  learn_done: "Foghlamtha ✓"
+  learn_waiting: "Ag fanacht le himeacht MIDI…"
+  modal_learn_title: "Foghlaim MIDI"
+  key_noise_heading: "Torann na n-eochracha"
   tab_audio: "Fuaim"
   tab_recording: "Seinnteoir agus taifeadadh"
   tab_organs: "Orgáin"

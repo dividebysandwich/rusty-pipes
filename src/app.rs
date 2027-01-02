@@ -1,9 +1,10 @@
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::control_learning::LearningState;
-use crate::midi_control::Control;
+use crate::midi_control::{ConsoleTargetKind, Control};
 use crate::midi_keyboards::MidiSource;
 use crate::recordings::{RecordingFormat, RecordingKind};
 
@@ -41,8 +42,21 @@ pub enum WsMessage {
         position: u32,
         duration: u32,
     },
+    /// The keys (MIDI notes) that are held on each manual.
+    KeysChanged {
+        held: Vec<BTreeSet<u8>>,
+    },
     /// Console state changed (stops, couplers, enclosures…).
     ConsoleChanged,
+    /// Waiting for a keyboard, a pedal or an event for something on the console has ended
+    /// (`Learned` or `Cancelled`). Nothing is sent when it takes too long.
+    ConsoleLearning {
+        target: ConsoleTargetKind,
+        index: usize,
+        state: LearningState,
+        /// What was learned
+        input: Option<String>,
+    },
     /// Instructs the web client to reload all state. Pushed by the server
     /// to every newly-connected WebSocket and on every mode change.
     Refetch,

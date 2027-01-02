@@ -129,6 +129,41 @@ pub fn find_shared_switches(
     found.into_iter().collect()
 }
 
+/// Whether the element stays off without this switch, whatever else is on.
+pub fn needs_switch(switches: &[Switch], logic: &SwitchLogic, index: usize) -> bool {
+    needs_switch_within(switches, logic, index, &mut HashMap::new())
+}
+
+/// `known` has the answers for the switches. Those that follow each other in a circle find
+/// `false` there.
+fn needs_switch_within(
+    switches: &[Switch],
+    logic: &SwitchLogic,
+    index: usize,
+    known: &mut HashMap<usize, bool>,
+) -> bool {
+    let needs = |&input: &usize| {
+        if input == index {
+            return true;
+        }
+        if let Some(needs) = known.get(&input) {
+            return *needs;
+        }
+        known.insert(input, false);
+        let follows = switches
+            .get(input)
+            .and_then(|switch| switch.follows.as_ref());
+        let needs = follows.is_some_and(|f| needs_switch_within(switches, f, index, known));
+        known.insert(input, needs);
+        needs
+    };
+    match logic.function {
+        SwitchFunction::And => logic.switches.iter().any(needs),
+        SwitchFunction::Or => !logic.switches.is_empty() && logic.switches.iter().all(needs),
+        _ => false,
+    }
+}
+
 /// Turns an element on with everything that helps, unless it already is.
 pub fn turn_on(switches: &[Switch], logic: &SwitchLogic, engaged: &mut BTreeSet<usize>) {
     update_engaged(switches, engaged);
@@ -195,6 +230,27 @@ mod tests {
             follows: Some(logic(function, switches)),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_circle_of_switches_is_looked_at_once() {
+        // Each of 60 switches follows all others, the last one also follows the switch 60
+        let follows = |index: usize| {
+            let others = (0..60).filter(|other| *other != index);
+            let switches = others.chain((index == 59).then_some(60)).collect();
+            let function = SwitchFunction::And;
+            Some(SwitchLogic { function, switches })
+        };
+        let mut switches: Vec<Switch> = (0..60)
+            .map(|index| Switch {
+                follows: follows(index),
+                ..Default::default()
+            })
+            .collect();
+        switches.extend([Switch::default(), Switch::default()]);
+        let element = switches[0].follows.clone().unwrap();
+        assert!(needs_switch(&switches, &element, 60));
+        assert!(!needs_switch(&switches, &element, 61));
     }
 
     #[test]

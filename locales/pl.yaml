@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Nie znaleziono urządzeń MIDI."
 
 gui:
+  coupler_melody: "melodia"
+  coupler_bass: "bas"
+  coupler_unison_off: "Unison wyłączony"
+  swell_pedal: "Pedał ekspresji"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Wskazówka: F1-F12 Wczytaj, Shift+F1-F12 Zapisz, 'P' Panika, E/R Oktawa, +/- Wzmocnienie, [ / ] Polifonia"
@@ -298,6 +302,17 @@ web:
   status_connected: "Połączono"
   status_reconnecting_fmt: "Ponowne łączenie za %{secs}s…"
 
+  keyboards_title: "Klawiatury"
+  keyboards_hint: "Aby przypisać, kliknij nazwę, a potem zagraj na prawdziwej klawiaturze lub porusz prawdziwym pedałem. Na klawiszach i pedałach tutaj też można grać."
+  keyboards_not_assigned: "Nieprzypisana"
+  manuals: "Manuały"
+  pedals: "Pedały"
+  tab_stops_couplers: "Głosy i połączenia"
+  stops_assign_hint: "Nie przypisano jeszcze żadnej klawiatury. Przypisz swoje w „%{tab}”, aby każda grała własnymi głosami."
+  learn_done: "Nauczono ✓"
+  learn_waiting: "Oczekiwanie na zdarzenie MIDI…"
+  modal_learn_title: "Nauka MIDI"
+  key_noise_heading: "Odgłosy klawiszy"
   tab_audio: "Audio"
   tab_recording: "Odtwarzacz i nagrywanie"
   tab_organs: "Organy"

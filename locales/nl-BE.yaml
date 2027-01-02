@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Geen MIDI-apparaten gevonden."
 
 gui:
+  coupler_melody: "melodie"
+  coupler_bass: "bas"
+  coupler_unison_off: "Unisono uit"
+  swell_pedal: "Zwelpedaal"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tip: F1-F12 Oproepen, Shift+F1-F12 Opslaan, 'P' Paniek, E/R Octaaf, +/- Versterking, [ / ] Polyfonie"
@@ -298,6 +302,17 @@ web:
   status_connected: "Verbonden"
   status_reconnecting_fmt: "Opnieuw verbinden over %{secs}s…"
 
+  keyboards_title: "Klavieren"
+  keyboards_hint: "Klik op een naam en speel dan op het echte klavier of beweeg het echte pedaal om het toe te wijzen. De toetsen en pedalen hier zijn ook te bespelen."
+  keyboards_not_assigned: "Niet toegewezen"
+  manuals: "Manualen"
+  pedals: "Pedalen"
+  tab_stops_couplers: "Registers en koppelingen"
+  stops_assign_hint: "Er is nog geen klavier toegewezen. Wijs de uwe toe onder ‘%{tab}’, zodat elk zijn eigen registers bespeelt."
+  learn_done: "Geleerd ✓"
+  learn_waiting: "Wachten op MIDI-gebeurtenis…"
+  modal_learn_title: "MIDI Leren"
+  key_noise_heading: "Toetsgeluiden"
   tab_audio: "Audio"
   tab_recording: "Speler en opname"
   tab_organs: "Orgels"

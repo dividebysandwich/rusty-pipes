@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Nebyla nalezena žádná MIDI zařízení."
 
 gui:
+  coupler_melody: "melodie"
+  coupler_bass: "bas"
+  coupler_unison_off: "Bez základní polohy"
+  swell_pedal: "Žaluziový pedál"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tip: F1-F12 Načíst, Shift+F1-F12 Uložit, 'P' Panika, E/R Oktáva, +/- Zisk, [ / ] Polyfonie"
@@ -298,6 +302,17 @@ web:
   status_connected: "Připojeno"
   status_reconnecting_fmt: "Opětovné připojení za %{secs}s…"
 
+  keyboards_title: "Klaviatury"
+  keyboards_hint: "Klikněte na název a pak zahrajte na skutečnou klávesnici nebo pohněte skutečným pedálem, tím je přiřadíte. Na klávesy a pedály zde lze také hrát."
+  keyboards_not_assigned: "Nepřiřazeno"
+  manuals: "Manuály"
+  pedals: "Pedály"
+  tab_stops_couplers: "Rejstříky a spojky"
+  stops_assign_hint: "Zatím není přiřazena žádná klaviatura. Přiřaďte své v části „%{tab}“, aby každá hrála své rejstříky."
+  learn_done: "Naučeno ✓"
+  learn_waiting: "Čekání na MIDI událost…"
+  modal_learn_title: "Učení MIDI"
+  key_noise_heading: "Zvuky kláves"
   tab_audio: "Zvuk"
   tab_recording: "Přehrávač a nahrávání"
   tab_organs: "Varhany"

@@ -1,10 +1,13 @@
 pub mod cancel_button;
+pub mod color_marks;
 pub mod dialog_actions;
 pub mod entry_list;
 pub mod entry_text;
 pub mod icon_select;
+pub mod keyboard_picture;
 pub mod name_form;
 pub mod number_display;
+pub mod pedal_picture;
 pub mod section_head;
 pub mod segments;
 pub mod tile_group;

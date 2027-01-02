@@ -19,6 +19,10 @@ main:
   list_devices_none: "  MIDI janmey tu'be'."
 
 gui:
+  coupler_melody: "bom"
+  coupler_bass: "'IwghargH"
+  coupler_unison_off: "wa' QoQ chu'Ha'"
+  swell_pedal: "wab choHwI' qam"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tip: F1-F12 qaw, Shift+F1-F12 pol, 'P' Huj, E/R Octave, +/- HoS, [ / ] rogh"
@@ -298,6 +302,17 @@ web:
   status_connected: "rarlu'pu'"
   status_reconnecting_fmt: "%{secs}p tlhej rarchu'…"
 
+  keyboards_title: "SeHlawmey"
+  keyboards_hint: "ngoqmeH pong yIwIv, ghIq SeHlaw Qujmoq yIchu'. naDev SeHlaw DaQujlaH je."
+  keyboards_not_assigned: "ngaQHa'"
+  manuals: "ghopDu' SeHlaw"
+  pedals: "qam leQmey"
+  tab_stops_couplers: "wab rarwI' je"
+  stops_assign_hint: "wej SeHlaw ngaQlu'. «%{tab}»Daq SeHlawmeylIj yIngaQ."
+  learn_done: "ghojlu'pu' ✓"
+  learn_waiting: "MIDI tIqDaq loS…"
+  modal_learn_title: "MIDI ghoj"
+  key_noise_heading: "leQ wab"
   tab_audio: "wab"
   tab_recording: "QoQ chu'wI' ghItlh je"
   tab_organs: "'o'rghanmey"

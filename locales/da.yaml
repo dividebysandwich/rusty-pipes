@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Ingen MIDI-enheder fundet."
 
 gui:
+  coupler_melody: "melodi"
+  coupler_bass: "bas"
+  coupler_unison_off: "Unison fra"
+  swell_pedal: "Svellepedal"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tip: F1-F12 Hent, Shift+F1-F12 Gem, 'P' Panik, E/R Oktav, +/- Gain, [ / ] Polyfoni"
@@ -298,6 +302,17 @@ web:
   status_connected: "Forbundet"
   status_reconnecting_fmt: "Genforbinder om %{secs}s…"
 
+  keyboards_title: "Klaviaturer"
+  keyboards_hint: "Klik på et navn, og spil så på det rigtige klaviatur eller bevæg den rigtige pedal for at tildele det. Tasterne og pedalerne her kan også spilles."
+  keyboards_not_assigned: "Ikke tildelt"
+  manuals: "Manualer"
+  pedals: "Pedaler"
+  tab_stops_couplers: "Stemmer og kopler"
+  stops_assign_hint: "Der er endnu ikke tildelt nogen klaviatur. Tildel dine under »%{tab}«, så hver spiller sine egne stemmer."
+  learn_done: "Lært ✓"
+  learn_waiting: "Venter på MIDI-hændelse…"
+  modal_learn_title: "MIDI Lær"
+  key_noise_heading: "Tastelyde"
   tab_audio: "Lyd"
   tab_recording: "Afspiller og optagelse"
   tab_organs: "Orgler"

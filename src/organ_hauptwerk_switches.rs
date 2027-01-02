@@ -736,11 +736,38 @@ impl<'a> DelaySearch<'a> {
     }
 }
 
+/// The switches that turn others on after a delay, each with the other one: it lets a
+/// control move to where that one is turned on.
+fn find_delayed(
+    control_links: &[ControlLink],
+    stages: &[Stage],
+    values: &[f32],
+) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    for link in control_links {
+        let (Some((source, true)), Some(target)) = (link.condition, link.value(values)) else {
+            continue;
+        };
+        let is_rising = target > CONTROL_MAX / 2.0;
+        let turned_on = stages.iter().filter(|stage| {
+            let turns_on = if is_rising {
+                stage.engage_rising
+            } else {
+                stage.engage_falling
+            };
+            stage.control == link.dest && turns_on
+        });
+        found.extend(turned_on.map(|stage| (source, stage.switch)));
+    }
+    found
+}
+
 /// The switch that the player turns for each of the `outputs`: the nearest one
 /// that turns it on, and rather one with its name.
 fn find_knobs(
     organ: &Organ,
     links: &[Link],
+    delayed: &[(usize, usize)],
     is_knob: &dyn Fn(usize) -> bool,
     outputs: &[(usize, String)],
 ) -> Vec<Option<usize>> {
@@ -749,6 +776,9 @@ fn find_knobs(
         if link.on_activation == LinkAction::Engage && link.source_on {
             sources.entry(link.dest).or_default().push(link.source);
         }
+    }
+    for &(source, dest) in delayed {
+        sources.entry(dest).or_default().push(source);
     }
     let find = |switch: usize, name: &str| {
         let name = normalized(name);
@@ -923,8 +953,8 @@ pub(crate) fn build_switch_network(
         links.clone(),
         combinations,
         controls,
-        stages,
-        control_links,
+        stages.clone(),
+        control_links.clone(),
         &operated,
     );
     let switches: Vec<Switch> = rows
@@ -968,14 +998,15 @@ pub(crate) fn build_switch_network(
         .collect();
     let previous = std::mem::replace(&mut organ.switches, switches);
     let is_knob = |s: usize| operated.contains(&s) && !organ.switches[s].momentary;
-    let knobs = find_knobs(organ, &links, &is_knob, &named);
-
-    // The knobs have to work: something that isn't modelled may be in their way
     let mut engaged: BTreeSet<usize> = organ.switches.iter().enumerate()
         .filter(|(_, s)| s.default_engaged)
         .map(|(i, _)| i)
         .collect();
     let mut values = network.start(&mut engaged);
+    let delayed = find_delayed(&control_links, &stages, &values);
+    let knobs = find_knobs(organ, &links, &delayed, &is_knob, &named);
+
+    // The knobs have to work: something that isn't modelled may be in their way
     let mut state = NetworkState {
         engaged: &mut engaged,
         values: &mut values,
@@ -1095,6 +1126,7 @@ pub(crate) fn build_switch_network(
         organ.switches[button].lamp = lamp;
     }
     organ.shared_switches = shared;
+    organ.blower = organ.find_blower();
 
     // --- Pedals and sliders ---
     for (id, index) in &outputs.enclosures {
@@ -1455,6 +1487,33 @@ mod tests {
         let refs = build_switch_network(&mut organ, &extras, &outputs, &HashSet::new());
         assert_eq!(refs.unwrap().enclosures["20"], 0);
         organ
+    }
+
+    #[test]
+    fn a_switch_is_found_behind_its_delay() {
+        // The control 2 rises while the switch 0 is on and falls while it is off
+        let link = |source, on| ControlLink {
+            condition: Some((0, on)),
+            motion: Motion::Speed { ms_per_step: 20.0 },
+            ..ControlLink::new(source, 2)
+        };
+        let stage = |value, switch, engage_rising, engage_falling| Stage {
+            control: 2,
+            value,
+            switch,
+            engage_rising,
+            engage_falling,
+            disengage_rising: false,
+            disengage_falling: false,
+        };
+        let stages = [stage(127.0, 5, true, false), stage(0.0, 6, false, true)];
+        let links = [link(0, true), link(1, false)];
+        assert_eq!(find_delayed(&links, &stages, &[127.0, 0.0, 0.0]), [(0, 5)]);
+        // The other way round
+        assert_eq!(
+            find_delayed(&links, &stages, &[0.0, 127.0, 127.0]),
+            [(0, 6)]
+        );
     }
 
     #[test]

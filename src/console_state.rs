@@ -18,8 +18,9 @@ use crate::midi_control::ConsoleTargetKind;
 use crate::midi_keyboards::{AssignedInputs, KeyboardInput, MidiSource, PedalInput};
 use crate::organ::{
     CombinationKind, ConsoleElement, Coupler, CouplerKind, Division, Organ, PerspectiveSelection,
-    Tremulant,
+    Tremulant, drop_shared_word,
 };
+use crate::organ_knobs::list_stop_columns;
 use crate::organ_switches::{set_member, turn_on, update_engaged};
 use crate::switch_network::{CONTROL_MAX, Moving, NetworkState};
 
@@ -251,6 +252,9 @@ impl ConsoleSettings {
     }
 }
 
+/// How hard the keys of the web page are pressed.
+const CLIENT_VELOCITY: u8 = 100;
+
 /// State of the console while an organ is loaded.
 #[derive(Debug, Clone, Default)]
 pub struct ConsoleState {
@@ -271,6 +275,10 @@ pub struct ConsoleState {
     pub tone_offsets: Vec<f32>,
     /// 0.0 = closed, 1.0 = open, per enclosure.
     pub enclosure_positions: Vec<f32>,
+    /// The boxes of each manual.
+    boxes: Vec<BTreeSet<usize>>,
+    /// The column of each stop on the console, among those of its manual.
+    columns: Vec<Option<u16>>,
     /// The real pedals assigned to the enclosures.
     pub pedals: Vec<Option<PedalInput>>,
     pub perspective_levels: Vec<f32>,
@@ -284,6 +292,8 @@ pub struct ConsoleState {
     held: Vec<BTreeMap<u8, u8>>,
     /// The same for those that a MIDI file holds, which don't release the others.
     held_by_file: Vec<BTreeMap<u8, u8>>,
+    /// The keys (manual, note) that web clients hold, with the numbers of the clients.
+    held_by_clients: BTreeMap<(usize, u8), BTreeSet<u64>>,
     /// What the router has told the audio engine to sound.
     sounding: BTreeSet<(usize, u8)>,
     /// The keys that the divisions are played with, couplers included, as the
@@ -316,12 +326,19 @@ impl ConsoleState {
     pub fn new(organ: &Organ, settings: &ConsoleSettings) -> Self {
         let mut state = Self {
             enclosure_positions: vec![1.0; organ.enclosures.len()],
+            boxes: organ
+                .manuals
+                .iter()
+                .map(|m| organ.list_all_boxes_of(m))
+                .collect(),
+            columns: list_stop_columns(organ),
             pedals: vec![None; organ.enclosures.len()],
             perspective_levels: vec![1.0; organ.perspectives.len()],
             perspectives_enabled: organ.perspectives.iter().map(|p| p.loaded).collect(),
             manual_channels: vec![None; organ.manuals.len()],
             held: vec![BTreeMap::new(); organ.manuals.len()],
             held_by_file: vec![BTreeMap::new(); organ.manuals.len()],
+            held_by_clients: BTreeMap::new(),
             ..Default::default()
         };
 
@@ -830,12 +847,34 @@ impl ConsoleState {
         keyboards.chain(pedals).collect()
     }
 
-    fn describe_keyboard(&self, manual: usize) -> Option<String> {
+    pub fn describe_keyboard(&self, manual: usize) -> Option<String> {
         let input = self.keyboards.get(manual)?.as_ref()?;
         Some(describe_input(input, self.keyboards.iter().flatten()))
     }
 
-    fn describe_pedal(&self, enclosure: usize) -> Option<String> {
+    fn list_manuals_in(&self, enclosure: usize) -> Vec<usize> {
+        let manuals = self.boxes.iter().enumerate();
+        manuals
+            .filter(|(_, boxes)| boxes.contains(&enclosure))
+            .map(|(manual, _)| manual)
+            .collect()
+    }
+
+    fn label_enclosure(&self, organ: &Organ, index: usize) -> String {
+        let manuals = self.list_manuals_in(index);
+        let is_shared = (0..organ.enclosures.len())
+            .any(|other| other != index && self.list_manuals_in(other) == manuals);
+        if manuals.is_empty() || is_shared {
+            return organ.enclosures[index].name.clone();
+        }
+        let names: Vec<_> = manuals
+            .iter()
+            .map(|&manual| organ.manuals[manual].plain_name())
+            .collect();
+        format!("{}: {}", t!("gui.swell_pedal"), names.join(", "))
+    }
+
+    pub fn describe_pedal(&self, enclosure: usize) -> Option<String> {
         let input = self.pedals.get(enclosure)?.as_ref()?;
         let inputs = self.pedals.iter().flatten().map(|p| &p.keyboard);
         let name = describe_input(&input.keyboard, inputs);
@@ -886,6 +925,24 @@ impl ConsoleState {
         }
     }
 
+    pub fn client_key_down(&mut self, client: u64, manual: usize, note: u8) {
+        if manual < self.held.len() {
+            self.held_by_clients
+                .entry((manual, note))
+                .or_default()
+                .insert(client);
+        }
+    }
+
+    pub fn client_key_up(&mut self, client: u64, manual: usize, note: u8) {
+        if let Some(clients) = self.held_by_clients.get_mut(&(manual, note)) {
+            clients.remove(&client);
+            if clients.is_empty() {
+                self.held_by_clients.remove(&(manual, note));
+            }
+        }
+    }
+
     pub fn release_manual(&mut self, manual: usize) {
         if let Some(keys) = self.held.get_mut(manual) {
             keys.clear();
@@ -896,6 +953,7 @@ impl ConsoleState {
         for keys in self.held.iter_mut().chain(&mut self.held_by_file) {
             keys.clear();
         }
+        self.held_by_clients.clear();
     }
 
     pub fn held_keys(&self, manual: usize) -> impl Iterator<Item = u8> + '_ {
@@ -904,6 +962,8 @@ impl ConsoleState {
 
     fn all_keys(&self, manual: usize) -> BTreeMap<u8, u8> {
         let mut keys = self.held_by_file.get(manual).cloned().unwrap_or_default();
+        let by_clients = self.held_by_clients.range((manual, 0)..=(manual, u8::MAX));
+        keys.extend(by_clients.map(|((_, note), _)| (*note, CLIENT_VELOCITY)));
         keys.extend(self.held.get(manual).into_iter().flatten());
         keys
     }
@@ -1381,6 +1441,12 @@ pub struct ItemView {
     /// In the definition of the organ
     pub id: String,
     pub name: String,
+    /// The name of a stop without that of its division
+    pub short_name: Option<String>,
+    /// The column of a stop on the console, counted from the player outwards
+    pub column: Option<u16>,
+    /// Whether it is a stop that only makes the sound of the keys
+    pub is_key_noise: bool,
     pub active: bool,
     /// The MIDI event(s) bound to this element, for display.
     pub binding: Option<String>,
@@ -1397,7 +1463,12 @@ pub struct TremulantView {
 pub struct ManualView {
     pub index: usize,
     pub name: String,
+    /// The name without a number in front
+    pub short_name: String,
     pub is_pedal: bool,
+    /// The lowest key (MIDI note).
+    pub first_note: u8,
+    pub key_count: u8,
     /// MIDI channel 0-15.
     pub channel: Option<u8>,
     /// The real keyboard assigned to it, which plays it whatever its channel is.
@@ -1415,9 +1486,13 @@ pub struct ManualView {
 pub struct EnclosureView {
     pub index: usize,
     pub name: String,
+    /// Tells which manuals it is for, if it is the only one for them
+    pub label: String,
     pub position: f32,
     /// The real pedal that is assigned to it.
     pub pedal: Option<String>,
+    /// The manuals with stops in it.
+    pub manuals: Vec<usize>,
     /// Whether it is only found on a page of the graphical console.
     pub unlisted: bool,
 }
@@ -1446,6 +1521,8 @@ pub struct ConsoleView {
     pub engaged_switches: Vec<usize>,
     /// Switches apart from the knobs of stops, couplers and tremulants.
     pub switches: Vec<ItemView>,
+    /// The one of these `switches` that turns the wind on, by its `index`.
+    pub blower: Option<usize>,
     pub capture_armed: bool,
     pub needs_reload: bool,
     /// Set while a MIDI-learn request waits for its event.
@@ -1458,6 +1535,9 @@ impl ConsoleState {
             index,
             id: organ.combinations[index].id.clone(),
             name: organ.combinations[index].name.clone(),
+            short_name: None,
+            column: None,
+            is_key_noise: false,
             active: false,
             binding: None,
         };
@@ -1477,6 +1557,9 @@ impl ConsoleState {
                             index: si,
                             id: organ.stops[si].id_str.clone(),
                             name: organ.stops[si].name.clone(),
+                            short_name: Some(organ.stops[si].name_in_division().to_string()),
+                            column: self.columns.get(si).copied().flatten(),
+                            is_key_noise: organ.stops[si].is_key_noise,
                             active: self.is_stop_drawn(organ, si),
                             binding: None,
                         });
@@ -1487,10 +1570,19 @@ impl ConsoleState {
                         }
                     }
                 }
+                let mut labelled: Vec<_> = stops.iter_mut().filter(|s| !s.is_key_noise).collect();
+                let names: Vec<&str> = labelled.iter().map(|s| s.name.as_str()).collect();
+                let short_names = drop_shared_word(&names).unwrap_or_default();
+                for (stop, short_name) in labelled.iter_mut().zip(short_names) {
+                    stop.short_name = Some(short_name);
+                }
                 ManualView {
                     index,
                     name: manual.name.clone(),
+                    short_name: manual.plain_name().to_string(),
                     is_pedal: manual.is_pedal,
+                    first_note: manual.first_midi_note,
+                    key_count: manual.key_count,
                     channel: self.manual_channels.get(index).copied().flatten(),
                     keyboard: self.describe_keyboard(index),
                     stops,
@@ -1503,6 +1595,9 @@ impl ConsoleState {
                             index: i,
                             id: c.id.clone(),
                             name: c.name.clone(),
+                            short_name: Some(organ.coupler_label(c)),
+                            column: None,
+                            is_key_noise: false,
                             active: self.is_coupler_drawn(organ, i),
                             binding: None,
                         })
@@ -1545,12 +1640,15 @@ impl ConsoleState {
                 .map(|(index, e)| EnclosureView {
                     index,
                     name: e.name.clone(),
+                    label: self.label_enclosure(organ, index),
                     position: self.enclosure_positions.get(index).copied().unwrap_or(1.0),
                     pedal: self.describe_pedal(index),
+                    manuals: self.list_manuals_in(index),
                     unlisted: e.is_unlisted,
                 })
                 .collect(),
             engaged_switches: self.engaged_switches.iter().copied().collect(),
+            blower: organ.blower,
             switches: organ
                 .shared_switches
                 .iter()
@@ -1558,6 +1656,9 @@ impl ConsoleState {
                     index,
                     id: organ.switches[index].id.clone(),
                     name: organ.switches[index].name.clone(),
+                    short_name: None,
+                    column: None,
+                    is_key_noise: false,
                     active: {
                         let lamp = organ.switches[index].lamp.unwrap_or(index);
                         self.engaged_switches.contains(&lamp)

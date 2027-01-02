@@ -19,6 +19,10 @@ main:
   list_devices_none: "  Nem található MIDI eszköz."
 
 gui:
+  coupler_melody: "dallam"
+  coupler_bass: "basszus"
+  coupler_unison_off: "Alaphang ki"
+  swell_pedal: "Redőnypedál"
   app_title_fmt: "Rusty Pipes - %{name}"
   
   footer_tip: "Tipp: F1-F12 Betölt, Shift+F1-F12 Ment, 'P' Pánik, E/R Oktáv, +/- Erősítés, [ / ] Polifónia"
@@ -298,6 +302,17 @@ web:
   status_connected: "Csatlakozva"
   status_reconnecting_fmt: "Újracsatlakozás %{secs}s múlva…"
 
+  keyboards_title: "Billentyűzetek"
+  keyboards_hint: "Hozzárendeléshez kattintson egy névre, majd játsszon a valódi billentyűzeten, vagy mozgassa a valódi pedált. Az itteni billentyűk és pedálok is használhatók."
+  keyboards_not_assigned: "Nincs hozzárendelve"
+  manuals: "Manuálok"
+  pedals: "Pedálok"
+  tab_stops_couplers: "Regiszterek és kopulák"
+  stops_assign_hint: "Még nincs hozzárendelt billentyűzet. Rendelje hozzá a sajátjait itt: „%{tab}”, hogy mindegyik a saját regisztereit szólaltassa meg."
+  learn_done: "Megtanulva ✓"
+  learn_waiting: "MIDI eseményre várok…"
+  modal_learn_title: "MIDI tanulás"
+  key_noise_heading: "Billentyűzajok"
   tab_audio: "Hang"
   tab_recording: "Lejátszó és felvétel"
   tab_organs: "Orgonák"

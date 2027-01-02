@@ -9,6 +9,7 @@ use crate::shared::format::file_title;
 use crate::shared::media;
 use crate::shared::theme::Theme;
 use leptos::prelude::*;
+use serde::Deserialize;
 use std::cell::Cell;
 use std::fmt::Display;
 use std::future::Future;
@@ -20,6 +21,16 @@ pub enum Status {
     Connecting,
     Connected,
     Reconnecting,
+}
+
+/// How waiting for a keyboard or pedal has ended.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct ConsoleLearning {
+    /// "manual" or "enclosure".
+    pub target: String,
+    pub index: usize,
+    pub state: LearningState,
+    pub input: Option<String>,
 }
 
 /// What this page lets the server wait for.
@@ -112,6 +123,9 @@ pub struct Store {
     pub combinations: RwSignal<Option<Combinations>>,
     pub tremulants: RwSignal<Option<Vec<Tremulant>>>,
     pub console: RwSignal<Option<Console>>,
+    /// The keys (MIDI notes) that are held on each manual.
+    pub held_keys: RwSignal<Vec<Vec<u8>>>,
+    pub console_learning: RwSignal<Option<ConsoleLearning>>,
     pub panels: RwSignal<Option<Arc<Panels>>>,
     /// Show the console as the organ draws it.
     pub graphical: RwSignal<bool>,
@@ -187,6 +201,8 @@ impl Store {
             combinations: RwSignal::new(None),
             tremulants: RwSignal::new(None),
             console: RwSignal::new(None),
+            held_keys: RwSignal::new(Vec::new()),
+            console_learning: RwSignal::new(None),
             panels: RwSignal::new(None),
             graphical: RwSignal::new(graphical),
             panel_index: RwSignal::new(None),

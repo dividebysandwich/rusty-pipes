@@ -213,6 +213,9 @@ mod tests {
             index,
             id: format!("id {index}"),
             name: format!("item {index}"),
+            short_name: None,
+            column: None,
+            is_key_noise: false,
             active,
             binding: None,
         }
@@ -224,6 +227,10 @@ mod tests {
             manuals: vec![Manual {
                 index: 0,
                 name: "Great".to_string(),
+                short_name: "Great".to_string(),
+                is_pedal: false,
+                first_note: 36,
+                key_count: 61,
                 channel: Some(0),
                 keyboard: None,
                 stops: vec![item(1, true), item(2, false)],
