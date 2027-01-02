@@ -1027,6 +1027,7 @@ fn main() -> Result<()> {
         println!("{}", t!("main.shutting_down"));
     }
     config::finish_saving_settings();
+    audio_recorder::finish_writing();
     log::info!("Shutting down...");
     Ok(())
 }

@@ -5,8 +5,9 @@ use std::io::{BufWriter, Write};
 use std::num::{NonZeroU8, NonZeroU32};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Condvar, Mutex, mpsc};
 use std::thread;
+use std::time::Duration;
 use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
 
 use crate::recordings::{RecordingFormat, UnfinishedRecording, create_recording_file};
@@ -18,6 +19,35 @@ const FLAC_BITS: u32 = 24;
 const FLAC_PADDING: u32 = 64 * 1024;
 /// From -0.2 to 1.0. About 190 kbit/s, where hardly anyone hears a difference.
 const OGG_QUALITY: f32 = 0.6;
+
+/// How many recordings are still being written
+static WRITERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+struct Writer;
+
+impl Writer {
+    fn new() -> Self {
+        *WRITERS.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        Self
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        *WRITERS.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        WRITERS.1.notify_all();
+    }
+}
+
+/// To be called before the program ends, when nothing records any more, or the last
+/// recording could be left incomplete.
+pub fn finish_writing() {
+    let count = WRITERS.0.lock().unwrap_or_else(|e| e.into_inner());
+    let waited = WRITERS.1.wait_timeout_while(count, Duration::from_secs(10), |count| *count > 0);
+    if waited.is_ok_and(|(_, timeout)| timeout.timed_out()) {
+        log::warn!("The last recording may be incomplete");
+    }
+}
 
 /// Records until it is dropped.
 pub struct AudioRecorder {
@@ -45,8 +75,10 @@ impl AudioRecorder {
         report: impl FnOnce(Result<Option<PathBuf>>) + Send + 'static,
     ) -> Self {
         let (sender, buffers) = mpsc::channel();
+        let writer = Writer::new();
         // This is called on the audio thread, which must never wait for the disk
         thread::spawn(move || {
+            let _writer = writer;
             let write = || write_recording(create_file()?, sample_rate, format, buffers);
             let result = catch_unwind(AssertUnwindSafe(write));
             let result = result.unwrap_or_else(|_| Err(anyhow!("The writer has crashed")));
