@@ -116,7 +116,7 @@ pub fn MappingDialog(name: String) -> impl IntoView {
         }
     };
     view! {
-        <Modal title=tf("midi_modal_title_fmt", &[("name", &name)]) wide=true on_close=close()>
+        <Modal title=tf("midi_modal_title_fmt", &[("name", &name)]) width="max-w-140" on_close=close()>
             <div class="flex flex-wrap items-center gap-3">
                 {mode("Simple", t("midi_modal_mode_simple"))} {mode("Complex", t("midi_modal_mode_complex"))}
             </div>

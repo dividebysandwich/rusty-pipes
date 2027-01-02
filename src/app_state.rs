@@ -1,7 +1,7 @@
 use crate::{
     app::{AppMessage, TuiMessage, WsMessage},
     combinations::{
-        CombinationButton, CombinationItem, Combinations, CombinationsView, FUNCTION_KEY_COUNT,
+        CombinationButton, CombinationItem, Combinations, CombinationsView, DivisionalsView, FUNCTION_KEY_COUNT, MAX_BUTTONS,
         MAX_NUMBER, SavedCombination, TypedNumber,
     },
     config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings_later},
@@ -113,6 +113,9 @@ pub struct AppState {
     pub current_combination: Option<u16>,
     /// The registration when that happened, to notice changes
     called_registration: Option<SavedCombination>,
+    /// The divisional of each manual (by its ID) that was called or saved last, and how the manual
+    /// was then.
+    pub current_divisionals: HashMap<String, (u8, SavedCombination)>,
     typed_number: TypedNumber,
     pub gain: f32,
     pub polyphony: usize,
@@ -140,9 +143,11 @@ pub struct AppState {
     // Stores the last raw midi event received and when, used by the Learn UI
     pub last_midi_event_received: Option<(MidiEventSpec, Instant)>,
     pub midi_file_path: Option<PathBuf>,
-    midi_file_channels: Vec<FileChannel>,
+    pub midi_file_channels: Vec<FileChannel>,
+    /// Whether the channels of the file are those of the manuals.
+    pub is_midi_file_recording: bool,
     /// The manuals chosen or suggested for the channels of the MIDI file.
-    midi_file_manuals: FileManuals,
+    pub midi_file_manuals: FileManuals,
     held_file_keys: HeldFileKeys,
     /// Changes with each start, stop and jump, to tell apart what the player has sent before.
     midi_playback: u32,
@@ -238,6 +243,11 @@ impl AppState {
         let combinations_tx = json_file::start_writer(Combinations::get_file_path(organ_id));
         let midi_control_map_tx =
             json_file::start_writer(MidiControlMap::get_file_path(organ_id));
+        let added_manuals = &console_settings.layout.added_manuals;
+        let organ = match added_manuals.is_empty() {
+            true => organ,
+            false => Arc::new(organ.with_added_manuals(added_manuals)),
+        };
         let console = ConsoleState::new(&organ, &console_settings);
         let keyboard_manual = organ.manuals.iter().position(|m| !m.is_pedal).unwrap_or(0);
         let mut midi_log = VecDeque::with_capacity(MIDI_LOG_CAPACITY);
@@ -259,6 +269,7 @@ impl AppState {
             midi_control_map_tx,
             current_combination: None,
             called_registration: None,
+            current_divisionals: HashMap::new(),
             typed_number: TypedNumber::default(),
             gain,
             polyphony,
@@ -285,6 +296,7 @@ impl AppState {
             console_is_moving: Arc::new(AtomicBool::new(false)),
             midi_file_path: None,
             midi_file_channels: Vec::new(),
+            is_midi_file_recording: false,
             midi_file_manuals: FileManuals::new(),
             held_file_keys: HeldFileKeys::default(),
             midi_playback: 0,
@@ -487,6 +499,7 @@ impl AppState {
             }
         }
         self.midi_file_channels = info.channels;
+        self.is_midi_file_recording = info.is_recording;
         self.midi_total_time_secs = info.duration_secs;
         self.midi_file_path = Some(path);
         self.ws_broadcast(WsMessage::MidiFileChanged);
@@ -618,7 +631,7 @@ impl AppState {
     }
 
     /// Releases the keys that the MIDI file holds, on one of its channels or all.
-    fn release_file_keys(&mut self, channel: Option<u8>, audio_tx: &Sender<AppMessage>) {
+    pub fn release_file_keys(&mut self, channel: Option<u8>, audio_tx: &Sender<AppMessage>) {
         for (channel, note) in self.held_file_keys.list(channel) {
             self.release_key(note, &MidiSource::from(channel), audio_tx);
         }
@@ -800,7 +813,7 @@ impl AppState {
     // --- Console ---
 
     /// Tells the audio engine what the console wants to sound right now.
-    fn sync_console(&mut self, audio_tx: &Sender<AppMessage>) {
+    pub fn sync_console(&mut self, audio_tx: &Sender<AppMessage>) {
         for change in self.console.sync(&self.organ) {
             let msg = if change.on {
                 AppMessage::NoteOn(change.note, change.velocity, change.stop_index)
@@ -1080,7 +1093,7 @@ impl AppState {
         self.sync_console(audio_tx);
     }
 
-    fn cancel_console_learn(&mut self) {
+    pub fn cancel_console_learn(&mut self) {
         if let Some(learn) = self.console_learn.take() {
             self.announce_console_learn(learn, LearningState::Cancelled, None);
         }
@@ -1279,7 +1292,7 @@ impl AppState {
     }
 
     /// Has to be called after every change of the keyboards, pedals or channels of the manuals.
-    fn update_assigned_inputs(&self) {
+    pub fn update_assigned_inputs(&self) {
         let mut inputs = self.console.list_assigned_inputs();
         let learn = self.console_learn.as_ref();
         inputs.learns_pedal_until = learn
@@ -1596,11 +1609,9 @@ impl AppState {
             if own.len() < 2 {
                 return own.first().copied();
             }
-            let all: Vec<_> = organ
-                .manuals
-                .iter()
-                .map(|m| organ.list_boxes_of(m))
-                .collect();
+            // An added one only borrows its stops
+            let manuals = organ.manuals.iter().filter(|m| !m.is_added);
+            let all: Vec<_> = manuals.map(|m| organ.list_boxes_of(m)).collect();
             let shared_by = |index: &usize| all.iter().filter(|e| e.contains(index)).count();
             own.iter().copied().min_by_key(shared_by)
         };
@@ -1643,7 +1654,7 @@ impl AppState {
     }
 
     /// Saves the console settings of this organ in the background.
-    fn save_console_settings(&self) {
+    pub fn save_console_settings(&self) {
         let Some(path) = self.console_settings_path.clone() else {
             return;
         };
@@ -2105,11 +2116,76 @@ impl AppState {
                     name: combination.name.clone(),
                 })
                 .collect(),
+            general_count: self.combinations.general_count,
+            divisionals: (0..self.organ.manuals.len())
+                .map(|manual| self.divisionals_view(manual))
+                .collect(),
         }
     }
 
-    /// Has to be called after every change of the numbered combinations.
-    fn combinations_changed(&mut self) {
+    fn divisionals_view(&self, manual: usize) -> DivisionalsView {
+        let id = &self.organ.manuals[manual].id;
+        let current = self.current_divisionals.get(id);
+        let saved = self.combinations.divisionals.get(id);
+        let counts = &self.combinations.divisional_counts;
+        DivisionalsView {
+            manual: id.clone(),
+            count: counts.get(id).copied().unwrap_or_default(),
+            saved: saved
+                .into_iter()
+                .flat_map(|all| all.keys().copied())
+                .collect(),
+            current: current.map(|(number, _)| *number),
+            is_changed: current.is_some_and(|(_, called)| *called != self.capture_manual(manual)),
+        }
+    }
+
+    /// Calls a combination of one manual, or saves it after "Set".
+    fn press_divisional(
+        &mut self,
+        id: String,
+        number: u8,
+        is_setting: bool,
+        audio_tx: &Sender<AppMessage>,
+    ) -> Result<()> {
+        let manual = self.organ.manuals.iter().position(|m| m.id == id);
+        let manual = manual.context("the organ has no such manual")?;
+        ensure!(
+            (1..=MAX_BUTTONS).contains(&number),
+            "there is no such button"
+        );
+        if is_setting {
+            let combination = self.capture_manual(manual);
+            let divisionals = self.combinations.divisionals.entry(id.clone());
+            divisionals.or_default().insert(number, combination);
+            self.combinations_changed();
+        } else {
+            let saved = self.combinations.divisionals.get(&id);
+            let saved = saved.and_then(|all| all.get(&number)?.console.clone());
+            let Some(saved) = saved else {
+                return Ok(());
+            };
+            let elements = saved.list_divisional_elements(&self.organ, manual);
+            self.recall(elements, audio_tx);
+        }
+        let current = (number, self.capture_manual(manual));
+        self.current_divisionals.insert(id, current);
+        Ok(())
+    }
+
+    fn capture_manual(&self, manual: usize) -> SavedCombination {
+        let tremulants = &self.active_tremulants;
+        let registration = self
+            .console
+            .divisional_registration(&self.organ, manual, tremulants);
+        SavedCombination {
+            console: Some(registration),
+            ..Default::default()
+        }
+    }
+
+    /// Has to be called after every change of the combinations.
+    pub fn combinations_changed(&mut self) {
         let _ = self.combinations_tx.send(self.combinations.clone());
         self.refresh_lcds();
         self.ws_broadcast(WsMessage::CombinationsChanged);
@@ -2193,6 +2269,7 @@ impl AppState {
             }
         }
         self.set_current_combination(Some(number));
+        self.current_divisionals.clear();
         let label = format!("{:03} {}", number, combination.name);
         self.last_recalled_preset_name = label.trim_end().to_string();
         self.add_midi_log(format!("Combination {}", self.last_recalled_preset_name));
@@ -2287,6 +2364,9 @@ impl AppState {
                 self.console.capture_armed = was_setting;
             }
             Number { number } => self.press_number(number, was_setting, audio_tx)?,
+            Divisional { manual, number } => {
+                self.press_divisional(manual, number, was_setting, audio_tx)?
+            }
             Next if was_setting => {
                 let free = self.combinations.find_free(current);
                 self.save_combination(free.context("no free number is left")?, None);
@@ -2305,6 +2385,7 @@ impl AppState {
             Cancel => {
                 self.cancel_console(audio_tx);
                 self.set_current_combination(None);
+                self.current_divisionals.clear();
             }
         }
         Ok(())
@@ -2474,6 +2555,172 @@ mod tests {
         assert!(!keys.has_changed().unwrap());
         state.panic(&tx);
         assert!(keys.borrow_and_update().iter().all(BTreeSet::is_empty));
+    }
+
+    #[test]
+    fn an_added_manual_draws_its_stops_on_its_own() {
+        let (_d, mut state, rx, tx) = console_setup();
+        let stop = |index| ConsoleAction::ToggleStop { index };
+        // The player wants no channel to play the first one
+        state.console.manual_channels[0] = None;
+        let id = state.add_manual("Solo".into(), &tx);
+        let index = 2;
+        assert_eq!(state.organ.manuals[index].id, id);
+        assert_eq!(state.console.manual_channels[0], None);
+        assert!(state.console.manual_channels[index].is_some());
+        let name = Some("No".to_string());
+        assert!(state.change_manual("0", name, None, &tx).is_err());
+        let unknown = Some([7].into());
+        assert!(state.change_manual(&id, None, unknown, &tx).is_err());
+        let picked = Some([0, 1].into());
+        state.change_manual(&id, None, picked, &tx).unwrap();
+        let view = state.console_view();
+        assert_eq!(view.manuals[2].picked_stops, [0, 1]);
+        let knobs: Vec<usize> = view.manuals[2].stops.iter().map(|s| s.index).collect();
+        assert_eq!(knobs, [2, 3]);
+        drain(&rx);
+
+        state.console_action(stop(knobs[0]), &tx);
+        state.play_manual_key(0, 60, 100, &tx);
+        assert!(drain(&rx).is_empty());
+        state.play_manual_key(index, 60, 100, &tx);
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+        // The same pipe isn't started again, and sounds as long as either manual holds it
+        state.console_action(stop(0), &tx);
+        state.play_manual_key(index, 60, 0, &tx);
+        assert!(drain(&rx).is_empty());
+        state.play_manual_key(0, 60, 0, &tx);
+        assert_eq!(drain(&rx), ["off 60 Stop A"]);
+
+        // Both are found again after a restart
+        let mut saved = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut saved);
+        let json = serde_json::to_string(&saved).unwrap();
+        let saved: ConsoleSettings = serde_json::from_str(&json).unwrap();
+        let organ = state.organ.with_added_manuals(&[]);
+        assert_eq!((organ.manuals.len(), organ.stops.len()), (2, 2));
+        let organ = organ.with_added_manuals(&saved.layout.added_manuals);
+        let channels = state.console.manual_channels.clone();
+        let console = ConsoleState::new(&organ, &saved);
+        assert_eq!(console.engaged_stops, [0, 2].into());
+        assert_eq!(console.manual_channels, channels);
+    }
+
+    #[test]
+    fn removing_a_manual_moves_the_others_up() {
+        let (_d, mut state, rx, tx) = console_setup();
+        for (stop, name) in ["A", "B"].into_iter().enumerate() {
+            let id = state.add_manual(name.into(), &tx);
+            let stops = Some([stop].into());
+            state.change_manual(&id, None, stops, &tx).unwrap();
+        }
+        let of_b = state.console_view().manuals[3].stops[0].index;
+        state.console_action(
+            ConsoleAction::SetStop {
+                index: of_b,
+                on: true,
+            },
+            &tx,
+        );
+        let divisional = |manual: &str| CombinationButton::Divisional {
+            manual: manual.into(),
+            number: 1,
+        };
+        for manual in ["added1", "added2"] {
+            state.press_button(CombinationButton::Set, &tx).unwrap();
+            state.press_button(divisional(manual), &tx).unwrap();
+        }
+        state.set_divisional_count("added1", 4).unwrap();
+        let order = ["added2", "1", "added1", "0"].map(String::from);
+        state.set_manual_order(order.into()).unwrap();
+        // The player has sent a channel of a file to the first one, and silenced another
+        state.midi_file_manuals = [(0, Some(2)), (1, Some(3)), (2, None)].into();
+        state.is_midi_file_recording = true;
+        state.play_manual_key(3, 60, 100, &tx);
+        drain(&rx);
+
+        state.remove_manual("added1", &tx).unwrap();
+        // Another page may still show it
+        assert!(state.remove_manual("added1", &tx).is_err());
+        assert!(state.remove_manual("1", &tx).is_err());
+        assert_eq!(state.midi_file_manuals, [(1, Some(2)), (2, None)].into());
+        // No key hangs, and the stop is still drawn
+        assert_eq!(drain(&rx), ["off 60 Stop B"]);
+        let view = state.console_view();
+        assert_eq!(view.manuals.len(), 3);
+        assert!(view.manuals[2].name == "B" && view.manuals[2].stops[0].active);
+        assert_eq!(view.manual_order, [2, 1, 0]);
+        assert!(state.press_button(divisional("added1"), &tx).is_err());
+        assert_eq!(state.combinations.divisionals.len(), 1);
+        assert!(state.combinations.divisional_counts.is_empty());
+        state.play_manual_key(2, 60, 100, &tx);
+        assert_eq!(drain(&rx), ["on 60 Stop B"]);
+        // What was saved for the first one must not come back with a new one
+        state.add_manual("C".into(), &tx);
+        assert_eq!(state.organ.manuals[3].id, "added3");
+
+        // In a file from elsewhere the channel goes to the manual that suits it
+        state.is_midi_file_recording = false;
+        state.midi_file_channels = vec![FileChannel {
+            channel: 0,
+            ..Default::default()
+        }];
+        state.midi_file_manuals = [(0, Some(3)), (2, None)].into();
+        state.remove_manual("added3", &tx).unwrap();
+        let usual = suggest_file_manuals(&state.organ, &state.midi_file_channels);
+        assert!(usual[&0].is_some());
+        assert_eq!(state.midi_file_manuals, [(0, usual[&0]), (2, None)].into());
+    }
+
+    #[test]
+    fn a_divisional_leaves_the_other_manuals_alone() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        let divisional = CombinationButton::Divisional {
+            manual: "0".into(),
+            number: 2,
+        };
+        let set = |index, on| ConsoleAction::SetStop { index, on };
+        state.console_action(set(0, true), &tx);
+        state.console_action(set(1, true), &tx);
+        state.press_button(CombinationButton::Set, &tx).unwrap();
+        state.press_button(divisional.clone(), &tx).unwrap();
+        assert!(!state.console.capture_armed);
+        state.console_action(set(0, false), &tx);
+        state.console_action(set(1, false), &tx);
+        let great = |state: &AppState| state.combinations_view().divisionals[0].clone();
+        let view = great(&state);
+        assert!(view.saved == [2] && view.current == Some(2) && view.is_changed);
+        state.press_button(divisional, &tx).unwrap();
+        assert_eq!(state.console.engaged_stops, [0].into());
+        assert!(!great(&state).is_changed);
+        // Everything off
+        state.press_button(CombinationButton::Cancel, &tx).unwrap();
+        assert_eq!(great(&state).current, None);
+    }
+
+    #[test]
+    fn manuals_and_pedals_are_placed_by_the_player() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        state.add_manual("Solo".into(), &tx);
+        let solo = 2;
+        let order = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        state
+            .set_manual_order(order(&["added1", "0", "1"]))
+            .unwrap();
+        // The last one may have been removed on another page
+        for wrong in [&["0"][..], &["0", "0", "1"], &["0", "1", "added9"]] {
+            assert!(state.set_manual_order(order(wrong)).is_err());
+        }
+        assert_eq!(state.console_view().manual_order, [solo, 0, 1]);
+        // New ones are on top
+        state.add_manual("Echo".into(), &tx);
+        assert_eq!(state.console_view().manual_order, [solo, 0, 1, 3]);
+        state.set_manual_order(Vec::new()).unwrap();
+        assert_eq!(state.console_view().manual_order, [0, 1, 2, 3]);
+        assert!(state.set_pedal_order(order(&["none"])).is_err());
+        let pedal = state.organ.enclosures[0].id.clone();
+        state.set_pedal_order(vec![pedal]).unwrap();
+        assert!(state.console.layout.pedal_order.is_empty());
     }
 
     #[test]
@@ -3284,20 +3531,20 @@ mod tests {
         let is_on = |state: &AppState| state.console.engaged_stops.contains(&1);
         let press = |state: &mut AppState, buttons: &[CombinationButton]| {
             for button in buttons {
-                state.press_button(*button, &tx).unwrap();
+                state.press_button(button.clone(), &tx).unwrap();
             }
         };
         use CombinationButton::*;
-        let digits = [0, 2, 3].map(|digit| Digit { digit });
+        let digit = |digit| Digit { digit };
 
         turn_on(&mut state, true);
         press(
             &mut state,
-            &[Set, digits[0], digits[0], Backspace, digits[1]],
+            &[Set, digit(0), digit(0), Backspace, digit(2)],
         );
         let view = state.combinations_view();
         assert!(view.is_setting && view.typed == "02");
-        press(&mut state, &[digits[2]]);
+        press(&mut state, &[digit(3)]);
         let view = state.combinations_view();
         assert!(!view.is_setting && view.typed.is_empty());
         assert_eq!(view.current, Some(23));
@@ -3307,7 +3554,7 @@ mod tests {
         assert!(is_on(&state) && !state.console.capture_armed);
         press(&mut state, &[Cancel]);
         assert!(!is_on(&state) && state.current_combination.is_none());
-        press(&mut state, &digits);
+        press(&mut state, &[0, 2, 3].map(digit));
         assert!(is_on(&state) && !state.combinations_view().is_changed);
         turn_on(&mut state, false);
         assert!(state.combinations_view().is_changed);

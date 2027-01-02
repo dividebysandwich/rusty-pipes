@@ -12,6 +12,7 @@
     --container-md: 28rem;
     --container-lg: 32rem;
     --container-2xl: 42rem;
+    --container-3xl: 48rem;
     --container-5xl: 64rem;
     --container-7xl: 80rem;
     --text-xs: 0.75rem;
@@ -303,6 +304,9 @@
   .mt-4 {
     margin-top: calc(var(--spacing) * 4);
   }
+  .-mr-3 {
+    margin-right: calc(var(--spacing) * -3);
+  }
   .mr-1\.5 {
     margin-right: calc(var(--spacing) * 1.5);
   }
@@ -406,6 +410,9 @@
   .max-h-full {
     max-height: 100%;
   }
+  .min-h-0 {
+    min-height: 0px;
+  }
   .min-h-8 {
     min-height: calc(var(--spacing) * 8);
   }
@@ -433,6 +440,9 @@
   .w-44 {
     width: calc(var(--spacing) * 44);
   }
+  .w-60 {
+    width: calc(var(--spacing) * 60);
+  }
   .w-64 {
     width: calc(var(--spacing) * 64);
   }
@@ -445,11 +455,17 @@
   .max-w-2xl {
     max-width: var(--container-2xl);
   }
+  .max-w-3xl {
+    max-width: var(--container-3xl);
+  }
   .max-w-5xl {
     max-width: var(--container-5xl);
   }
   .max-w-7xl {
     max-width: var(--container-7xl);
+  }
+  .max-w-32 {
+    max-width: calc(var(--spacing) * 32);
   }
   .max-w-105 {
     max-width: calc(var(--spacing) * 105);
@@ -475,8 +491,14 @@
   .min-w-0 {
     min-width: 0px;
   }
+  .min-w-11 {
+    min-width: calc(var(--spacing) * 11);
+  }
   .min-w-14 {
     min-width: calc(var(--spacing) * 14);
+  }
+  .min-w-40 {
+    min-width: calc(var(--spacing) * 40);
   }
   .min-w-44 {
     min-width: calc(var(--spacing) * 44);
@@ -511,6 +533,9 @@
   }
   .animate-rise {
     animation: var(--animate-rise);
+  }
+  .cursor-grab {
+    cursor: grab;
   }
   .cursor-ns-resize {
     cursor: ns-resize;
@@ -585,6 +610,9 @@
   .gap-4 {
     gap: calc(var(--spacing) * 4);
   }
+  .gap-x-1 {
+    column-gap: var(--spacing);
+  }
   .gap-x-3 {
     column-gap: calc(var(--spacing) * 3);
   }
@@ -609,6 +637,9 @@
   }
   .self-start {
     align-self: flex-start;
+  }
+  .justify-self-start {
+    justify-self: flex-start;
   }
   .truncate {
     overflow: hidden;
@@ -663,6 +694,10 @@
   .border-l-4 {
     border-left-style: var(--tw-border-style);
     border-left-width: 4px;
+  }
+  .border-dashed {
+    --tw-border-style: dashed;
+    border-style: dashed;
   }
   .border-destructive {
     border-color: var(--destructive);
@@ -751,6 +786,9 @@
   .px-0\.5 {
     padding-inline: calc(var(--spacing) * 0.5);
   }
+  .px-2 {
+    padding-inline: calc(var(--spacing) * 2);
+  }
   .px-2\.5 {
     padding-inline: calc(var(--spacing) * 2.5);
   }
@@ -781,6 +819,9 @@
   .py-3 {
     padding-block: calc(var(--spacing) * 3);
   }
+  .pt-1 {
+    padding-top: var(--spacing);
+  }
   .pt-2 {
     padding-top: calc(var(--spacing) * 2);
   }
@@ -796,8 +837,8 @@
   .pr-2 {
     padding-right: calc(var(--spacing) * 2);
   }
-  .pr-9 {
-    padding-right: calc(var(--spacing) * 9);
+  .pr-3 {
+    padding-right: calc(var(--spacing) * 3);
   }
   .pb-1\.5 {
     padding-bottom: calc(var(--spacing) * 1.5);
@@ -1088,6 +1129,9 @@
     --tw-scale-z: 98%;
     scale: var(--tw-scale-x) var(--tw-scale-y);
   }
+  .active\:cursor-grabbing:active {
+    cursor: grabbing;
+  }
   .active\:bg-destructive:active {
     background-color: var(--destructive);
   }
@@ -1199,6 +1243,20 @@
   .aria-selected\:text-linking-foreground[aria-selected="true"] {
     color: var(--linking-foreground);
   }
+  .data-dragged\:z-10[data-dragged] {
+    z-index: 10;
+  }
+  .data-dragged\:bg-card[data-dragged] {
+    background-color: var(--card);
+  }
+  .data-dragged\:shadow-xl[data-dragged] {
+    --tw-shadow: 0 20px 25px -5px var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 8px 10px -6px var(--tw-shadow-color, rgb(0 0 0 / 0.1));
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+  .data-dragged\:ring-1[data-dragged] {
+    --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
   .data-on\:bg-\[\#e69628\][data-on] {
     background-color: #e69628;
   }
@@ -1235,6 +1293,9 @@
     }
     .sm\:grid-cols-2 {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .sm\:grid-cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .sm\:grid-cols-\[repeat\(auto-fill\,minmax\(170px\,1fr\)\)\] {
       grid-template-columns: repeat(auto-fill,minmax(170px,1fr));
@@ -1322,6 +1383,7 @@
   --warning: #e0b04a;
   --destructive: #d64b45;
   --destructive-text: #ec8a85;
+  --shared: #a78bfa;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -1343,6 +1405,7 @@
   --warning: #a86a00;
   --destructive: #c0392b;
   --destructive-text: #a93226;
+  --shared: #7c3aed;
   color-scheme: light;
 }
 @layer base {

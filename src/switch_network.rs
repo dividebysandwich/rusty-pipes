@@ -286,7 +286,7 @@ pub struct NetworkState<'a> {
     pub moving: &'a mut Moving,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SwitchNetwork {
     links: Vec<Link>,
     combinations: Vec<NetworkCombination>,
@@ -381,6 +381,26 @@ impl SwitchNetwork {
             .collect();
         driven.sort_unstable();
         driven
+    }
+
+    /// The control and all that are calculated from it.
+    pub fn list_followers(&self, control: usize) -> BTreeSet<usize> {
+        let mut found = BTreeSet::from([control]);
+        let mut waiting = vec![control];
+        while let Some(control) = waiting.pop() {
+            for &link in self.control_links_from.get(&control).into_iter().flatten() {
+                let dest = self.control_links[link].dest;
+                if found.insert(dest) {
+                    waiting.push(dest);
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether the control turns a switch somewhere on its way.
+    pub fn has_stages(&self, control: usize) -> bool {
+        self.stages_of.contains_key(&control)
     }
 
     /// Whether a switch only follows others.

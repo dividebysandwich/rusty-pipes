@@ -9,6 +9,9 @@ const COLORS: [&str; 10] = [
     "#ffc0cb", "#8b4513",
 ];
 
+/// For what belongs to all manuals.
+pub const SHARED_COLOR: &str = "var(--shared)";
+
 pub fn color_of(manual: usize) -> &'static str {
     COLORS.get(manual).copied().unwrap_or("#808898")
 }

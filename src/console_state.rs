@@ -16,8 +16,9 @@ use std::thread;
 
 use crate::midi_control::ConsoleTargetKind;
 use crate::midi_keyboards::{AssignedInputs, KeyboardInput, MidiSource, PedalInput};
+use crate::console_layout::ConsoleLayout;
 use crate::organ::{
-    CombinationKind, ConsoleElement, Coupler, CouplerKind, Division, Organ, PerspectiveSelection,
+    CombinationKind, ConsoleElement, Coupler, CouplerKind, Division, Manual, Organ, PerspectiveSelection,
     Tremulant, drop_shared_word,
 };
 use crate::organ_knobs::list_stop_columns;
@@ -139,8 +140,8 @@ pub struct ConsoleSettings {
     pub graphical: bool,
     /// Show the graphical console in a window of its own.
     pub separate_window: bool,
-    /// Manual id -> MIDI channel (0-15).
-    pub manual_channels: HashMap<String, u8>,
+    /// Manual id -> MIDI channel (0-15), or none if the player doesn't want one.
+    pub manual_channels: HashMap<String, Option<u8>>,
     /// Manual id -> the real keyboard that plays it.
     pub keyboards: HashMap<String, KeyboardInput>,
     /// Enclosure id -> the real pedal that moves it.
@@ -160,6 +161,8 @@ pub struct ConsoleSettings {
     /// Path of a MIDI file -> channel in the file -> id of the manual that plays it, or
     /// nothing for silence. Only what the user has chosen.
     pub midi_files: BTreeMap<String, BTreeMap<u8, Option<String>>>,
+    #[serde(flatten)]
+    pub layout: ConsoleLayout,
 }
 
 /// A registration in terms of ids, which survive reordering in the definition.
@@ -190,6 +193,7 @@ impl Default for ConsoleSettings {
             enclosures: HashMap::new(),
             captured: HashMap::new(),
             midi_files: BTreeMap::new(),
+            layout: ConsoleLayout::default(),
         }
     }
 }
@@ -306,6 +310,8 @@ pub struct ConsoleState {
     unknown_captures: HashMap<String, SavedRegistration>,
     /// See `ConsoleSettings::midi_files`.
     pub midi_files: BTreeMap<String, BTreeMap<u8, Option<String>>>,
+    /// The added manuals are also in the organ, see `Organ::with_added_manuals`.
+    pub layout: ConsoleLayout,
     /// Whether the switches come from the file, not from what followed them.
     pub has_saved_switches: bool,
     pub capture_armed: bool,
@@ -320,17 +326,26 @@ pub struct Registration {
     pub switches: BTreeSet<usize>,
 }
 
+/// The swell boxes of each manual. Those of an added one belong to the others.
+fn list_boxes(organ: &Organ) -> Vec<BTreeSet<usize>> {
+    let boxes_of = |manual: &Manual| match manual.is_added {
+        true => BTreeSet::new(),
+        false => organ.list_all_boxes_of(manual),
+    };
+    organ.manuals.iter().map(boxes_of).collect()
+}
+
+fn find_free_channel(channels: &[Option<u8>]) -> Option<u8> {
+    (0..16).find(|free| !channels.contains(&Some(*free)))
+}
+
 impl ConsoleState {
     /// Initial state for an organ: the definition's defaults overlaid with
     /// what was saved for it.
     pub fn new(organ: &Organ, settings: &ConsoleSettings) -> Self {
         let mut state = Self {
             enclosure_positions: vec![1.0; organ.enclosures.len()],
-            boxes: organ
-                .manuals
-                .iter()
-                .map(|m| organ.list_all_boxes_of(m))
-                .collect(),
+            boxes: list_boxes(organ),
             columns: list_stop_columns(organ),
             pedals: vec![None; organ.enclosures.len()],
             perspective_levels: vec![1.0; organ.perspectives.len()],
@@ -346,19 +361,17 @@ impl ConsoleState {
         // first free channel in manual order.
         let mut used: BTreeSet<u8> = BTreeSet::new();
         for (i, manual) in organ.manuals.iter().enumerate() {
-            let wanted = settings
-                .manual_channels
-                .get(&manual.id)
-                .copied()
-                .or(manual.midi_channel_hint)
+            let saved = settings.manual_channels.get(&manual.id).copied();
+            let wanted = saved
+                .unwrap_or(manual.midi_channel_hint)
                 .filter(|c| *c < 16 && !used.contains(c));
             state.manual_channels[i] = wanted;
             used.extend(wanted);
         }
-        for channel in state.manual_channels.iter_mut().filter(|c| c.is_none()) {
-            if let Some(free) = (0..16u8).find(|c| !used.contains(c)) {
-                *channel = Some(free);
-                used.insert(free);
+        for (i, manual) in organ.manuals.iter().enumerate() {
+            let has_none = settings.manual_channels.get(&manual.id) == Some(&None);
+            if state.manual_channels[i].is_none() && !has_none {
+                state.manual_channels[i] = find_free_channel(&state.manual_channels);
             }
         }
 
@@ -448,6 +461,7 @@ impl ConsoleState {
             state.perspectives_enabled = selection.resolve(&names, 0);
         }
         state.midi_files = settings.midi_files.clone();
+        state.layout = settings.layout.clone();
         for (id, saved) in &settings.captured {
             if let Some(combination) = organ.combinations.iter().find(|c| c.id == *id) {
                 let elements = registration_elements(organ, &combination.kind, saved);
@@ -459,14 +473,51 @@ impl ConsoleState {
         state
     }
 
+    /// Finds everything again after manuals were added to the organ or removed. No key may be
+    /// held then.
+    pub fn move_to(&mut self, old: &Organ, new: &Organ) {
+        let stops = new.stops.iter().enumerate();
+        let stops: HashMap<&str, usize> = stops.map(|(i, s)| (s.id_str.as_str(), i)).collect();
+        let find_stop = |index: &usize| {
+            let stop = old.stops.get(*index)?;
+            stops.get(stop.id_str.as_str()).copied()
+        };
+        self.engaged_stops = self.engaged_stops.iter().filter_map(find_stop).collect();
+        for (id, elements) in &mut self.captured {
+            if let Some(combination) = new.combinations.iter().find(|c| c.id == *id) {
+                let saved = saved_registration(old, elements);
+                *elements = registration_elements(new, &combination.kind, &saved);
+            }
+        }
+        let places: Vec<Option<usize>> = new
+            .manuals
+            .iter()
+            .map(|manual| old.manuals.iter().position(|other| other.id == manual.id))
+            .collect();
+        let channels = places.iter().map(|place| self.manual_channels[(*place)?]);
+        let mut channels: Vec<Option<u8>> = channels.collect();
+        // Only the new ones get a channel: the player may have left the others without one
+        for index in (0..places.len()).filter(|index| places[*index].is_none()) {
+            channels[index] = find_free_channel(&channels);
+        }
+        self.manual_channels = channels;
+        let keyboards = places.iter().map(|place| self.keyboards[(*place)?].clone());
+        self.keyboards = keyboards.collect();
+        self.held = vec![BTreeMap::new(); places.len()];
+        self.held_by_file = self.held.clone();
+        self.boxes = list_boxes(new);
+        self.columns = list_stop_columns(new);
+    }
+
     /// Writes the parts worth keeping into `settings`.
     pub fn store(&self, organ: &Organ, settings: &mut ConsoleSettings) {
         settings.midi_files = self.midi_files.clone();
+        settings.layout = self.layout.clone();
         settings.manual_channels = organ
             .manuals
             .iter()
             .zip(&self.manual_channels)
-            .filter_map(|(m, c)| Some((m.id.clone(), (*c)?)))
+            .map(|(m, c)| (m.id.clone(), *c))
             .collect();
         let keyboards = organ.manuals.iter().zip(&self.keyboards);
         settings.keyboards = keyboards
@@ -1079,6 +1130,17 @@ impl ConsoleState {
             .collect()
     }
 
+    /// What a divisional stores.
+    pub fn divisional_registration(
+        &self,
+        organ: &Organ,
+        manual: usize,
+        tremulants: &BTreeSet<String>,
+    ) -> SavedRegistration {
+        let kind = CombinationKind::Divisional(manual);
+        saved_registration(organ, &self.list_states(organ, &kind, tremulants))
+    }
+
     /// What a numbered combination stores, which is the same as for a general.
     pub fn current_registration(
         &self,
@@ -1110,6 +1172,9 @@ impl ConsoleState {
 struct Router<'a> {
     organ: &'a Organ,
     engaged_stops: &'a BTreeSet<usize>,
+    /// Whether the blower is on. The stops of the organ follow its switch themselves, their
+    /// second knobs don't.
+    has_wind: bool,
     couplers: Vec<&'a Coupler>,
     /// Coupler and note that went on to other couplers already.
     chained: HashSet<(usize, i16)>,
@@ -1127,6 +1192,9 @@ impl<'a> Router<'a> {
         Self {
             organ,
             engaged_stops: &state.engaged_stops,
+            has_wind: organ
+                .blower
+                .is_none_or(|blower| state.engaged_switches.contains(&blower)),
             couplers: engaged.filter_map(|&i| organ.couplers.get(i)).collect(),
             chained: HashSet::new(),
             outermost: BTreeMap::new(),
@@ -1230,9 +1298,17 @@ impl<'a> Router<'a> {
             return;
         };
         for stop in &division.stop_indices {
-            if self.engaged_stops.contains(stop) {
-                self.wanted.entry((*stop, note as u8)).or_insert(velocity);
+            if !self.engaged_stops.contains(stop) {
+                continue;
             }
+            // Only the stops of the organ have pipes
+            let played = match self.organ.stops[*stop].copy_of {
+                Some(_) if !self.has_wind => continue,
+                Some(original) => original,
+                None => *stop,
+            };
+            let key = (played, note as u8);
+            self.wanted.entry(key).or_insert(velocity);
         }
     }
 
@@ -1378,6 +1454,15 @@ impl SavedRegistration {
     pub fn list_general_elements(&self, organ: &Organ) -> Vec<(ConsoleElement, bool)> {
         registration_elements(organ, &CombinationKind::General, self)
     }
+
+    /// What a divisional turns on and off.
+    pub fn list_divisional_elements(
+        &self,
+        organ: &Organ,
+        manual: usize,
+    ) -> Vec<(ConsoleElement, bool)> {
+        registration_elements(organ, &CombinationKind::Divisional(manual), self)
+    }
 }
 
 fn registration_elements(
@@ -1462,10 +1547,16 @@ pub struct TremulantView {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ManualView {
     pub index: usize,
+    /// Stays the same when other manuals are added or removed.
+    pub id: String,
     pub name: String,
     /// The name without a number in front
     pub short_name: String,
     pub is_pedal: bool,
+    /// Whether the player has added it. Then it can be changed and removed.
+    pub is_added: bool,
+    /// The stops of the organ that were picked for an added one.
+    pub picked_stops: Vec<usize>,
     /// The lowest key (MIDI note).
     pub first_note: u8,
     pub key_count: u8,
@@ -1485,6 +1576,7 @@ pub struct ManualView {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct EnclosureView {
     pub index: usize,
+    pub id: String,
     pub name: String,
     /// Tells which manuals it is for, if it is the only one for them
     pub label: String,
@@ -1495,6 +1587,10 @@ pub struct EnclosureView {
     pub manuals: Vec<usize>,
     /// Whether it is only found on a page of the graphical console.
     pub unlisted: bool,
+    /// For a setting of the organ instead of a pedal: the page of the console that it is on.
+    pub settings_page: Option<String>,
+    /// Where such a setting is when the organ is new.
+    pub default_position: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1514,6 +1610,11 @@ pub struct ConsoleView {
     /// False when the organ definition has no usable console information.
     pub available: bool,
     pub manuals: Vec<ManualView>,
+    /// Their indices from the lowest to the highest one, without pedalboards, as the player has
+    /// arranged them.
+    pub manual_order: Vec<usize>,
+    /// The indices of the pedals from left to right.
+    pub pedal_order: Vec<usize>,
     pub generals: Vec<ItemView>,
     pub enclosures: Vec<EnclosureView>,
     pub perspectives: Vec<PerspectiveView>,
@@ -1557,7 +1658,9 @@ impl ConsoleState {
                             index: si,
                             id: organ.stops[si].id_str.clone(),
                             name: organ.stops[si].name.clone(),
-                            short_name: Some(organ.stops[si].name_in_division().to_string()),
+                            // An added manual can have stops of several divisions
+                            short_name: (!manual.is_added)
+                                .then(|| organ.stops[si].name_in_division().to_string()),
                             column: self.columns.get(si).copied().flatten(),
                             is_key_noise: organ.stops[si].is_key_noise,
                             active: self.is_stop_drawn(organ, si),
@@ -1572,15 +1675,19 @@ impl ConsoleState {
                 }
                 let mut labelled: Vec<_> = stops.iter_mut().filter(|s| !s.is_key_noise).collect();
                 let names: Vec<&str> = labelled.iter().map(|s| s.name.as_str()).collect();
-                let short_names = drop_shared_word(&names).unwrap_or_default();
+                let short_names = drop_shared_word(&names).filter(|_| !manual.is_added);
+                let short_names = short_names.unwrap_or_default();
                 for (stop, short_name) in labelled.iter_mut().zip(short_names) {
                     stop.short_name = Some(short_name);
                 }
                 ManualView {
                     index,
+                    id: manual.id.clone(),
                     name: manual.name.clone(),
                     short_name: manual.plain_name().to_string(),
                     is_pedal: manual.is_pedal,
+                    is_added: manual.is_added,
+                    picked_stops: stops.iter().filter_map(|s| organ.stops[s.index].copy_of).collect(),
                     first_note: manual.first_midi_note,
                     key_count: manual.key_count,
                     channel: self.manual_channels.get(index).copied().flatten(),
@@ -1626,6 +1733,8 @@ impl ConsoleState {
         ConsoleView {
             available: organ.has_console(),
             manuals,
+            manual_order: self.layout.list_manuals(organ),
+            pedal_order: self.layout.list_pedals(organ),
             generals: organ
                 .combinations
                 .iter()
@@ -1639,12 +1748,15 @@ impl ConsoleState {
                 .enumerate()
                 .map(|(index, e)| EnclosureView {
                     index,
+                    id: e.id.clone(),
                     name: e.name.clone(),
                     label: self.label_enclosure(organ, index),
                     position: self.enclosure_positions.get(index).copied().unwrap_or(1.0),
                     pedal: self.describe_pedal(index),
                     manuals: self.list_manuals_in(index),
                     unlisted: e.is_unlisted,
+                    settings_page: e.setting.as_ref().map(|s| s.page.clone()),
+                    default_position: e.setting.as_ref().map(|s| s.default_position),
                 })
                 .collect(),
             engaged_switches: self.engaged_switches.iter().copied().collect(),
@@ -1732,6 +1844,7 @@ pub mod tests {
             key_count: 61,
             division_indices: vec![division],
             midi_channel_hint: Some(channel),
+            ..Default::default()
         };
         let division = |id: &str, stops: &[usize]| Division {
             id: id.to_string(),

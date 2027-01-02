@@ -62,6 +62,7 @@ pub fn add_missing_manuals(organ: &mut Organ) {
                 id.to_string()
             },
             is_pedal: name == "Pedal",
+            is_added: false,
             name,
             first_midi_note,
             key_count: last_midi_note - first_midi_note + 1,

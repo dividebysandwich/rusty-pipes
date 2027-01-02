@@ -1,6 +1,7 @@
 use crate::atoms::card::Card;
 use crate::atoms::slider::Slider;
 use crate::molecules::section_head::SectionHead;
+use crate::organisms::organ_settings::OrganSettings;
 use crate::organisms::reverb_card::ReverbCard;
 use crate::shared::api;
 use crate::shared::connection::{Resource, refresh};
@@ -54,6 +55,7 @@ pub fn AudioSection() -> impl IntoView {
                     on_commit=change(|audio, gain| audio.gain = gain, "/audio/gain", "value", "err_gain_fmt")
                 />
             </Card>
+            <OrganSettings />
             <Card title=t("audio_polyphony")>
                 <Slider
                     label=t("audio_polyphony")

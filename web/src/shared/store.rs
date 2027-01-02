@@ -57,12 +57,16 @@ pub enum ActionKind {
     Destructive,
 }
 
+/// What a dialog does in the end. A `Callback` would be gone as soon as the page draws the button
+/// again that has opened the dialog.
+pub type Run<T = ()> = Arc<dyn Fn(T) + Send + Sync>;
+
 /// One choice of an action dialog.
 #[derive(Clone)]
 pub struct Action {
     pub label: String,
     pub kind: ActionKind,
-    pub run: Callback<()>,
+    pub run: Run,
 }
 
 impl Action {
@@ -70,7 +74,7 @@ impl Action {
         Self {
             label,
             kind: ActionKind::Plain,
-            run: Callback::new(move |_| run()),
+            run: Arc::new(move |()| run()),
         }
     }
 
@@ -93,9 +97,24 @@ pub enum Dialog {
     },
     Confirm {
         question: String,
+        details: Option<String>,
         confirm: String,
-        on_confirm: Callback<()>,
+        on_confirm: Run,
     },
+    /// Asks for a name, or for a number if there is a highest one. `on_save` closes the dialog.
+    Name {
+        title: String,
+        description: String,
+        name: String,
+        max_number: Option<u8>,
+        on_save: Run<String>,
+    },
+    Menu {
+        title: String,
+        actions: Vec<Action>,
+    },
+    /// For the added manual with that ID.
+    ChooseStops(String),
     RenameCombination(CombinationItem),
     RenameRecording(Recording),
     /// `extensions` are separated by commas.

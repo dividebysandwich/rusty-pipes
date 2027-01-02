@@ -15,6 +15,10 @@ pub enum Look {
     Stop,
     /// What acts on stops, such as a coupler.
     Coupler,
+    /// A button for a combination in a row of them.
+    Combination,
+    /// The button before them that saves, red while it is on.
+    Set,
     /// A button of the panel for the combinations.
     Key,
     /// The same, red while it is on.
@@ -29,7 +33,10 @@ impl Look {
         const SMALL: &str = "truncate rounded-md bg-secondary px-3 py-2 text-sm";
         const STOP: &str = "truncate rounded-md bg-secondary px-3 py-2.5 text-sm";
         const COUPLER: &str = "rounded-lg bg-secondary px-4 py-2 text-sm";
-        const KEY: &str = "relative flex flex-col items-center justify-center rounded-lg bg-secondary";
+        const COMBINATION: &str = "max-w-32 min-w-11 rounded-lg bg-secondary px-2 py-2 text-sm";
+        const SET: &str = "flex shrink-0 items-center gap-1.5 self-start rounded-lg bg-secondary px-3 py-2 text-sm";
+        const KEY: &str =
+            "relative flex flex-col items-center justify-center rounded-lg bg-secondary";
         // Tinted, with a bar at the left, like the tabs of the desktop window
         const ON: &str = "aria-pressed:border-primary/60 aria-pressed:bg-[color-mix(in_srgb,var(--primary)_28%,var(--secondary))] aria-pressed:text-strong aria-pressed:shadow-[inset_3px_0_0_var(--primary)]";
         const LINKED: &str = "aria-pressed:border-linking/60 aria-pressed:bg-[color-mix(in_srgb,var(--linking)_28%,var(--secondary))] aria-pressed:text-strong aria-pressed:shadow-[inset_3px_0_0_var(--linking)]";
@@ -40,6 +47,8 @@ impl Look {
             Self::SmallCoupler => [FRAME, SMALL, LINKED],
             Self::Stop => [FRAME, STOP, ON],
             Self::Coupler => [FRAME, COUPLER, LINKED],
+            Self::Combination => [FRAME, COMBINATION, ON],
+            Self::Set => [FRAME, SET, RED],
             Self::Key => [FRAME, KEY, ""],
             Self::RedKey => [FRAME, KEY, RED],
             Self::Invisible => ["[-webkit-touch-callout:none]", "", ""],
@@ -63,6 +72,9 @@ struct Press {
 pub fn Tile(
     look: Look,
     #[prop(optional)] class: &'static str,
+    /// Classes that change.
+    #[prop(into, optional)]
+    extra: MaybeProp<String>,
     #[prop(into)] active: Signal<bool>,
     #[prop(into, optional)] title: MaybeProp<String>,
     #[prop(into, optional)] label: MaybeProp<String>,
@@ -94,7 +106,7 @@ pub fn Tile(
         <button
             type="button"
             node_ref=node
-            class=format!("{} {class}", look.classes().join(" "))
+            class=move || format!("{} {class} {}", look.classes().join(" "), extra.get().unwrap_or_default())
             style=style
             title=move || title.get()
             aria-label=move || label.get()

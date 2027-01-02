@@ -1,7 +1,10 @@
+use crate::organisms::added_manuals::ChooseStopsDialog;
 use crate::organisms::confirm_dialog::confirm_dialog;
 use crate::organisms::control_dialog::ControlDialog;
 use crate::organisms::file_browser::FileBrowser;
 use crate::organisms::mapping_dialog::MappingDialog;
+use crate::organisms::menu_dialog::MenuDialog;
+use crate::organisms::name_dialog::NameDialog;
 use crate::organisms::rename_combination_dialog::RenameCombinationDialog;
 use crate::organisms::rename_recording_dialog::RenameRecordingDialog;
 use crate::shared::store::{Dialog, store};
@@ -22,9 +25,22 @@ pub fn Dialogs() -> impl IntoView {
                 .into_any(),
             Dialog::Confirm {
                 question,
+                details,
                 confirm,
                 on_confirm,
-            } => confirm_dialog(question, confirm, on_confirm).into_any(),
+            } => confirm_dialog(question, details, confirm, on_confirm).into_any(),
+            Dialog::Name {
+                title,
+                description,
+                name,
+                max_number,
+                on_save,
+            } => view! {
+                <NameDialog title=title description=description name=name max_number=max_number on_save=on_save />
+            }
+            .into_any(),
+            Dialog::Menu { title, actions } => view! { <MenuDialog title=title actions=actions /> }.into_any(),
+            Dialog::ChooseStops(id) => view! { <ChooseStopsDialog id=id /> }.into_any(),
             Dialog::RenameCombination(combination) => {
                 view! { <RenameCombinationDialog combination=combination /> }.into_any()
             }

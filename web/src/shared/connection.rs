@@ -3,7 +3,8 @@
 
 use crate::shared::api;
 use crate::shared::api::{
-    AudioSettings, Control, LearningState, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations,
+    AudioSettings, Console, Control, LearningState, Mode, ModeAnswer, OrganInfo, RecordingKind,
+    Translations,
 };
 use crate::shared::combinations::is_pressing;
 use crate::shared::store::{ConsoleLearning, Learning, attempt, store, t, tf, toast, toast_error};
@@ -133,6 +134,11 @@ struct Connection {
     epoch: u32,
     /// Resources that are being fetched, and whether they changed again meanwhile.
     fetching: HashMap<Resource, bool>,
+    /// New orders of the manuals or pedals by their address. While one is being saved, the next
+    /// one waits here.
+    unsaved_orders: HashMap<&'static str, Option<Vec<String>>>,
+    /// Counts the new orders.
+    order_count: u32,
 }
 
 thread_local! {
@@ -191,7 +197,14 @@ async fn fetch(resource: Resource) {
             }
         }
         Resource::Console => {
-            if let Ok(console) = api::get("/console").await {
+            let order_count = with(|c| c.order_count);
+            let answer = api::get("/console").await;
+            // An order that was saved meanwhile would jump back. It is fetched afterwards.
+            let is_outdated =
+                with(|c| !c.unsaved_orders.is_empty() || c.order_count != order_count);
+            if let Ok(console) = answer
+                && !is_outdated
+            {
                 put(s.console, Some(console), asked_in);
             }
         }
@@ -356,6 +369,41 @@ pub async fn operate_now(action: Value) -> bool {
     attempt(operate_quietly(action), "console_err_fmt", None)
         .await
         .is_some()
+}
+
+/// Shows a new order of the manuals or pedals at once, and saves it by their IDs, as the indices
+/// may belong to others on the server already. Without any, it brings back the usual one.
+pub fn save_order(
+    path: &'static str,
+    order: Vec<usize>,
+    id_of: fn(&Console, usize) -> Option<String>,
+    field: fn(&mut Console) -> &mut Vec<usize>,
+) {
+    let mut ids = Vec::new();
+    if !order.is_empty() {
+        store().console.update(|console| {
+            if let Some(console) = console {
+                ids = order.iter().filter_map(|i| id_of(console, *i)).collect();
+                *field(console) = order;
+            }
+        });
+    }
+    let is_saving = with(|c| {
+        c.order_count += 1;
+        c.unsaved_orders.insert(path, Some(ids)).is_some()
+    });
+    if is_saving {
+        return;
+    }
+    spawn_local(async move {
+        // One after the other, as the last one counts. Those in between can be left out.
+        while let Some(order) = with(|c| c.unsaved_orders.get_mut(path).and_then(Option::take)) {
+            let request = api::put(path, json!({ "order": order }));
+            attempt(request, "err_save_fmt", None).await;
+        }
+        with(|c| c.unsaved_orders.remove(path));
+        refresh(Resource::Console);
+    });
 }
 
 /// Operates the console, one action after the other.

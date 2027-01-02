@@ -5,7 +5,9 @@ use leptos::{ev, html};
 #[component]
 pub fn Modal(
     #[prop(into)] title: String,
-    #[prop(optional)] wide: bool,
+    /// A class for the largest width.
+    #[prop(default = "max-w-105")]
+    width: &'static str,
     #[prop(optional)] on_close: Option<Callback<()>>,
     children: Children,
 ) -> impl IntoView {
@@ -26,7 +28,6 @@ pub fn Modal(
         });
         on_cleanup(move || listener.remove());
     }
-    let width = if wide { "max-w-140" } else { "max-w-105" };
     view! {
         <div
             class="fixed inset-0 z-200 flex items-center justify-center bg-black/55 p-4"

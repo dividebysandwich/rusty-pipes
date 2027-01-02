@@ -6,6 +6,7 @@ use crate::shared::connection::{Resource, refresh};
 use crate::shared::store::{Dialog, attempt_spawn, open_dialog, store, t, tf, toast};
 use leptos::prelude::*;
 use serde_json::json;
+use std::sync::Arc;
 
 #[component]
 pub fn OrgansSection() -> impl IntoView {
@@ -30,8 +31,9 @@ pub fn OrgansSection() -> impl IntoView {
                         let (name, path) = (name.clone(), path.clone());
                         open_dialog(Dialog::Confirm {
                             question: tf("organ_load_confirm_fmt", &[("name", &name)]),
+                            details: None,
                             confirm: t("preset_action_load"),
-                            on_confirm: Callback::new(move |_| {
+                            on_confirm: Arc::new(move |()| {
                                 let loading = tf("organ_loading_fmt", &[("name", &name)]);
                                 let request = api::post("/organs/load", json!({ "path": path }));
                                 attempt_spawn(request, "err_load_fmt", Some(loading));

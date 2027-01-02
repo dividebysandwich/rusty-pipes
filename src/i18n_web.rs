@@ -139,6 +139,25 @@ pub fn web_translations() -> Value {
     s.insert("console_tab".into(), t!("console.tab").into());
     s.insert("keyboards_title".into(), t!("web.keyboards_title").into());
     s.insert("keyboards_hint".into(), t!("web.keyboards_hint").into());
+    s.insert("divisionals".into(), t!("web.divisionals").into());
+    s.insert("generals_add".into(), t!("web.generals_add").into());
+    s.insert("divisionals_add".into(), t!("web.divisionals_add").into());
+    s.insert("manual_add".into(), t!("web.manual_add").into());
+    s.insert("manual_add_hint".into(), t!("web.manual_add_hint").into());
+    s.insert("manual_edit".into(), t!("web.manual_edit").into());
+    s.insert("manual_remove".into(), t!("web.manual_remove").into());
+    s.insert(
+        "manual_remove_hint".into(),
+        t!("web.manual_remove_hint").into(),
+    );
+    s.insert("stops_choose".into(), t!("web.stops_choose").into());
+    s.insert("manual_move".into(), t!("web.manual_move").into());
+    s.insert(
+        "manual_order_reset".into(),
+        t!("web.manual_order_reset").into(),
+    );
+    s.insert("settings_reset".into(), t!("web.settings_reset").into());
+    s.insert("button_count".into(), t!("web.button_count").into());
     s.insert(
         "keyboards_not_assigned".into(),
         t!("web.keyboards_not_assigned").into(),
@@ -586,6 +605,7 @@ pub fn web_translations() -> Value {
     for (key, src) in [
         ("err_load_fmt", "web.err_load_fmt"),
         ("err_save_fmt", "web.err_save_fmt"),
+        ("manual_name_fmt", "web.manual_name_fmt"),
         ("err_clear_fmt", "web.err_clear_fmt"),
         ("err_recording_fmt", "web.err_recording_fmt"),
         ("err_panic_fmt", "web.err_panic_fmt"),

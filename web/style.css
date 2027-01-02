@@ -23,6 +23,7 @@
   --warning: #e0b04a;
   --destructive: #d64b45;
   --destructive-text: #ec8a85;
+  --shared: #a78bfa;
   color-scheme: dark;
 }
 
@@ -45,6 +46,7 @@
   --warning: #a86a00;
   --destructive: #c0392b;
   --destructive-text: #a93226;
+  --shared: #7c3aed;
   color-scheme: light;
 }
 
@@ -63,6 +65,7 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-linking: var(--linking);
   --color-linking-foreground: var(--linking-foreground);
+  --color-shared: var(--shared);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-destructive: var(--destructive);

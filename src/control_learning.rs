@@ -287,6 +287,11 @@ impl AppState {
                 CombinationButton::Number { .. } => {
                     format!("{}: {}", t!("combinations.title"), button)
                 }
+                CombinationButton::Divisional { manual, number } => {
+                    let found = organ.manuals.iter().find(|m| m.id == *manual);
+                    let name = found.map_or(manual.as_str(), |m| m.plain_name());
+                    format!("{}: {} {}", t!("web.divisionals"), name, number)
+                }
                 _ => button.to_string(),
             },
         }

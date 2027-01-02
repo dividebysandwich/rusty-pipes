@@ -20,7 +20,7 @@ use crate::app_state::{AppState, HeldKeysSender};
 use crate::control_learning::LearningState;
 use crate::midi_control::Control;
 use crate::audio::get_supported_sample_rates;
-use crate::combinations::{CombinationButton, CombinationsView};
+use crate::combinations::{CombinationButton, CombinationsView, DivisionalsView};
 use crate::config::{
     self, ConfigShared, MidiDeviceConfig, MidiMappingMode, OrganProfile,
     load_organ_library,
@@ -315,6 +315,13 @@ macro_rules! require_config {
         get_combinations,
         press_combination_button,
         rename_combination,
+        set_general_count,
+        set_divisional_count,
+        add_manual,
+        change_manual,
+        remove_manual,
+        set_manual_order,
+        set_pedal_order,
         delete_combination,
         get_audio_settings,
         set_gain,
@@ -362,6 +369,12 @@ macro_rules! require_config {
             CombinationsView,
             CombinationButton,
             CombinationNameRequest,
+            DivisionalsView,
+            ButtonCountRequest,
+            AddManualRequest,
+            AddManualResponse,
+            ChangeManualRequest,
+            OrderRequest,
             Control,
             LearnedControlResponse,
             LearnKeyRequest,
@@ -568,6 +581,173 @@ async fn delete_combination(path: web::Path<u16>, data: web::Data<ApiData>) -> i
         return HttpResponse::NotFound().body("No such combination");
     }
     HttpResponse::Ok().json(state.combinations_view())
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ButtonCountRequest {
+    /// Up to 20, or 0 for no buttons.
+    count: u8,
+}
+
+/// Sets how many buttons there are for the combinations from 1 on.
+#[utoipa::path(
+    put, path = "/combinations/generals", tag = "Combinations",
+    request_body = ButtonCountRequest,
+    responses((status = 200, body = CombinationsView))
+)]
+async fn set_general_count(
+    body: web::Json<ButtonCountRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    state.set_general_count(body.count);
+    HttpResponse::Ok().json(state.combinations_view())
+}
+
+/// Sets how many buttons there are for the combinations of one manual.
+#[utoipa::path(
+    put, path = "/combinations/divisionals/{manual}", tag = "Combinations",
+    params(("manual" = String, Path, description = "ID of the manual")),
+    request_body = ButtonCountRequest,
+    responses((status = 200, body = CombinationsView), (status = 404))
+)]
+async fn set_divisional_count(
+    path: web::Path<String>,
+    body: web::Json<ButtonCountRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    match state.set_divisional_count(&path, body.count) {
+        Ok(()) => HttpResponse::Ok().json(state.combinations_view()),
+        Err(e) => HttpResponse::NotFound().body(e.to_string()),
+    }
+}
+
+// --- Manuals and pedals of the player ---
+
+/// The longest name of an added manual.
+const MAX_MANUAL_NAME: usize = 100;
+
+#[derive(Deserialize, ToSchema)]
+pub struct AddManualRequest {
+    name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AddManualResponse {
+    /// Of the new manual
+    id: String,
+}
+
+/// What is missing stays as it is.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeManualRequest {
+    name: Option<String>,
+    /// Indices of stops of the organ that can be drawn on the manual.
+    stops: Option<BTreeSet<usize>>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct OrderRequest {
+    /// Every ID once, or none for the order of the organ.
+    order: Vec<String>,
+}
+
+fn is_manual_name(name: &str) -> bool {
+    (1..=MAX_MANUAL_NAME).contains(&name.chars().count())
+}
+
+/// Adds a manual to the organ. It has no stops of its own, but can play those of the others.
+#[utoipa::path(
+    post, path = "/console/manuals", tag = "Console",
+    request_body = AddManualRequest,
+    responses((status = 200, body = AddManualResponse), (status = 400))
+)]
+async fn add_manual(body: web::Json<AddManualRequest>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let name = body.name.trim().to_string();
+    if !is_manual_name(&name) {
+        return HttpResponse::BadRequest().body("The manual needs a name");
+    }
+    let id = play
+        .app_state
+        .lock()
+        .unwrap()
+        .add_manual(name, &play.audio_tx);
+    HttpResponse::Ok().json(AddManualResponse { id })
+}
+
+/// Renames an added manual or chooses the stops that it plays.
+#[utoipa::path(
+    patch, path = "/console/manuals/{id}", tag = "Console",
+    params(("id" = String, Path, description = "ID of the added manual")),
+    request_body = ChangeManualRequest,
+    responses((status = 200), (status = 400))
+)]
+async fn change_manual(
+    path: web::Path<String>,
+    body: web::Json<ChangeManualRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let ChangeManualRequest { name, stops } = body.into_inner();
+    let name = name.map(|name| name.trim().to_string());
+    if name.as_ref().is_some_and(|name| !is_manual_name(name)) {
+        return HttpResponse::BadRequest().body("The manual needs a name");
+    }
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.change_manual(&path, name, stops, &play.audio_tx))
+}
+
+/// Removes an added manual with its combinations and the keyboard assigned to it.
+#[utoipa::path(
+    delete, path = "/console/manuals/{id}", tag = "Console",
+    params(("id" = String, Path, description = "ID of the added manual")),
+    responses((status = 200), (status = 400))
+)]
+async fn remove_manual(path: web::Path<String>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.remove_manual(&path, &play.audio_tx))
+}
+
+/// Places the manuals on the page, from the lowest to the highest one. Pedalboards have no place.
+#[utoipa::path(
+    put, path = "/console/manuals/order", tag = "Console",
+    request_body = OrderRequest,
+    responses((status = 200), (status = 400))
+)]
+async fn set_manual_order(
+    body: web::Json<OrderRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.set_manual_order(body.into_inner().order))
+}
+
+/// Places the swell pedals on the page, from left to right.
+#[utoipa::path(
+    put, path = "/console/pedals/order", tag = "Console",
+    request_body = OrderRequest,
+    responses((status = 200), (status = 400))
+)]
+async fn set_pedal_order(
+    body: web::Json<OrderRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.set_pedal_order(body.into_inner().order))
+}
+
+fn to_response(result: anyhow::Result<()>) -> HttpResponse {
+    match result {
+        Ok(()) => HttpResponse::Ok().json(serde_json::json!({"status": "success"})),
+        Err(e) => HttpResponse::BadRequest().body(e.to_string()),
+    }
 }
 
 // --- Audio & Config Handlers ---
@@ -2412,6 +2592,11 @@ pub fn start_api_server(
                     "/combinations/press",
                     web::post().to(press_combination_button),
                 )
+                .route("/combinations/generals", web::put().to(set_general_count))
+                .route(
+                    "/combinations/divisionals/{manual}",
+                    web::put().to(set_divisional_count),
+                )
                 .route("/combinations/{number}", web::put().to(rename_combination))
                 .route(
                     "/combinations/{number}",
@@ -2443,6 +2628,11 @@ pub fn start_api_server(
                 .route("/midi-file/channels/{channel}", web::post().to(set_midi_file_channel))
                 // Tremulants
                 .route("/console", web::get().to(get_console))
+                .route("/console/manuals", web::post().to(add_manual))
+                .route("/console/manuals/order", web::put().to(set_manual_order))
+                .route("/console/manuals/{id}", web::patch().to(change_manual))
+                .route("/console/manuals/{id}", web::delete().to(remove_manual))
+                .route("/console/pedals/order", web::put().to(set_pedal_order))
                 .route("/console/action", web::post().to(console_action))
                 .route("/console/key", web::post().to(console_key))
                 .route("/console/panels", web::get().to(get_console_panels))

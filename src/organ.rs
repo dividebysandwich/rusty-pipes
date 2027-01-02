@@ -89,6 +89,9 @@ pub struct Stop {
     pub follows: Option<SwitchLogic>,
     /// The switch (index into `Organ::switches`) that the player uses for it.
     pub knob: Option<usize>,
+    /// The stop of the organ that it plays, if it is a second knob on a manual that the player
+    /// has added.
+    pub copy_of: Option<usize>,
 }
 
 /// One rank sounded by a stop, over part or all of the keyboard.
@@ -188,6 +191,8 @@ pub struct Manual {
     pub name: String,
     pub short_name: String,
     pub is_pedal: bool,
+    /// By the player, see `Organ::with_added_manuals`.
+    pub is_added: bool,
     pub first_midi_note: u8,
     pub key_count: u8,
     /// Divisions played directly (without couplers) by this keyboard.
@@ -273,11 +278,24 @@ pub struct Enclosure {
     pub min_level: f32,
     /// The control of `Organ::switch_network` that moves with it.
     pub control: Option<usize>,
+    /// IDs of the ranks that get their wind through a valve that it opens.
+    pub blown_ranks: BTreeSet<String>,
     /// Whether it is only found on a page of the graphical console, not in the
     /// lists, like the sliders of a page with settings.
     pub is_unlisted: bool,
+    /// Set if it is no pedal but a setting of the organ, like the volume of some recordings.
+    pub setting: Option<Setting>,
     /// Whether only the console moves it, like an indicator.
     pub is_fixed: bool,
+}
+
+/// A control that the definition of the organ wants to be as it was left, unlike a pedal.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Setting {
+    /// Name of the page of the console that it is on.
+    pub page: String,
+    /// Where it is when the organ is new, from 0 to 1.
+    pub default_position: f32,
 }
 
 /// How sliders of the console set the levels of ranks, e.g. the volume of the
@@ -756,9 +774,9 @@ impl Organ {
         }
     }
 
-    /// The boxes that each rank of the manual stands in. The noises of all keys can stand in the
-    /// box of one manual, so they don't count.
-    fn boxes_of_ranks<'a>(&'a self, manual: &'a Manual) -> impl Iterator<Item = Vec<usize>> + 'a {
+    /// The ranks of the manual. The noises of all keys can stand in the box of one manual, so
+    /// they don't count.
+    fn list_rank_ids<'a>(&'a self, manual: &'a Manual) -> impl Iterator<Item = String> + 'a {
         let divisions = manual.division_indices.iter();
         divisions
             .filter_map(|&d| self.divisions.get(d))
@@ -766,7 +784,13 @@ impl Organ {
             .map(|&s| &self.stops[s])
             .filter(|stop| !stop.is_key_noise)
             .flat_map(|stop| stop.effective_links())
-            .filter_map(|l| Some(&self.ranks.get(&l.rank_id)?.enclosures))
+            .map(|link| link.rank_id.clone())
+    }
+
+    /// The boxes that each rank of the manual stands in.
+    fn boxes_of_ranks<'a>(&'a self, manual: &'a Manual) -> impl Iterator<Item = Vec<usize>> + 'a {
+        self.list_rank_ids(manual)
+            .filter_map(|id| Some(&self.ranks.get(&id)?.enclosures))
             .map(|enclosures| {
                 // Levels that sliders set are kept as enclosures as well
                 let is_box = |e: &usize| !self.enclosures[*e].is_fixed;
@@ -780,9 +804,13 @@ impl Organ {
         boxes.find(|boxes| !boxes.is_empty()).unwrap_or_default()
     }
 
-    /// The boxes that any rank of the manual stands in.
+    /// The boxes that any rank of the manual stands in, and the pedals that let wind to one.
     pub fn list_all_boxes_of(&self, manual: &Manual) -> BTreeSet<usize> {
-        self.boxes_of_ranks(manual).flatten().collect()
+        let ranks: HashSet<String> = self.list_rank_ids(manual).collect();
+        let pedals = self.enclosures.iter().enumerate();
+        let pedals = pedals.filter(|(_, e)| e.blown_ranks.iter().any(|id| ranks.contains(id)));
+        let boxes = self.boxes_of_ranks(manual).flatten();
+        boxes.chain(pedals.map(|(index, _)| index)).collect()
     }
 
     /// What the coupler adds to its manual, such as "+ Swell 4'".
@@ -1813,6 +1841,14 @@ mod console_model_tests {
         organ.stops[0].is_key_noise = true;
         assert!(organ.list_boxes_of(&organ.manuals[0]).is_empty());
         assert!(organ.list_all_boxes_of(&organ.manuals[0]).is_empty());
+        // A pedal that lets wind to the rank is no box, but belongs to the manual as well
+        organ.stops[0].is_key_noise = false;
+        organ.enclosures.push(Enclosure {
+            blown_ranks: ["1".to_string()].into(),
+            ..Default::default()
+        });
+        assert_eq!(organ.list_boxes_of(&organ.manuals[0]), [0]);
+        assert_eq!(organ.list_all_boxes_of(&organ.manuals[0]), [0, 1].into());
     }
 
     #[test]

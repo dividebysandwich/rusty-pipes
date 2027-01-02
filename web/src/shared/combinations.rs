@@ -35,7 +35,7 @@ pub fn press(button: CombinationButton) {
     }
     spawn_local(async {
         let mut newest = None;
-        while let Some(button) = PRESSED.with_borrow(|pressed| pressed.front().copied()) {
+        while let Some(button) = PRESSED.with_borrow(|pressed| pressed.front().cloned()) {
             let asked_in = epoch();
             let request = api::post_for::<Combinations>("/combinations/press", json!(button));
             let answer = attempt(request, "err_update_fmt", None).await;

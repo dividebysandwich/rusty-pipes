@@ -125,7 +125,7 @@ pub fn ControlDialog(
         let run = move |_| {
             // It may open the next dialog
             close_dialog();
-            action.run.run(());
+            (action.run)(());
         };
         view! {
             <Button variant=variant on:click=run>

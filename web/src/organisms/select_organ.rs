@@ -8,6 +8,7 @@ use crate::shared::store::{Dialog, attempt, attempt_spawn, open_dialog, store, t
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
+use std::sync::Arc;
 
 fn select_organ(path: String, name: String) {
     let selected = path.clone();
@@ -31,8 +32,9 @@ fn select_organ(path: String, name: String) {
 fn remove_organ(path: String, name: String) {
     open_dialog(Dialog::Confirm {
         question: tf("config_remove_organ_confirm_fmt", &[("name", &name)]),
+        details: None,
         confirm: t("config_btn_remove_organ"),
-        on_confirm: Callback::new(move |_| {
+        on_confirm: Arc::new(move |()| {
             let removed = tf("config_removed_organ_fmt", &[("name", &name)]);
             let request = api::post("/config/library/remove-organ", json!({ "path": path }));
             attempt_spawn(request, "err_update_fmt", Some(removed));
@@ -78,8 +80,9 @@ pub fn SelectOrganSection() -> impl IntoView {
     let quit = |_| {
         open_dialog(Dialog::Confirm {
             question: t("config_quit_confirm"),
+            details: None,
             confirm: t("config_btn_quit"),
-            on_confirm: Callback::new(|_| {
+            on_confirm: Arc::new(|()| {
                 attempt_spawn(api::post_empty("/config/quit"), "err_quit_fmt", None)
             }),
         })

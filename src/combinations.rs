@@ -13,6 +13,8 @@ use crate::json_file;
 
 /// The highest number that three digits can call.
 pub const MAX_NUMBER: u16 = 999;
+/// The most buttons for the numbers from 1 on, and for the combinations of a manual.
+pub const MAX_BUTTONS: u8 = 20;
 /// The function keys call the combinations from 1 on.
 pub const FUNCTION_KEY_COUNT: usize = 12;
 
@@ -35,14 +37,22 @@ pub struct SavedCombination {
     pub console: Option<SavedRegistration>,
 }
 
-/// The numbered combinations of an organ.
+/// The combinations of an organ.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
 pub struct Combinations {
     pub numbered: BTreeMap<u16, SavedCombination>,
+    /// Only for the stops, couplers and tremulants of one manual, by its ID and the number of
+    /// the button.
+    pub divisionals: BTreeMap<String, BTreeMap<u8, SavedCombination>>,
+    /// How many buttons the page shows for the numbers from 1 on.
+    pub general_count: u8,
+    /// The same for the divisionals, by the ID of the manual.
+    pub divisional_counts: BTreeMap<String, u8>,
 }
 
-/// A button that has to do with the numbered combinations.
-#[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, PartialEq, Eq)]
+/// A button that has to do with the combinations.
+#[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CombinationButton {
     /// Saves on the button that is pressed next instead of calling it
@@ -58,6 +68,11 @@ pub enum CombinationButton {
     },
     Number {
         number: u16,
+    },
+    /// A combination of one manual, given by its ID.
+    Divisional {
+        manual: String,
+        number: u8,
     },
 }
 
@@ -79,6 +94,7 @@ impl std::fmt::Display for CombinationButton {
             Self::Backspace => write!(f, "⌫"),
             Self::Digit { digit } => write!(f, "{}", digit),
             Self::Number { number } => write!(f, "{:03}", number),
+            Self::Divisional { manual, number } => write!(f, "{} {}", manual, number),
         }
     }
 }
@@ -94,6 +110,25 @@ pub struct CombinationsView {
     /// The registration is not the one of the current number any more
     pub is_changed: bool,
     pub numbered: Vec<CombinationItem>,
+    /// How many buttons there are for the numbers from 1 on.
+    pub general_count: u8,
+    /// One for each manual.
+    pub divisionals: Vec<DivisionalsView>,
+}
+
+/// The combinations of one manual.
+#[derive(Serialize, ToSchema, Clone, Debug, PartialEq)]
+pub struct DivisionalsView {
+    /// The ID of the manual.
+    pub manual: String,
+    /// How many buttons there are.
+    pub count: u8,
+    /// The numbers of the buttons with something on them.
+    pub saved: Vec<u8>,
+    /// The one that was called or saved last
+    pub current: Option<u8>,
+    /// The manual is not as saved there any more
+    pub is_changed: bool,
 }
 
 #[derive(Serialize, ToSchema, Clone, Debug, PartialEq)]
@@ -151,7 +186,10 @@ impl Combinations {
             numbers.all(|number| number <= MAX_NUMBER && !numbered.contains_key(&number))
         };
         let offset = (0..MAX_NUMBER).step_by(100).find(fits);
-        let mut combinations = Self { numbered };
+        let mut combinations = Self {
+            numbered,
+            ..Default::default()
+        };
         for (frame, registration) in frames {
             let number = match offset {
                 Some(offset) => Some(frame + offset),
@@ -171,6 +209,12 @@ impl Combinations {
             combinations.numbered.insert(number, combination);
         }
         combinations
+    }
+
+    /// Forgets the combinations of a manual.
+    pub fn remove_manual(&mut self, id: &str) {
+        self.divisionals.remove(id);
+        self.divisional_counts.remove(id);
     }
 
     /// The saved numbers after or before the current one, the nearest first. Without a current
@@ -253,7 +297,10 @@ mod tests {
 
     fn with_numbers(numbers: &[u16]) -> Combinations {
         let numbered = numbers.iter().map(|&n| (n, named(""))).collect();
-        Combinations { numbered }
+        Combinations {
+            numbered,
+            ..Default::default()
+        }
     }
 
     fn frames(numbers: &[u16]) -> HashMap<String, SavedRegistration> {

@@ -21,7 +21,8 @@ fn key(
     content: impl IntoView + 'static,
 ) -> impl IntoView {
     let title = label.clone();
-    let open_menu = move |_| open_combination_menu(button, title.clone(), None);
+    let pressed = button.clone();
+    let open_menu = move |_| open_combination_menu(button.clone(), title.clone(), None);
     view! {
         <Tile
             look=look
@@ -29,7 +30,7 @@ fn key(
             active=active
             title=label.clone()
             label=label
-            on_tap=Callback::new(move |_| press(button))
+            on_tap=Callback::new(move |_| press(pressed.clone()))
             on_long=Some(Callback::new(open_menu))
         >
             {content.into_any()}
@@ -140,7 +141,8 @@ pub fn CombinationPanel() -> impl IntoView {
         let (number, name) = (saved.number, saved.name.clone());
         let button = CombinationButton::Number { number };
         let label = saved.label();
-        let open = move |_| open_combination_menu(button, label.clone(), Some(saved.clone()));
+        let open =
+            move |_| open_combination_menu(button.clone(), label.clone(), Some(saved.clone()));
         let shown = Some(name)
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| t("combination_name"));

@@ -1386,6 +1386,7 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
             short_name: name.clone(),
             name,
             is_pedal: has_pedals && number == 0,
+            is_added: false,
             first_midi_note: first_midi.clamp(0, 127) as u8,
             key_count,
             division_indices: vec![division_index],

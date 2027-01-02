@@ -1,7 +1,9 @@
 //! The stops, couplers and tremulants of each manual, with its swell boxes.
 
+use crate::atoms::button::{Button, Variant};
 use crate::atoms::slider::Slider;
 use crate::atoms::tile::Look;
+use crate::organisms::added_manuals::open_stop_chooser;
 use crate::organisms::console_tiles::{
     find_tremulant, item_tile, list_other_tremulants, part, tremulant_tile,
 };
@@ -9,6 +11,7 @@ use crate::shared::api::{Console, Manual, Tremulant};
 use crate::shared::pedal::create_pedal_mover;
 use crate::shared::store::{store, t, tf};
 use leptos::prelude::*;
+use lucide_leptos::{Pencil, Plus};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -31,6 +34,8 @@ struct Shape {
 struct Division {
     /// Place of the manual.
     manual: usize,
+    /// Its ID if the player has added it and can choose its stops.
+    added: Option<String>,
     /// As they stand together on the console.
     columns: Vec<Vec<usize>>,
     couplers: usize,
@@ -53,7 +58,7 @@ impl Shape {
         let list_boxes = |is_wanted: &dyn Fn(&[usize]) -> bool| {
             let boxes = console.enclosures.iter().enumerate();
             boxes
-                .filter(|(_, e)| !e.unlisted && is_wanted(&e.manuals))
+                .filter(|(_, e)| !e.unlisted && e.settings_page.is_none() && is_wanted(&e.manuals))
                 .map(|(place, _)| place)
                 .collect::<Vec<_>>()
         };
@@ -76,12 +81,13 @@ impl Shape {
         let mut divisions: Vec<Division> = (console.manuals.iter().enumerate())
             .map(|(place, manual)| Division {
                 manual: place,
+                added: manual.is_added.then(|| manual.id.clone()),
                 columns: to_columns(manual, list_stops(manual, false)),
                 couplers: manual.couplers.len(),
                 tremulants: manual.tremulants.len(),
                 boxes: list_boxes(&|manuals| manuals.contains(&manual.index)),
             })
-            .filter(|d| !d.columns.is_empty() || d.couplers + d.tremulants > 0)
+            .filter(|d| d.added.is_some() || !d.columns.is_empty() || d.couplers + d.tremulants > 0)
             .collect();
         divisions.sort_by_key(|d| !console.manuals[d.manual].is_pedal);
         Self {
@@ -137,11 +143,13 @@ const STOPS: &str = "grid grid-cols-2 gap-1.5 sm:grid-cols-[repeat(auto-fill,min
 fn division_card(division: Division) -> impl IntoView {
     let Division {
         manual: place,
+        added,
         columns,
         couplers,
         tremulants,
         boxes,
     } = division;
+    let has_stops = !columns.is_empty();
     let name = part(move |c| c.manuals.get(place).map(|m| m.short_name.clone()));
     let column = move |stops: Vec<usize>| {
         let tile = move |at| stop_tile(place, at);
@@ -170,6 +178,19 @@ fn division_card(division: Division) -> impl IntoView {
         <section class=CARD>
             <h3 class=CARD_TITLE>{move || name.get()}</h3>
             <div class="flex flex-col gap-4">{columns.into_iter().map(column).collect_view()}</div>
+            {added
+                .map(|id| {
+                    view! {
+                        <Button
+                            variant=Variant::Ghost
+                            class="mt-1.5 gap-1.5 text-sm text-muted-foreground"
+                            on:click=move |_| open_stop_chooser(id.clone())
+                        >
+                            {if has_stops { view! { <Pencil size=16 /> }.into_any() } else { view! { <Plus size=16 /> }.into_any() }}
+                            {t("stops_choose")}
+                        </Button>
+                    }
+                })}
             {(couplers + tremulants > 0)
                 .then(|| {
                     view! {
@@ -263,7 +284,7 @@ mod tests {
                 "is_key_noise": false, "active": false, "binding": null })
         };
         let manual: Manual = serde_json::from_value(json!({
-            "index": 0, "name": "", "short_name": "", "is_pedal": false, "first_note": 36, "key_count": 61,
+            "index": 0, "id": "", "name": "", "short_name": "", "is_pedal": false, "is_added": false, "picked_stops": [], "first_note": 36, "key_count": 61,
             "channel": null, "keyboard": null, "couplers": [], "tremulants": [], "divisionals": [],
             "held_keys": [], "stops": [stop(Some(1)), stop(None), stop(Some(0)), stop(Some(1))]
         }))

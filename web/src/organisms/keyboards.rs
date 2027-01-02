@@ -3,17 +3,20 @@
 
 use crate::atoms::button::{Button, Size, Variant};
 use crate::molecules::color_marks::ColorMarks;
+use crate::molecules::drag_handle::{DragHandle, move_entry};
 use crate::molecules::keyboard_picture::KeyboardPicture;
 use crate::molecules::pedal_picture::PedalPicture;
+use crate::organisms::added_manuals::{add_manual_button, edit_manual_button};
 use crate::organisms::console_tiles::part;
+use crate::organisms::generals::{divisionals, generals};
 use crate::organisms::learn_dialog::{LearnDialog, Target, create_learning};
 use crate::shared::api::{Console, Enclosure, Manual};
-use crate::shared::connection::operate;
+use crate::shared::connection::{operate, save_order};
 use crate::shared::keys::color_of;
 use crate::shared::pedal::create_pedal_mover;
 use crate::shared::store::{store, t};
 use leptos::prelude::*;
-use lucide_leptos::X;
+use lucide_leptos::{Undo2, X};
 use serde_json::json;
 
 /// What is drawn. The pictures are only built again when this changes, so that a key stays
@@ -23,7 +26,10 @@ struct Shape {
     /// From top to bottom.
     manuals: Vec<Keyboard>,
     pedalboards: Vec<Keyboard>,
+    /// From left to right.
     pedals: Vec<Pedal>,
+    /// Combinations of the whole organ that come with it.
+    generals: usize,
 }
 
 #[derive(Clone, PartialEq)]
@@ -31,8 +37,12 @@ struct Keyboard {
     place: usize,
     index: usize,
     is_pedal: bool,
+    /// Its ID if the player has added it.
+    added: Option<String>,
     first_note: u8,
     key_count: u8,
+    /// Those that come with the organ.
+    divisionals: usize,
 }
 
 #[derive(Clone, PartialEq)]
@@ -48,23 +58,29 @@ impl Shape {
             place,
             index: manual.index,
             is_pedal: manual.is_pedal,
+            added: manual.is_added.then(|| manual.id.clone()),
+            divisionals: manual.divisionals.len(),
             first_note: manual.first_note,
             key_count: manual.key_count,
         };
         let keyboards = console.manuals.iter().enumerate().map(to_keyboard);
         let (pedalboards, mut manuals): (Vec<_>, Vec<_>) = keyboards.partition(|k| k.is_pedal);
-        manuals.reverse();
+        let place_in = |order: &[usize], index: usize| order.iter().position(|i| *i == index);
+        manuals.sort_by_key(|k| std::cmp::Reverse(place_in(&console.manual_order, k.index)));
         let to_pedal = |(place, enclosure): (usize, &Enclosure)| Pedal {
             place,
             index: enclosure.index,
             manuals: enclosure.manuals.clone(),
         };
         let enclosures = console.enclosures.iter().enumerate();
-        let pedals = enclosures.filter(|(_, e)| !e.unlisted).map(to_pedal);
+        let pedals = enclosures.filter(|(_, e)| console.pedal_order.contains(&e.index));
+        let mut pedals: Vec<Pedal> = pedals.map(to_pedal).collect();
+        pedals.sort_by_key(|p| place_in(&console.pedal_order, p.index));
         Self {
             manuals,
             pedalboards,
-            pedals: pedals.collect(),
+            pedals,
+            generals: console.generals.len(),
         }
     }
 }
@@ -78,6 +94,15 @@ fn InputRow(
     /// The real keyboard or pedal that plays it.
     input: Memo<Option<String>>,
     learn: Callback<(Target, String)>,
+    /// A small button beside the name.
+    #[prop(optional_no_strip)]
+    tool: Option<AnyView>,
+    /// Moves it to another place, if there are several.
+    #[prop(optional_no_strip)]
+    on_move: Option<Callback<(usize, usize)>>,
+    /// Below the picture.
+    #[prop(optional_no_strip)]
+    buttons: Option<AnyView>,
     children: Children,
 ) -> impl IntoView {
     let clear = move |_| {
@@ -86,14 +111,21 @@ fn InputRow(
         ])
     };
     let is_assigned = move || input.with(Option::is_some);
+    let fixed_count = u8::from(tool.is_some()) + u8::from(on_move.is_some());
+    let padding = move || {
+        let count = fixed_count + u8::from(is_assigned());
+        format!("{}rem", 2.25 * f64::from(count))
+    };
+    let handle_id = format!("move-{}-{}", target.kind, target.index);
+    let handle_name = Signal::derive(move || name.get().unwrap_or_default());
     view! {
-        <li class="relative min-w-0 flex-1 ring-primary ring-inset last:rounded-b-lg has-[>button:focus-visible]:ring-1 has-[>button:hover]:ring-1">
+        <li class="relative min-w-0 flex-1 ring-primary ring-inset last:rounded-b-lg data-dragged:z-10 data-dragged:bg-card data-dragged:shadow-xl data-dragged:ring-1 has-[>button:focus-visible]:ring-1 has-[>button:hover]:ring-1">
             <button
                 type="button"
                 class="block w-full cursor-pointer px-4 py-3 text-left outline-none"
                 on:click=move |_| learn.run((target, name.get_untracked().unwrap_or_default()))
             >
-                <span class="flex items-center gap-3" class=(["pr-9"], is_assigned)>
+                <span class="flex items-center gap-3" style:padding-right=padding>
                     {(!colors.is_empty()).then(|| view! { <ColorMarks colors=colors /> })}
                     <span class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4">
                         <span class="block max-w-full truncate text-base font-semibold">{move || name.get()}</span>
@@ -104,7 +136,9 @@ fn InputRow(
                 </span>
             </button>
             <div class="flex justify-center px-4 pb-3">{children()}</div>
+            {buttons}
             <span class="absolute top-1.5 right-2 flex text-muted-foreground">
+                {tool}
                 <Show when=is_assigned>
                     <Button
                         variant=Variant::Ghost
@@ -117,18 +151,25 @@ fn InputRow(
                         <X size=18 />
                     </Button>
                 </Show>
+                {on_move.map(|on_move| view! { <DragHandle id=handle_id label=t("manual_move") name=handle_name on_move=on_move /> })}
             </span>
         </li>
     }
 }
 
-fn keyboard_row(keyboard: Keyboard, learn: Callback<(Target, String)>) -> impl IntoView {
+fn keyboard_row(
+    keyboard: Keyboard,
+    learn: Callback<(Target, String)>,
+    on_move: Option<Callback<(usize, usize)>>,
+) -> impl IntoView {
     let Keyboard {
         place,
         index,
         is_pedal,
+        added,
         first_note,
         key_count,
+        divisionals: own_count,
     } = keyboard;
     let name = part(move |c| c.manuals.get(place).map(|m| m.short_name.clone()));
     let held = Memo::new(move |_| {
@@ -140,8 +181,20 @@ fn keyboard_row(keyboard: Keyboard, learn: Callback<(Target, String)>) -> impl I
         kind: "manual",
         index,
     };
+    let title = Signal::derive(move || name.get().unwrap_or_default());
+    let tool = added.map(|id| edit_manual_button(id, title).into_any());
+    let buttons = divisionals(place, index, own_count, title).into_any();
     view! {
-        <InputRow target=target colors=vec![color_of(index)] name=name input=input learn=learn>
+        <InputRow
+            target=target
+            colors=vec![color_of(index)]
+            name=name
+            input=input
+            learn=learn
+            tool=tool
+            on_move=on_move
+            buttons=Some(buttons)
+        >
             <KeyboardPicture
                 manual=index
                 first_note=first_note
@@ -154,7 +207,11 @@ fn keyboard_row(keyboard: Keyboard, learn: Callback<(Target, String)>) -> impl I
     }
 }
 
-fn pedal_row(pedal: Pedal, learn: Callback<(Target, String)>) -> impl IntoView {
+fn pedal_row(
+    pedal: Pedal,
+    learn: Callback<(Target, String)>,
+    on_move: Option<Callback<(usize, usize)>>,
+) -> impl IntoView {
     let Pedal {
         place,
         index,
@@ -179,7 +236,7 @@ fn pedal_row(pedal: Pedal, learn: Callback<(Target, String)>) -> impl IntoView {
         _ => "var(--primary)",
     };
     view! {
-        <InputRow target=target colors=colors name=name input=input learn=learn>
+        <InputRow target=target colors=colors name=name input=input learn=learn on_move=on_move>
             <PedalPicture
                 label=Signal::derive(move || name.get().unwrap_or_default())
                 percent=percent
@@ -190,37 +247,97 @@ fn pedal_row(pedal: Pedal, learn: Callback<(Target, String)>) -> impl IntoView {
     }
 }
 
+fn set_manual_order(order: Vec<usize>) {
+    let id_of = |c: &Console, index: usize| Some(c.manuals.get(index)?.id.clone());
+    save_order("/console/manuals/order", order, id_of, |c| {
+        &mut c.manual_order
+    });
+}
+
+fn set_pedal_order(order: Vec<usize>) {
+    let id_of = |c: &Console, index: usize| Some(c.enclosures.get(index)?.id.clone());
+    save_order("/console/pedals/order", order, id_of, |c| {
+        &mut c.pedal_order
+    });
+}
+
+/// The title of a list, with a button to bring back its usual order if it has another one.
+fn list_head(
+    title: &'static str,
+    hint: Option<&'static str>,
+    is_moved: bool,
+    reset: fn(Vec<usize>),
+    tool: Option<AnyView>,
+) -> impl IntoView {
+    view! {
+        <div class="py-1.5 pr-2 pl-4">
+            <div class="flex flex-wrap items-center justify-end gap-x-1">
+                <h2 class="mr-auto py-1.5 text-base font-semibold">{t(title)}</h2>
+                {is_moved
+                    .then(|| {
+                        view! {
+                            <Button
+                                variant=Variant::Ghost
+                                class="gap-1.5 text-sm text-muted-foreground"
+                                on:click=move |_| reset(Vec::new())
+                            >
+                                <Undo2 size=16 />
+                                {t("manual_order_reset")}
+                            </Button>
+                        }
+                    })} {tool}
+            </div>
+            {hint.map(|hint| view! { <p class="pr-2 pb-1.5 text-sm text-muted-foreground">{t(hint)}</p> })}
+        </div>
+    }
+}
+
 fn console(shape: Shape, learn: Callback<(Target, String)>) -> impl IntoView {
     let Shape {
         manuals,
         pedalboards,
         pedals,
+        generals: general_count,
     } = shape;
     const CARD: &str = "divide-y rounded-lg border bg-card";
-    const TITLE: &str = "mr-auto py-1.5 text-base font-semibold";
-    let keyboard = move |keyboard| keyboard_row(keyboard, learn);
-    let pedal = move |pedal| pedal_row(pedal, learn);
+    let manual_count = manuals.len();
+    let from_above: Vec<usize> = manuals.iter().map(|m| m.index).collect();
+    let pedal_order: Vec<usize> = pedals.iter().map(|p| p.index).collect();
+    let are_manuals_moved = !from_above.is_sorted_by(|a, b| a > b);
+    let are_pedals_moved = !pedal_order.is_sorted();
+    let move_manual = (manual_count > 1).then(|| {
+        Callback::new(move |(from, to)| {
+            let mut order = move_entry(from_above.clone(), from, to);
+            order.reverse();
+            set_manual_order(order);
+        })
+    });
+    let move_pedal = (pedals.len() > 1).then(|| {
+        Callback::new(move |(from, to)| {
+            set_pedal_order(move_entry(pedal_order.clone(), from, to));
+        })
+    });
+    let manual = move |keyboard| keyboard_row(keyboard, learn, move_manual);
+    let pedalboard = move |keyboard| keyboard_row(keyboard, learn, None);
+    let pedal = move |pedal| pedal_row(pedal, learn, move_pedal);
+    let add = Some(add_manual_button(manual_count).into_any());
     view! {
         <div class="flex flex-col gap-2">
-            {(!manuals.is_empty())
+            {(manual_count + pedalboards.len() > 0)
                 .then(|| {
                     view! {
                         <section class=CARD>
-                            <div class="py-1.5 pr-2 pl-4">
-                                <h2 class=TITLE>{t("manuals")}</h2>
-                                <p class="pr-2 pb-1.5 text-sm text-muted-foreground">{t("keyboards_hint")}</p>
-                            </div>
-                            <ul class="divide-y">{manuals.into_iter().map(keyboard).collect_view()}</ul>
+                            {list_head("manuals", Some("keyboards_hint"), are_manuals_moved, set_manual_order, add)}
+                            <ul class="divide-y empty:hidden">{manuals.into_iter().map(manual).collect_view()}</ul>
                         </section>
                     }
                 })}
+            {generals(general_count)}
             {(!pedals.is_empty())
                 .then(|| {
                     view! {
                         <section class=CARD>
-                            <div class="py-1.5 pr-2 pl-4">
-                                <h2 class=TITLE>{t("pedals")}</h2>
-                            </div>
+                            {list_head("pedals", None, are_pedals_moved, set_pedal_order, None)}
                             <ul class="flex flex-col divide-y sm:flex-row sm:divide-x sm:divide-y-0">
                                 {pedals.into_iter().map(pedal).collect_view()}
                             </ul>
@@ -228,7 +345,7 @@ fn console(shape: Shape, learn: Callback<(Target, String)>) -> impl IntoView {
                     }
                 })}
             {(!pedalboards.is_empty())
-                .then(|| view! { <ul class=CARD>{pedalboards.into_iter().map(keyboard).collect_view()}</ul> })}
+                .then(|| view! { <ul class=CARD>{pedalboards.into_iter().map(pedalboard).collect_view()}</ul> })}
         </div>
     }
 }

@@ -31,6 +31,7 @@ mod audio_tests;
 mod combinations;
 mod config;
 mod console_graphics;
+mod console_layout;
 mod console_state;
 mod control_learning;
 mod gui;

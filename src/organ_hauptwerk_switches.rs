@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::organ::{Enclosure, Organ, PipeVoicing, TremulantFades, VoicedLevel, Voicing};
+use crate::organ::{Enclosure, Organ, PipeVoicing, Setting, TremulantFades, VoicedLevel, Voicing};
 use crate::organ_hauptwerk::{Fields, field, field_num, numeric};
 use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
 use crate::switch_network::{
@@ -518,6 +518,57 @@ fn place_pipes(
     }
     Some(std::sync::Arc::new(model))
 }
+
+/// The compartments whose pressure depends on the valves that these controls open. The
+/// definition doesn't tell on which side of a valve the chest is.
+fn list_blown(model: &WindModel, controls: &BTreeSet<usize>) -> BTreeSet<usize> {
+    let is_moved = |link: &WindLink| match &link.valve {
+        Valve::Control { control } => controls.contains(control),
+        _ => false,
+    };
+    if !model.links.iter().any(is_moved) {
+        return BTreeSet::new();
+    }
+    let pressures_with = |opening: f32| {
+        let mut model = model.clone();
+        for link in &mut model.links {
+            link.initial_opening = if is_moved(link) { opening } else { 1.0 };
+        }
+        WindState::new(std::sync::Arc::new(model))
+            .pressures()
+            .to_vec()
+    };
+    let (open, shut) = (pressures_with(1.0), pressures_with(0.0));
+    let is_blown = |index: &usize| {
+        let (open, shut) = (open[*index].abs(), shut[*index].abs());
+        (open - shut).abs() > MIN_BLOWN_PART * open.max(shut)
+    };
+    (0..model.compartments.len()).filter(is_blown).collect()
+}
+
+/// Whether a pedal changes something that is heard: it moves a swell box, a level or a valve of
+/// the wind, or it turns a switch. All but the last can also be done by what follows it.
+fn has_effect(organ: &Organ, network: &SwitchNetwork, pedal: usize) -> bool {
+    let is_heard = |index: usize| {
+        !organ.enclosures[index].blown_ranks.is_empty()
+            || organ.voicing.sliders.contains(&index)
+            || organ.ranks.values().any(|r| r.enclosures.contains(&index))
+    };
+    let followers = match organ.enclosures[pedal].control {
+        Some(control) => network.list_followers(control),
+        None => return is_heard(pedal),
+    };
+    let follows = |e: &Enclosure| {
+        e.control
+            .is_some_and(|control| followers.contains(&control))
+    };
+    let mut enclosures = organ.enclosures.iter().enumerate();
+    enclosures.any(|(index, e)| follows(e) && is_heard(index))
+        || followers.iter().any(|control| network.has_stages(*control))
+}
+
+/// How much of its pressure a chest at least loses when its valve is shut.
+const MIN_BLOWN_PART: f32 = 0.01;
 
 /// The longest that the levels of ranks are watched for after a switch was turned.
 const MAX_FADE_MS: f32 = 20_000.0;
@@ -1135,6 +1186,22 @@ pub(crate) fn build_switch_network(
             refs.enclosures.insert(id.to_string(), *index);
         }
     }
+    let page_names = source.list("DisplayPage").iter();
+    let page_names: HashMap<&str, &str> = page_names
+        .filter_map(|p| Some((field(p, "PageID")?, field(p, "Name")?)))
+        .collect();
+    let to_setting = |row: &Fields| {
+        let page = field(row, "ImageSetInstanceID").and_then(|i| pages.get(i));
+        let default = field_num::<f32>(row, "DefaultValue").unwrap_or(0.0);
+        Setting {
+            page: page
+                .and_then(|p| page_names.get(p))
+                .unwrap_or(&"")
+                .trim()
+                .to_string(),
+            default_position: (default / CONTROL_MAX).clamp(0.0, 1.0),
+        }
+    };
     for (id, row) in &control_rows {
         if field(row, "ImageSetInstanceID").is_none() || refs.enclosures.contains_key(*id) {
             continue;
@@ -1146,7 +1213,9 @@ pub(crate) fn build_switch_network(
             name: field(row, "Name").unwrap_or("").trim().to_string(),
             min_level: 1.0,
             control: control_index.get(id).copied(),
+            blown_ranks: BTreeSet::new(),
             is_unlisted: is_fixed || !is_yes(row, "AccessibleForInput"),
+            setting: is_yes(row, "RememberStateFromLastLoad").then(|| to_setting(row)),
             is_fixed,
         });
     }
@@ -1213,7 +1282,9 @@ pub(crate) fn build_switch_network(
             name: network.controls[control].name.clone(),
             min_level: 0.0,
             control: None,
+            blown_ranks: BTreeSet::new(),
             is_unlisted: true,
+            setting: None,
             is_fixed: true,
         });
         voicing.levels.push(VoicedLevel {
@@ -1326,6 +1397,28 @@ pub(crate) fn build_switch_network(
             .collect();
         organ.wind = place_pipes(organ, model, winds);
     }
+    if let Some(model) = &organ.wind {
+        for pedal in organ.enclosures.iter_mut().filter(|e| !e.is_fixed) {
+            let Some(control) = pedal.control else {
+                continue;
+            };
+            let blown = list_blown(model, &network.list_followers(control));
+            let is_blown = |pipe: &crate::organ::Pipe| {
+                let wind = pipe.voicing.wind;
+                wind.is_some_and(|wind| blown.contains(&wind.compartment))
+            };
+            let ranks = organ.ranks.iter();
+            let ranks = ranks.filter(|(_, rank)| rank.pipes.values().any(is_blown));
+            pedal.blown_ranks = ranks.map(|(id, _)| id.clone()).collect();
+        }
+    }
+
+    // --- Pedals that do nothing, e.g. for a stop that a demo has no pipes for ---
+    for &index in refs.enclosures.values() {
+        if organ.enclosures[index].setting.is_none() && !has_effect(organ, &network, index) {
+            organ.enclosures[index].is_unlisted = true;
+        }
+    }
 
     organ.switch_network = Some(network);
     Some(refs)
@@ -1396,12 +1489,17 @@ mod tests {
             instance("5", "1"),
             instance("6", "2"),
             instance("7", "1"),
+            instance("31", "2"),
         ];
         let instances: Vec<&[(&str, &str)]> = instances.iter().map(Vec::as_slice).collect();
         let extras: HashMap<String, Vec<Fields>> = [
             ("Switch", rows(&switches)),
             ("SwitchLinkage", rows(&links)),
             ("ImageSetInstance", rows(&instances)),
+            (
+                "DisplayPage",
+                rows(&[&[("PageID", "2"), ("Name", "Settings")]]),
+            ),
             ("KeyboardKey", rows(&[&[("SwitchID", "11")]])),
             (
                 "_General",
@@ -1447,6 +1545,7 @@ mod tests {
                         ("Name", "Noise"),
                         ("ImageSetInstanceID", "31"),
                         ("DefaultValue", "64"),
+                        ("RememberStateFromLastLoad", "Y"),
                     ],
                     &[("ControlID", "22"), ("Name", "Level of the noise")],
                 ]),
@@ -1533,7 +1632,7 @@ mod tests {
         assert_eq!(organ.switches[3].lamp, Some(4));
         let pedal = &organ.enclosures[0];
         assert_eq!((pedal.name.as_str(), pedal.control), ("Crescendo", Some(0)));
-        assert!(!pedal.is_unlisted && !pedal.is_fixed);
+        assert!(!pedal.is_unlisted && pedal.setting.is_none() && !pedal.is_fixed);
     }
 
     #[test]
@@ -1543,6 +1642,12 @@ mod tests {
         let names: Vec<&str> = organ.enclosures.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Crescendo", "Noise", "Level of the noise"]);
         assert!(organ.enclosures[1].is_unlisted && organ.enclosures[2].is_fixed);
+        // The file says that this one stays as it was left
+        let setting = organ.enclosures[1].setting.as_ref().unwrap();
+        assert_eq!(
+            (setting.page.as_str(), setting.default_position),
+            ("Settings", 64.0 / 127.0)
+        );
         assert_eq!(organ.voicing.sliders, [1]);
         assert_eq!(*organ.ranks["r1"].enclosures, [2]);
         assert!(organ.list_swell_boxes().is_empty());
@@ -1605,6 +1710,24 @@ mod tests {
                     &[("ControlID", "24"), ("Name", "On"), ("DefaultValue", "127")],
                     &[("ControlID", "25"), ("Name", "Off")],
                     &[("ControlID", "30"), ("Name", "Delay")],
+                    &[
+                        ("ControlID", "31"),
+                        ("Name", "Clarinet"),
+                        ("ImageSetInstanceID", "31"),
+                        ("AccessibleForInput", "Y"),
+                        ("DefaultValue", "127"),
+                    ],
+                    &[
+                        ("ControlID", "32"),
+                        ("Name", "Valve"),
+                        ("DefaultValue", "127"),
+                    ],
+                    &[
+                        ("ControlID", "33"),
+                        ("Name", "Without pipes"),
+                        ("ImageSetInstanceID", "33"),
+                        ("AccessibleForInput", "Y"),
+                    ],
                 ]),
             ),
             (
@@ -1634,6 +1757,11 @@ mod tests {
                         ("ConditionSwitchID", "5"),
                         ("ConditionSwitchLinkIfEngaged", "N"),
                     ],
+                    &[
+                        ("SourceControlID", "31"),
+                        ("DestControlID", "32"),
+                        ("LinkTypeCode", "1"),
+                    ],
                 ]),
             ),
             (
@@ -1646,18 +1774,30 @@ mod tests {
                         ("DefaultAirPressureInches", "4"),
                     ],
                     &[("WindCompartmentID", "3"), ("StandardVolumeMetresCubed", "0.5")],
+                    &[("WindCompartmentID", "4"), ("StandardVolumeMetresCubed", "0.1")],
                 ]),
             ),
             (
                 "WindCompartmentLinkage",
-                rows(&[&[
-                    ("FirstWindCompartmentID", "2"),
-                    ("SecondWindCompartmentID", "3"),
-                    ("ValveControlTypeCode", "2"),
-                    ("ValveControllingSwitchID", "2"),
-                    ("MassFlowRateKilogramsPerSecAtReferencePressureDiff", "0.3"),
-                    ("ReferencePressureDifferenceInches", "1"),
-                ]]),
+                rows(&[
+                    &[
+                        ("FirstWindCompartmentID", "2"),
+                        ("SecondWindCompartmentID", "3"),
+                        ("ValveControlTypeCode", "2"),
+                        ("ValveControllingSwitchID", "2"),
+                        ("MassFlowRateKilogramsPerSecAtReferencePressureDiff", "0.3"),
+                        ("ReferencePressureDifferenceInches", "1"),
+                    ],
+                    &[
+                        // The chest doesn't have to be the second one
+                        ("FirstWindCompartmentID", "4"),
+                        ("SecondWindCompartmentID", "3"),
+                        ("ValveControlTypeCode", "3"),
+                        ("ValveControllingContinuousControlID", "32"),
+                        ("MassFlowRateKilogramsPerSecAtReferencePressureDiff", "0.2"),
+                        ("ReferencePressureDifferenceInches", "1"),
+                    ],
+                ]),
             ),
             (
                 "ContinuousControlStageSwitch",
@@ -1683,12 +1823,19 @@ mod tests {
         for note in [60, 61] {
             rank.pipes.insert(note, crate::organ::Pipe::default());
         }
+        let mut clarinet = crate::organ::Rank::default();
+        clarinet.pipes.insert(60, crate::organ::Pipe::default());
+        let wind = PipeWind {
+            flow: 0.001,
+            reference: 4.0 * PASCAL_PER_INCH,
+            ..Default::default()
+        };
         let mut organ = Organ {
             stops: vec![Stop {
                 name: "Flute 8".to_string(),
                 ..Default::default()
             }],
-            ranks: [("r1".to_string(), rank)].into(),
+            ranks: [("r1".to_string(), rank), ("r2".to_string(), clarinet)].into(),
             ..Default::default()
         };
         let outputs = Outputs {
@@ -1701,16 +1848,7 @@ mod tests {
                 pitches: vec![("r1", 60, "23", 0.001)],
                 tones: Vec::new(),
                 pallets: vec![("r1", 60, "6"), ("r1", 61, "4")],
-                winds: vec![(
-                    "r1",
-                    60,
-                    "3",
-                    PipeWind {
-                        flow: 0.001,
-                        reference: 4.0 * PASCAL_PER_INCH,
-                        ..Default::default()
-                    },
-                )],
+                winds: vec![("r1", 60, "3", wind), ("r2", 60, "4", wind)],
             },
         };
         build_switch_network(&mut organ, &extras, &outputs, &HashSet::new()).unwrap();
@@ -1743,7 +1881,7 @@ mod tests {
         // For this test the switch for the delays is the one of the blower
         let organ = console_with_voiced_pipes();
         let model = organ.wind.as_ref().unwrap();
-        assert_eq!(model.compartments.len(), 3);
+        assert_eq!(model.compartments.len(), 4);
         let valve = Valve::Switch {
             switch: 1,
             open_if_on: true,
@@ -1756,9 +1894,66 @@ mod tests {
         assert_eq!(organ.ranks["r1"].pipes[&61].voicing.wind, None);
 
         let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
-        assert_eq!(console.wind_valves(&organ), [(0, 1.0)]);
+        assert_eq!(console.wind_valves(&organ), [(0, 1.0), (1, 1.0)]);
         console.set_switch(&organ, 1, false);
-        assert_eq!(console.wind_valves(&organ), [(0, 0.0)]);
+        assert_eq!(console.wind_valves(&organ), [(0, 0.0), (1, 1.0)]);
+    }
+
+    #[test]
+    fn a_pedal_can_open_the_valve_of_a_chest() {
+        let organ = console_with_voiced_pipes();
+        let find = |name: &str| {
+            organ
+                .enclosures
+                .iter()
+                .position(|e| e.name == name)
+                .unwrap()
+        };
+        let clarinet = find("Clarinet");
+        // The flute stands before the valve
+        assert_eq!(
+            organ.enclosures[clarinet].blown_ranks,
+            ["r2".to_string()].into()
+        );
+        assert!(!organ.enclosures[clarinet].is_unlisted);
+        assert!(organ.enclosures[find("Without pipes")].is_unlisted);
+
+        let mut console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        console.enclosure_positions[clarinet] = 0.0;
+        console.move_control(&organ, clarinet);
+        console.follow_controls(&organ);
+        assert_eq!(console.wind_valves(&organ), [(0, 1.0), (1, 0.0)]);
+    }
+
+    #[test]
+    fn a_pedal_can_move_a_box_through_other_controls() {
+        let control = |name: &str| Control {
+            name: name.to_string(),
+            ..Default::default()
+        };
+        let network = SwitchNetwork::new(
+            Vec::new(),
+            Vec::new(),
+            ["Pedal", "Shutters", "Alone"].map(control).into(),
+            Vec::new(),
+            vec![ControlLink::new(0, 1)],
+            &HashSet::new(),
+        );
+        let moved_by = |control| Enclosure {
+            control: Some(control),
+            ..Default::default()
+        };
+        let rank = crate::organ::Rank {
+            enclosures: [1].into(),
+            ..Default::default()
+        };
+        let organ = Organ {
+            enclosures: [0, 1, 2].map(moved_by).into(),
+            ranks: [("r1".to_string(), rank)].into(),
+            ..Default::default()
+        };
+        let effects = [0, 1, 2].map(|pedal| has_effect(&organ, &network, pedal));
+        assert_eq!(effects, [true, true, false]);
     }
 
     #[test]

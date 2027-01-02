@@ -10,6 +10,7 @@ use crate::organisms::console_tiles::{
     find_tremulant, item_tile, list_other_tremulants, part, tremulant_tile,
 };
 use crate::organisms::input_assignment::{Assignable, InputAssignment};
+use crate::organisms::organ_settings::enclosure_slider;
 use crate::shared::api;
 use crate::shared::api::{Console, Item, Tremulant};
 use crate::shared::connection::operate;
@@ -175,20 +176,6 @@ fn manual_card(
 
 fn enclosure_row(place: usize) -> impl IntoView {
     let enclosure = part(move |c| c.enclosures.get(place).map(|e| (e.index, e.name.clone())));
-    let percent = Signal::derive(move || {
-        store().console.with(|c| {
-            c.as_ref()
-                .and_then(|c| c.enclosures.get(place))
-                .map_or(0.0, |e| (e.position * 100.0).round())
-        })
-    });
-    let set = Callback::new(move |percent: f64| {
-        if let Some((index, _)) = enclosure.get_untracked() {
-            operate(vec![
-                json!({ "action": "set_enclosure", "index": index, "position": percent / 100.0 }),
-            ]);
-        }
-    });
     view! {
         <div class="mt-2 text-sm">
             <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -199,7 +186,7 @@ fn enclosure_row(place: usize) -> impl IntoView {
                     assigned=part(move |c| c.enclosures.get(place).and_then(|e| e.pedal.clone()))
                 />
             </div>
-            <Slider label=t("console_enclosures") value=percent min=0.0 max=100.0 step=1.0 unit="%" on_commit=set />
+            {enclosure_slider(place, t("console_enclosures"))}
         </div>
     }
 }

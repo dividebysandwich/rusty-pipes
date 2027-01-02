@@ -72,7 +72,7 @@ pub fn FileBrowser(
         }
     };
     view! {
-        <Modal title=title wide=true on_close=close()>
+        <Modal title=title width="max-w-140" on_close=close()>
             <div class="flex min-w-0 items-center gap-2">
                 <Button
                     variant=Variant::Outline size=Size::Icon

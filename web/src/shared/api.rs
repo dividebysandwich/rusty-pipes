@@ -43,8 +43,8 @@ pub struct OrganInfo {
     pub name: String,
 }
 
-/// A button for the numbered combinations.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// A button for the combinations.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CombinationButton {
     Set,
@@ -52,8 +52,17 @@ pub enum CombinationButton {
     Next,
     Cancel,
     Backspace,
-    Digit { digit: u8 },
-    Number { number: u16 },
+    Digit {
+        digit: u8,
+    },
+    Number {
+        number: u16,
+    },
+    /// A combination of one manual, given by its ID.
+    Divisional {
+        manual: String,
+        number: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -121,6 +130,22 @@ pub struct Combinations {
     /// The registration is not that of the current number any more.
     pub is_changed: bool,
     pub numbered: Vec<CombinationItem>,
+    /// How many buttons there are for the numbers from 1 on.
+    pub general_count: u8,
+    /// One for each manual.
+    pub divisionals: Vec<Divisionals>,
+}
+
+/// The combinations of one manual.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Divisionals {
+    /// The ID of the manual.
+    pub manual: String,
+    /// How many buttons there are.
+    pub count: u8,
+    pub saved: Vec<u8>,
+    pub current: Option<u8>,
+    pub is_changed: bool,
 }
 
 impl Combinations {
@@ -157,10 +182,16 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Manual {
     pub index: usize,
+    /// Stays the same when other manuals are added or removed.
+    pub id: String,
     pub name: String,
     /// The name without a number in front.
     pub short_name: String,
     pub is_pedal: bool,
+    /// By the player, who can change and remove it.
+    pub is_added: bool,
+    /// The stops of the organ that were picked for an added one.
+    pub picked_stops: Vec<usize>,
     /// The lowest key (MIDI note).
     pub first_note: u8,
     pub key_count: u8,
@@ -174,9 +205,16 @@ pub struct Manual {
     pub held_keys: Vec<u8>,
 }
 
+/// The answer when a manual was added.
+#[derive(Deserialize)]
+pub struct AddedManual {
+    pub id: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Enclosure {
     pub index: usize,
+    pub id: String,
     pub name: String,
     /// Tells which manuals it is for, if it is the only one for them.
     pub label: String,
@@ -188,6 +226,12 @@ pub struct Enclosure {
     /// Whether it is only found on a page of the graphical console.
     #[serde(default)]
     pub unlisted: bool,
+    /// For a setting of the organ instead of a pedal: the page of the console that it is on.
+    #[serde(default)]
+    pub settings_page: Option<String>,
+    /// Where such a setting is when the organ is new.
+    #[serde(default)]
+    pub default_position: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -212,6 +256,10 @@ pub struct Console {
     /// False when the organ definition doesn't describe a console.
     pub available: bool,
     pub manuals: Vec<Manual>,
+    /// Their indices from the lowest to the highest one, without pedalboards.
+    pub manual_order: Vec<usize>,
+    /// The indices of the pedals from left to right.
+    pub pedal_order: Vec<usize>,
     pub generals: Vec<Item>,
     pub enclosures: Vec<Enclosure>,
     pub perspectives: Vec<Perspective>,
@@ -545,6 +593,12 @@ pub async fn post(path: impl AsRef<str>, body: Value) -> Result<(), String> {
 
 pub async fn put(path: impl AsRef<str>, body: Value) -> Result<(), String> {
     request(Method::PUT, path.as_ref(), Some(&body))
+        .await
+        .map(|_| ())
+}
+
+pub async fn patch(path: impl AsRef<str>, body: Value) -> Result<(), String> {
+    request(Method::PATCH, path.as_ref(), Some(&body))
         .await
         .map(|_| ())
 }

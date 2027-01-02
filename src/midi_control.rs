@@ -338,12 +338,32 @@ impl MidiControlMap {
         self.buttons.retain(|(b, _)| b != button);
     }
 
+    /// Forgets what was learned for the stops and combinations of an added manual.
+    pub fn remove_manual(&mut self, manual_id: &str) {
+        let is_its_stop = |id: &str| {
+            let rest = id.strip_prefix(manual_id);
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        };
+        let is_its_button = |button: &CombinationButton| matches!(button, CombinationButton::Divisional { manual, .. } if manual == manual_id);
+        self.console_stops.retain(|id, _| !is_its_stop(id));
+        self.buttons.retain(|(button, _)| !is_its_button(button));
+        self.keys.retain(|learned| match &learned.control {
+            Control::Console { target, id } => {
+                *target != ConsoleTargetKind::Stop || !is_its_stop(id)
+            }
+            Control::Button { button } => !is_its_button(button),
+            Control::Tremulant { .. } => true,
+        });
+    }
+
     /// Lists all controls that something was learned for.
     pub fn list_controls(&self) -> Vec<LearnedControl> {
         let tremulants = self.tremulants.keys();
         let tremulants = tremulants.map(|id| Control::Tremulant { id: id.clone() });
         let buttons = self.buttons.iter();
-        let buttons = buttons.map(|(button, _)| Control::Button { button: *button });
+        let buttons = buttons.map(|(button, _)| Control::Button {
+            button: button.clone(),
+        });
         let mut controls: Vec<Control> = tremulants.chain(buttons).collect();
         let mut add_console = |target: ConsoleTargetKind, ids: Vec<&String>| {
             controls.extend(ids.into_iter().map(|id| Control::Console {
@@ -512,7 +532,7 @@ impl MidiControlMap {
         // Check the buttons for the numbered combinations
         for (button, trigger) in &self.buttons {
             if trigger == incoming {
-                actions.push(ControlAction::PressButton(*button));
+                actions.push(ControlAction::PressButton(button.clone()));
             }
         }
 

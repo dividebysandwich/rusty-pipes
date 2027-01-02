@@ -226,9 +226,12 @@ mod tests {
             available: true,
             manuals: vec![Manual {
                 index: 0,
+                id: "1".to_string(),
                 name: "Great".to_string(),
                 short_name: "Great".to_string(),
                 is_pedal: false,
+                is_added: false,
+                picked_stops: vec![],
                 first_note: 36,
                 key_count: 61,
                 channel: Some(0),

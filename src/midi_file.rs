@@ -14,7 +14,7 @@ use crate::organ::Organ;
 pub type FileManuals = BTreeMap<u8, Option<usize>>;
 
 /// A channel of a MIDI file that has notes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct FileChannel {
     pub channel: u8,
     /// The name of its track, which can be empty.

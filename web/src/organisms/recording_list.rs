@@ -9,6 +9,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use lucide_leptos::{Pencil, Play, Square, Trash};
 use serde_json::json;
+use std::sync::Arc;
 use wasm_bindgen::{JsCast, JsValue};
 
 fn title_of(recording: &Recording) -> String {
@@ -43,8 +44,9 @@ fn ask_to_delete(recording: &Recording) {
     let name = format!("{}, {}", title_of(recording), date_of(recording));
     open_dialog(Dialog::Confirm {
         question: tf("recording_delete_confirm_fmt", &[("name", &name)]),
+        details: None,
         confirm: t("recording_delete"),
-        on_confirm: Callback::new(move |_| {
+        on_confirm: Arc::new(move |()| {
             let url = url.clone();
             spawn_local(async move {
                 attempt(api::delete(url), "err_update_fmt", None).await;
