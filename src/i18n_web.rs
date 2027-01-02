@@ -127,6 +127,43 @@ pub fn web_translations() -> Value {
     s.insert("tab_audio".into(), t!("web.tab_audio").into());
     s.insert("tab_recording".into(), t!("web.tab_recording").into());
     s.insert("tab_organs".into(), t!("web.tab_organs").into());
+    s.insert("tab_concert".into(), t!("web.tab_concert").into());
+    s.insert("concerts".into(), t!("web.concerts").into());
+    s.insert("concerts_hint".into(), t!("web.concerts_hint").into());
+    s.insert("concert_add".into(), t!("web.concert_add").into());
+    s.insert("concert_name".into(), t!("web.concert_name").into());
+    s.insert("concert_delete".into(), t!("web.concert_delete").into());
+    s.insert(
+        "concert_delete_hint".into(),
+        t!("web.concert_delete_hint").into(),
+    );
+    s.insert("concert_start".into(), t!("web.concert_start").into());
+    s.insert("concert_end".into(), t!("web.concert_end").into());
+    s.insert("concert_edit".into(), t!("web.concert_edit").into());
+    s.insert(
+        "concert_piece_fmt".into(),
+        t!("web.concert_piece_fmt").into(),
+    );
+    s.insert("concert_now".into(), t!("web.concert_now").into());
+    s.insert("concert_finish".into(), t!("web.concert_finish").into());
+    s.insert("pieces".into(), t!("web.pieces").into());
+    s.insert("pieces_hint".into(), t!("web.pieces_hint").into());
+    s.insert("piece_add".into(), t!("web.piece_add").into());
+    s.insert("piece_new".into(), t!("web.piece_new").into());
+    s.insert("piece_name".into(), t!("web.piece_name").into());
+    s.insert("piece_unlink".into(), t!("web.piece_unlink").into());
+    s.insert("piece_delete".into(), t!("web.piece_delete").into());
+    s.insert(
+        "piece_delete_hint".into(),
+        t!("web.piece_delete_hint").into(),
+    );
+    s.insert("sections".into(), t!("web.sections").into());
+    s.insert("sections_add".into(), t!("web.sections_add").into());
+    s.insert("sections_hint".into(), t!("web.sections_hint").into());
+    s.insert("section_name".into(), t!("web.section_name").into());
+    s.insert("section_number".into(), t!("web.section_number").into());
+    s.insert("section_remove".into(), t!("web.section_remove").into());
+    s.insert("section_empty".into(), t!("web.section_empty").into());
     s.insert("config_tab_organ".into(), t!("web.config_tab_organ").into());
     s.insert("config_tab_audio".into(), t!("web.config_tab_audio").into());
     s.insert("config_tab_midi".into(), t!("web.config_tab_midi").into());

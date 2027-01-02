@@ -46,6 +46,7 @@ pub fn add_pedal_button() -> impl IntoView {
             title: t("pedal_add"),
             description: t("pedal_add_hint"),
             name: t("crescendo"),
+            label: None,
             max_number: None,
             on_save: save.clone(),
         })

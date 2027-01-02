@@ -2,8 +2,9 @@
 //! every part of the page uses: texts, toasts and dialogs.
 
 use crate::shared::api::{
-    AudioSettings, CombinationItem, Combinations, Config, Console, Control, LearnedControl,
-    LearningState, MidiFile, Mode, OrganEntry, Panels, Recording, Reverb, Translations, Tremulant,
+    AudioSettings, CombinationItem, Combinations, Concerts, Config, Console, Control,
+    LearnedControl, LearningState, MidiFile, Mode, OrganEntry, Panels, Piece, Recording, Reverb,
+    Translations, Tremulant,
 };
 use crate::shared::format::file_title;
 use crate::shared::media;
@@ -104,6 +105,8 @@ pub enum Dialog {
     /// Asks for a name, or for a number if there is a highest one. `on_save` closes the dialog.
     Name {
         title: String,
+        /// What the field is for, if the title doesn't say it.
+        label: Option<String>,
         description: String,
         name: String,
         max_number: Option<u8>,
@@ -117,6 +120,11 @@ pub enum Dialog {
     ChooseStops(String),
     /// For the crescendo pedal with that ID.
     Crescendo(String),
+    /// Without a piece a new one, which is added to the concert with that ID if there is one.
+    Piece {
+        piece: Option<Piece>,
+        concert: Option<u32>,
+    },
     RenameCombination(CombinationItem),
     RenameRecording(Recording),
     /// `extensions` are separated by commas.
@@ -142,6 +150,7 @@ pub struct Store {
     pub config_tab: RwSignal<String>,
     pub organ_name: RwSignal<String>,
     pub combinations: RwSignal<Option<Combinations>>,
+    pub concerts: RwSignal<Option<Concerts>>,
     pub tremulants: RwSignal<Option<Vec<Tremulant>>>,
     pub console: RwSignal<Option<Console>>,
     /// The keys (MIDI notes) that are held on each manual.
@@ -220,6 +229,7 @@ impl Store {
             config_tab: RwSignal::new("organ".to_string()),
             organ_name: RwSignal::new(String::new()),
             combinations: RwSignal::new(None),
+            concerts: RwSignal::new(None),
             tremulants: RwSignal::new(None),
             console: RwSignal::new(None),
             held_keys: RwSignal::new(Vec::new()),
@@ -249,6 +259,7 @@ impl Store {
     pub fn clear(&self) {
         self.organ_name.set(String::new());
         self.combinations.set(None);
+        self.concerts.set(None);
         self.controls.set(Vec::new());
         self.tremulants.set(None);
         self.console.set(None);

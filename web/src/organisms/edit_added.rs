@@ -52,6 +52,7 @@ fn open_menu(added: EditAdded, name: String) {
             title: t("recording_rename"),
             description: old_name.clone(),
             name: old_name.clone(),
+            label: None,
             max_number: None,
             on_save: Arc::new(move |name: String| {
                 change_added(path.clone(), json!({ "name": name }))

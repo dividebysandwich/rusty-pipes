@@ -7,6 +7,7 @@ use crate::shared::api::{
     Translations,
 };
 use crate::shared::combinations::is_pressing;
+use crate::shared::concerts;
 use crate::shared::store::{ConsoleLearning, Learning, attempt, store, t, tf, toast, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -32,6 +33,7 @@ const LOADING_GRACE_MS: u64 = 800;
 enum ServerMessage {
     Refetch,
     CombinationsChanged,
+    ConcertsChanged,
     TremulantsChanged,
     KeysChanged {
         held: Vec<Vec<u8>>,
@@ -78,6 +80,7 @@ enum ServerMessage {
 pub enum Resource {
     Organ,
     Combinations,
+    Concerts,
     Controls,
     Tremulants,
     Console,
@@ -90,9 +93,10 @@ pub enum Resource {
     Config,
 }
 
-const PLAY_RESOURCES: [Resource; 11] = [
+const PLAY_RESOURCES: [Resource; 12] = [
     Resource::Organ,
     Resource::Combinations,
+    Resource::Concerts,
     Resource::Controls,
     Resource::Tremulants,
     Resource::Console,
@@ -184,6 +188,13 @@ async fn fetch(resource: Resource) {
                 && !is_pressing()
             {
                 put(s.combinations, Some(combinations), asked_in);
+            }
+        }
+        Resource::Concerts => {
+            if let Ok(all) = api::get("/concerts").await
+                && !concerts::is_saving()
+            {
+                put(s.concerts, Some(all), asked_in);
             }
         }
         Resource::Controls => {
@@ -479,6 +490,7 @@ fn handle_message(message: ServerMessage) {
     match message {
         ServerMessage::Refetch => refetch_all(),
         ServerMessage::CombinationsChanged => refresh(Resource::Combinations),
+        ServerMessage::ConcertsChanged => refresh(Resource::Concerts),
         ServerMessage::TremulantsChanged => {
             refresh(Resource::Tremulants);
             refresh(Resource::Console);

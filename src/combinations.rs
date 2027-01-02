@@ -137,7 +137,7 @@ pub struct CombinationItem {
     pub name: String,
 }
 
-fn get_settings_path(file_name: &str) -> PathBuf {
+pub fn get_settings_path(file_name: &str) -> PathBuf {
     let config_path = confy::get_configuration_file_path("rusty-pipes", "settings")
         .expect("Could not get configuration file path");
     let parent = config_path.parent().expect("Could not get config parent");

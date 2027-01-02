@@ -33,6 +33,8 @@ pub enum Size {
     Large,
     /// For a text of any length: it wraps instead of being cut off.
     Wrapping,
+    /// Easy to hit while playing. The class tells how it shares the width.
+    Tall,
     /// As wide as high, for an icon.
     Icon,
 }
@@ -43,6 +45,7 @@ impl Size {
             Self::Normal => "min-h-9 flex-none px-4 whitespace-nowrap",
             Self::Large => "min-h-10.5 flex-none px-6 text-base whitespace-nowrap",
             Self::Wrapping => "min-h-9 min-w-0 px-3 py-1 text-left leading-tight wrap-anywhere",
+            Self::Tall => "h-16 min-w-0 px-4 text-lg",
             Self::Icon => "size-9 flex-none",
         }
     }

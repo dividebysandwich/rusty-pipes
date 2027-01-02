@@ -27,6 +27,8 @@
     --text-xl--line-height: calc(1.75 / 1.25);
     --text-2xl: 1.5rem;
     --text-2xl--line-height: calc(2 / 1.5);
+    --text-3xl: 1.875rem;
+    --text-3xl--line-height: calc(2.25 / 1.875);
     --font-weight-normal: 400;
     --font-weight-medium: 500;
     --font-weight-semibold: 600;
@@ -338,6 +340,9 @@
   .mb-4 {
     margin-bottom: calc(var(--spacing) * 4);
   }
+  .ml-1 {
+    margin-left: var(--spacing);
+  }
   .ml-7 {
     margin-left: calc(var(--spacing) * 7);
   }
@@ -444,6 +449,9 @@
   .w-9 {
     width: calc(var(--spacing) * 9);
   }
+  .w-16 {
+    width: calc(var(--spacing) * 16);
+  }
   .w-20 {
     width: calc(var(--spacing) * 20);
   }
@@ -533,6 +541,9 @@
   }
   .flex-1 {
     flex: 1;
+  }
+  .flex-3 {
+    flex: 3;
   }
   .flex-none {
     flex: none;
@@ -744,6 +755,9 @@
   .border-destructive {
     border-color: var(--destructive);
   }
+  .border-destructive\! {
+    border-color: var(--destructive) !important;
+  }
   .border-input {
     border-color: var(--input);
   }
@@ -931,6 +945,10 @@
     font-size: var(--text-2xl);
     line-height: var(--tw-leading, var(--text-2xl--line-height));
   }
+  .text-3xl {
+    font-size: var(--text-3xl);
+    line-height: var(--tw-leading, var(--text-3xl--line-height));
+  }
   .text-base {
     font-size: var(--text-base);
     line-height: var(--tw-leading, var(--text-base--line-height));
@@ -1038,6 +1056,9 @@
   }
   .opacity-60 {
     opacity: 60%;
+  }
+  .opacity-70 {
+    opacity: 70%;
   }
   .shadow-\[0_0_6px\] {
     --tw-shadow: 0 0 6px var(--tw-shadow-color, currentcolor);
@@ -1171,6 +1192,9 @@
     .hover\:text-foreground:hover {
       color: var(--foreground);
     }
+    .hover\:text-primary-text:hover {
+      color: var(--primary-text);
+    }
     .hover\:text-strong:hover {
       color: var(--strong);
     }
@@ -1248,6 +1272,14 @@
   .has-disabled\:opacity-50:has(:disabled) {
     opacity: 50%;
   }
+  .has-\[\>button\:first-child\:focus-visible\]\:ring-1:has( > button:first-child:focus-visible) {
+    --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+  .has-\[\>button\:first-child\:hover\]\:ring-1:has( > button:first-child:hover) {
+    --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
   .has-\[\>button\:focus-visible\]\:ring-1:has( > button:focus-visible) {
     --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
@@ -1255,6 +1287,9 @@
   .has-\[\>button\:hover\]\:ring-1:has( > button:hover) {
     --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+  .aria-invalid\:border-destructive[aria-invalid="true"] {
+    border-color: var(--destructive);
   }
   .aria-pressed\:animate-ring[aria-pressed="true"] {
     animation: var(--animate-ring);
@@ -1304,6 +1339,9 @@
       background-color: color-mix(in oklab, var(--primary) 75%, transparent);
     }
   }
+  .aria-pressed\:bg-secondary[aria-pressed="true"] {
+    background-color: var(--secondary);
+  }
   .aria-pressed\:font-semibold[aria-pressed="true"] {
     --tw-font-weight: var(--font-weight-semibold);
     font-weight: var(--font-weight-semibold);
@@ -1350,6 +1388,9 @@
   .aria-pressed\:data-current\:bg-primary[aria-pressed="true"][data-current] {
     background-color: var(--primary);
   }
+  .data-dragged\:relative[data-dragged] {
+    position: relative;
+  }
   .data-dragged\:z-10[data-dragged] {
     z-index: 10;
   }
@@ -1380,6 +1421,19 @@
   @media (width < 64rem) {
     .max-lg\:hidden {
       display: none;
+    }
+  }
+  @media (width < 40rem) {
+    .max-sm\:sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border-width: 0;
     }
   }
   @media (width >= 40rem) {

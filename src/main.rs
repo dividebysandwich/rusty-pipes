@@ -29,6 +29,7 @@ mod audio_swell;
 #[cfg(test)]
 mod audio_tests;
 mod combinations;
+mod concerts;
 mod config;
 mod console_graphics;
 mod console_layout;

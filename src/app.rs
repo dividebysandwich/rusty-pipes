@@ -15,6 +15,8 @@ use crate::recordings::{RecordingFormat, RecordingKind};
 #[serde(tag = "type")]
 pub enum WsMessage {
     CombinationsChanged,
+    /// The pieces, the concerts or the place in the running one.
+    ConcertsChanged,
     TremulantsChanged,
     AudioChanged,
     /// Files were added to the reverb folder or removed.

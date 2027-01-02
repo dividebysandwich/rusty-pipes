@@ -3,6 +3,7 @@ pub mod color_marks;
 pub mod dialog_actions;
 pub mod drag_handle;
 pub mod entry_list;
+pub mod entry_rows;
 pub mod entry_text;
 pub mod icon_select;
 pub mod keyboard_picture;

@@ -2,6 +2,8 @@ use crate::atoms::button::{Button, Size, Variant};
 use crate::organisms::audio::AudioSection;
 use crate::organisms::blower_button::BlowerButton;
 use crate::organisms::combination_panel::CombinationPanel;
+use crate::organisms::concert_line::ConcertLine;
+use crate::organisms::concerts::ConcertsSection;
 use crate::organisms::console::ConsoleSection;
 use crate::organisms::keyboards::KeyboardsSection;
 use crate::organisms::organs::OrgansSection;
@@ -23,6 +25,7 @@ pub fn PlayPage() -> impl IntoView {
         vec![
             ("stops", t("tab_stops_couplers")),
             ("keyboards", t("keyboards_title")),
+            ("concert", t("tab_concert")),
             ("console", t("console_tab")),
             ("audio", t("tab_audio")),
             ("recording", t("tab_recording")),
@@ -88,11 +91,25 @@ pub fn PlayPage() -> impl IntoView {
     // Next to everything that a combination changes
     let is_console = Memo::new(move |_| {
         let tab = s.play_tab.get();
-        !["audio", "recording", "organs"].contains(&tab.as_str())
+        !["concert", "audio", "recording", "organs"].contains(&tab.as_str())
     });
-    let has_panel =
-        Signal::derive(move || is_console.get() && s.combinations.with(Option::is_some));
-    let panel = || view! { <CombinationPanel /> };
+    let is_at_concert = Memo::new(move |_| {
+        let is_running = s
+            .concerts
+            .with(|all| all.as_ref().is_some_and(|all| all.place.is_some()));
+        is_running && s.play_tab.with(|tab| tab == "concert")
+    });
+    let has_panel = Signal::derive(move || {
+        (is_console.get() || is_at_concert.get()) && s.combinations.with(Option::is_some)
+    });
+    let panel = move || {
+        view! {
+            <Show when=move || is_console.get()>
+                <ConcertLine />
+            </Show>
+            <CombinationPanel />
+        }
+    };
     let has_footer = Signal::derive(move || has_file.get() || is_recording.get());
 
     view! {
@@ -101,6 +118,7 @@ pub fn PlayPage() -> impl IntoView {
                 "audio" => view! { <AudioSection /> }.into_any(),
                 "recording" => view! { <RecordingSection /> }.into_any(),
                 "organs" => view! { <OrgansSection /> }.into_any(),
+                "concert" => view! { <ConcertsSection /> }.into_any(),
                 "console" => view! { <ConsoleSection /> }.into_any(),
                 "keyboards" => view! { <KeyboardsSection /> }.into_any(),
                 _ => view! { <StopsSection /> }.into_any(),

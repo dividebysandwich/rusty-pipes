@@ -127,6 +127,7 @@ pub fn button_row<V: IntoView + 'static>(
             title: title.get_untracked(),
             description: t("button_count"),
             name: count.unwrap_or(USUAL_COUNT).to_string(),
+            label: None,
             max_number: Some(MAX_COUNT),
             on_save: Arc::new(move |typed: String| {
                 if let Ok(count) = typed.parse() {

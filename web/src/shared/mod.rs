@@ -1,6 +1,7 @@
 pub mod api;
 pub mod columns;
 pub mod combinations;
+pub mod concerts;
 pub mod connection;
 pub mod format;
 pub mod keys;

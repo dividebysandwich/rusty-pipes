@@ -14,7 +14,7 @@
         document.documentElement.dataset.theme = isDark ? "dark" : "light";
       } catch {}
     </script>
-    <link rel="stylesheet" href="/ui/style.css" integrity="sha384-lNhcJycwW9ZpFfqZk7JNshS5GCCK0h3HAfUbSJavuv3yW/5DSeHzF6UnVEOJcWoO"/>
+    <link rel="stylesheet" href="/ui/style.css" integrity="sha384-uDi81yf059gwuPTcJw1c6ghTAYTwKbTJ1Bgz/oXKDADokcsPzQGw4OryURTEOos0"/>
     
 <script type="module">
 import init, * as bindings from '/ui/rusty-pipes-web.js';
@@ -28,6 +28,6 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-  <link rel="modulepreload" href="/ui/rusty-pipes-web.js" crossorigin="anonymous" integrity="sha384-7SEyKRDzl3gB+lhZFruc2muM3aEHoTB3pnXJuDQb30s9Qz4EZbNgQFgRYUc1wBRC"><link rel="preload" href="/ui/rusty-pipes-web_bg.wasm" crossorigin="anonymous" integrity="sha384-KAVEefHMaaL36VZ748hHZ+IGPyiyFR0mB3muPyMbh/KRtVSE51XP9E0G0DMGQAhZ" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/ui/rusty-pipes-web.js" crossorigin="anonymous" integrity="sha384-fVUXyYqOF2sK/h+XQcsaDqK2Bj44/qtlzf9o0uRyvwgbHJvdNiIEwLeAYvaWVrDe"><link rel="preload" href="/ui/rusty-pipes-web_bg.wasm" crossorigin="anonymous" integrity="sha384-vEtVjISVpCYj7Kxgc6Nzau5ajFg45lhFNiY6pAahv9PdMHRfO5//nvHJyhCdNG7v" as="fetch" type="application/wasm"></head>
   <body></body>
 </html>

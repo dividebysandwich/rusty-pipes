@@ -4,6 +4,7 @@ use crate::{
         CombinationButton, CombinationItem, Combinations, CombinationsView, DivisionalsView, FUNCTION_KEY_COUNT, MAX_BUTTONS,
         MAX_NUMBER, SavedCombination, TypedNumber,
     },
+    concerts::{Concerts, Place},
     config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings_later},
     control_learning::{ControlLearning, ControllerButtons, LearningState},
     input::KeyboardLayout,
@@ -108,6 +109,8 @@ pub struct AppState {
     pub piano_roll_display_duration: Duration,
     pub combinations: Combinations,
     combinations_tx: Sender<Combinations>,
+    pub concerts: Concerts,
+    concerts_tx: Sender<Concerts>,
     midi_control_map_tx: Sender<MidiControlMap>,
     /// The number that was called or saved last
     pub current_combination: Option<u16>,
@@ -241,6 +244,9 @@ impl AppState {
         let console_settings = ConsoleSettings::load(&console_settings_path);
         let combinations = Combinations::load(organ_id, &organ.name, &console_settings.captured);
         let combinations_tx = json_file::start_writer(Combinations::get_file_path(organ_id));
+        let concerts_path = Concerts::get_file_path(organ_id);
+        let concerts = json_file::read(&concerts_path).unwrap_or_default();
+        let concerts_tx = json_file::start_writer(concerts_path);
         let midi_control_map_tx =
             json_file::start_writer(MidiControlMap::get_file_path(organ_id));
         let layout = &console_settings.layout;
@@ -269,6 +275,8 @@ impl AppState {
             piano_roll_display_duration: Duration::from_secs(1), // Show 1 second of history
             combinations,
             combinations_tx,
+            concerts,
+            concerts_tx,
             midi_control_map_tx,
             current_combination: None,
             called_registration: None,
@@ -804,6 +812,8 @@ impl AppState {
         state.midi_control_map = MidiControlMap::default();
         state.combinations = Combinations::default();
         state.combinations_tx = std::sync::mpsc::channel().0;
+        state.concerts = Concerts::default();
+        state.concerts_tx = std::sync::mpsc::channel().0;
         state.midi_control_map_tx = std::sync::mpsc::channel().0;
         state.organ_state_tx = discard;
         state.console_settings_path = None;
@@ -2288,6 +2298,56 @@ impl AppState {
         Ok(true)
     }
 
+    /// Changes the pieces and concerts. If the current section gets another number, it is called.
+    pub fn edit_concerts<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Concerts) -> T,
+        audio_tx: &Sender<AppMessage>,
+    ) -> T {
+        let find_current = |concerts: &Concerts| {
+            let place = concerts.place.filter(|_| !concerts.is_after)?;
+            Some((place, concerts.find_section(place)?.number))
+        };
+        let before = find_current(&self.concerts);
+        let result = edit(&mut self.concerts);
+        self.concerts_changed();
+        if let (Some(before), Some(after)) = (before, find_current(&self.concerts))
+            && before.0 == after.0
+            && before.1 != after.1
+        {
+            // The change is saved, whether it can be called or not
+            let called = self.call_combination(after.1, audio_tx);
+            self.log_button_error(called.map(|_| ()));
+        }
+        result
+    }
+
+    /// Has to be called after every change of the pieces and concerts.
+    pub fn concerts_changed(&self) {
+        let _ = self.concerts_tx.send(self.concerts.clone());
+        self.ws_broadcast(WsMessage::ConcertsChanged);
+    }
+
+    /// Moves the place in the concert and returns the number of the section there.
+    fn move_in_concert(&mut self, place: Place) -> Result<u16> {
+        ensure!(self.concerts.go_to(place), "there is no such section");
+        self.concerts_changed();
+        let section = self.concerts.find_section(place);
+        let (name, number) = section
+            .map(|s| (s.name.clone(), s.number))
+            .unwrap_or_default();
+        // The window has no other view of it
+        self.add_midi_log(format!("Concert: {} ({:03})", name, number));
+        Ok(number)
+    }
+
+    /// Calls the combination of a section. From then on "Next" follows the program.
+    /// The place also moves if the combination is empty or can't be called, so that it can go on.
+    pub fn go_to_section(&mut self, place: Place, audio_tx: &Sender<AppMessage>) -> Result<()> {
+        let number = self.move_in_concert(place)?;
+        self.call_combination(number, audio_tx).map(|_| ())
+    }
+
     /// Does what the button does on a real organ. "Set" stays on until something is saved.
     pub fn press_button(
         &mut self,
@@ -2328,7 +2388,15 @@ impl AppState {
 
     /// Calls the saved number that is so many steps away, or the last one in this direction.
     /// If it can't be called in this mode, one behind it is, or else one on the way.
+    /// While a concert runs, the steps are those of its program.
     fn step_combinations(&mut self, steps: i32, audio_tx: &Sender<AppMessage>) -> Result<()> {
+        if self.concerts.place.is_some() {
+            let Some(place) = self.concerts.find_step(steps) else {
+                self.add_midi_log("Concert: there is no other section".to_string());
+                return Ok(());
+            };
+            return self.go_to_section(place, audio_tx);
+        }
         let numbers = self
             .combinations
             .list_from(self.current_combination, steps > 0);
@@ -2377,6 +2445,13 @@ impl AppState {
             Number { number } => self.press_number(number, was_setting, audio_tx)?,
             Divisional { manual, number } => {
                 self.press_divisional(manual, number, was_setting, audio_tx)?
+            }
+            // Saves on the number that the button would call
+            Next | Previous if was_setting && self.concerts.place.is_some() => {
+                let steps = if button == Next { 1 } else { -1 };
+                let place = self.concerts.find_step(steps);
+                let number = self.move_in_concert(place.context("there is no other section")?)?;
+                self.save_combination(number, None);
             }
             Next if was_setting => {
                 let free = self.combinations.find_free(current);
@@ -2488,6 +2563,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::concerts::{ProgramEntry, Section};
     use crate::control_learning::LearningState;
     use crate::organ::{Combination, CombinationKind, Coupler, Division, Manual};
     use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
@@ -2505,6 +2581,8 @@ mod tests {
         state.midi_control_map = MidiControlMap::default();
         state.combinations = Combinations::default();
         state.combinations_tx = mpsc::channel().0;
+        state.concerts = Concerts::default();
+        state.concerts_tx = mpsc::channel().0;
         state.midi_control_map_tx = mpsc::channel().0;
         state.organ_state_tx = mpsc::channel().0;
         state.console_settings_path = None;
@@ -3175,6 +3253,8 @@ mod tests {
         state.midi_control_map = MidiControlMap::default();
         state.combinations = Combinations::default();
         state.combinations_tx = mpsc::channel().0;
+        state.concerts = Concerts::default();
+        state.concerts_tx = mpsc::channel().0;
         state.midi_control_map_tx = mpsc::channel().0;
         state.organ_state_tx = mpsc::channel().0;
         state.console_settings_path = None;
@@ -3784,6 +3864,77 @@ mod tests {
         assert_eq!(state.current_combination, Some(1));
         state.console_action(ConsoleAction::Step { by: 10 }, &tx);
         assert_eq!(state.current_combination, Some(3));
+    }
+
+    #[test]
+    fn next_follows_the_program_of_a_concert() {
+        use CombinationButton::*;
+        let (_d, mut state, _rx, tx) = console_setup();
+        let is_on = |state: &AppState| state.console.engaged_stops.contains(&1);
+        state.save_combination(1, None);
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
+        state.save_combination(2, None);
+        let sections = |numbers: &[u16]| {
+            let sections = numbers.iter().map(|&number| Section {
+                number,
+                ..Default::default()
+            });
+            sections.collect::<Vec<_>>()
+        };
+        let bach = state.concerts.add_piece("Bach".into(), sections(&[2, 1]));
+        let franck = state.concerts.add_piece("Franck".into(), sections(&[7, 2]));
+        let concert = state.concerts.add_concert("Easter".into());
+        let program = [bach, franck].map(|piece| ProgramEntry { id: 0, piece });
+        assert!(
+            state
+                .concerts
+                .change_concert(concert, "Easter".into(), program.into())
+        );
+        let number = |state: &AppState| {
+            let place = state.concerts.place?;
+            Some(state.concerts.find_section(place)?.number)
+        };
+
+        state.press_button(Set, &tx).unwrap();
+        let first = state.concerts.find_first(concert).unwrap();
+        state.go_to_section(first, &tx).unwrap();
+        assert!(is_on(&state) && !state.console.capture_armed);
+        state.press_button(Next, &tx).unwrap();
+        assert!(!is_on(&state) && number(&state) == Some(1));
+        // Other numbers can be called by hand, and an empty one changes nothing but the place
+        state.press_button(Number { number: 2 }, &tx).unwrap();
+        state.press_button(Next, &tx).unwrap();
+        assert!(is_on(&state) && number(&state) == Some(7));
+        state.press_button(Previous, &tx).unwrap();
+        assert!(!is_on(&state) && number(&state) == Some(1));
+        // The stepper of the organ does the same
+        state.console_action(ConsoleAction::Step { by: 10 }, &tx);
+        assert!(is_on(&state) && number(&state) == Some(2));
+        state.console_action(ConsoleAction::Step { by: -2 }, &tx);
+        assert!(!is_on(&state) && number(&state) == Some(1));
+
+        // Another number for the current section is called at once
+        let mut changed = state.concerts.pieces[0].sections.clone();
+        changed[1].number = 2;
+        let change = |concerts: &mut Concerts| concerts.change_piece(bach, "Bach".into(), changed);
+        assert!(state.edit_concerts(change, &tx) && is_on(&state));
+
+        // "Set" saves on the number that the button would call
+        state.press_button(Set, &tx).unwrap();
+        state.press_button(Next, &tx).unwrap();
+        assert!(number(&state) == Some(7) && is_on(&state));
+        assert!(state.combinations.numbered.contains_key(&7) && !state.console.capture_armed);
+        assert_eq!(state.combinations.numbered.len(), 3);
+        state.press_button(Next, &tx).unwrap();
+        state.press_button(Set, &tx).unwrap();
+        assert!(state.press_button(Next, &tx).is_err());
+        assert_eq!(state.combinations.numbered.len(), 3);
+
+        // "Next" is that of the numbers again
+        state.concerts.end();
+        state.press_button(Number { number: 1 }, &tx).unwrap();
+        state.press_button(Next, &tx).unwrap();
+        assert_eq!(state.current_combination, Some(2));
     }
 
     #[test]

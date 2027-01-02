@@ -42,6 +42,7 @@ pub fn add_manual_button(count: usize) -> impl IntoView {
             title: t("manual_add"),
             description: t("manual_add_hint"),
             name: tf("manual_name_fmt", &[("num", &(count + 1).to_string())]),
+            label: None,
             max_number: None,
             on_save: save.clone(),
         })

@@ -155,6 +155,65 @@ impl Combinations {
     }
 }
 
+/// A part of a piece that needs its own registration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PieceSection {
+    /// 0 for a new one.
+    pub id: u32,
+    pub name: String,
+    /// Of the combination, which can still be empty.
+    pub number: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Piece {
+    pub id: u32,
+    pub name: String,
+    pub sections: Vec<PieceSection>,
+}
+
+/// Links a concert to a piece, which can be in the same program twice.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProgramEntry {
+    /// 0 for a new one.
+    pub id: u32,
+    /// The ID of the piece.
+    pub piece: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Concert {
+    pub id: u32,
+    pub name: String,
+    pub program: Vec<ProgramEntry>,
+}
+
+/// A section of a concert, by the IDs of the concert, of the entry in its program and of the
+/// section.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub concert: u32,
+    pub entry: u32,
+    pub section: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Concerts {
+    pub pieces: Vec<Piece>,
+    pub concerts: Vec<Concert>,
+    /// Of the running concert.
+    pub place: Option<Place>,
+    /// The section that was played is gone. It came after the one at the place, or first if the
+    /// place has no section.
+    pub is_after: bool,
+}
+
+/// The answer when a piece or a concert was added.
+#[derive(Deserialize)]
+pub struct AddedConcertPart {
+    pub id: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Tremulant {
     pub id: String,

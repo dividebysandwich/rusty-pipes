@@ -147,7 +147,13 @@ pub fn DragHandle(
         let step = match event.key().as_str() {
             "ArrowUp" | "ArrowLeft" => -1,
             "ArrowDown" | "ArrowRight" => 1,
-            "Escape" => return finish(false),
+            "Escape" => {
+                if drag.with_value(Option::is_some) {
+                    // It only ends the drag, not the dialog around it
+                    event.stop_propagation();
+                }
+                return finish(false);
+            }
             _ => return,
         };
         event.prevent_default();
