@@ -18,7 +18,6 @@
     
 <script type="module">
 import init, * as bindings from '/ui/rusty-pipes-web.js';
-
 const wasm = await init({ module_or_path: '/ui/rusty-pipes-web_bg.wasm' });
 
 
@@ -28,6 +27,6 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-  <link rel="modulepreload" href="/ui/rusty-pipes-web.js" crossorigin="anonymous" integrity="sha384-hLH0Rau8zMl+T9/7aJgEKkqiJZk0F1TQGMyrq5ktHHv73+AG9i70Qfv7pTeTxf1Q"><link rel="preload" href="/ui/rusty-pipes-web_bg.wasm" crossorigin="anonymous" integrity="sha384-SKcATpbkU7qZenNQE1b2MzZ7hfuaUD+pXenel1PUhxoxJp1MtqEBXabhTnl8pJv2" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/ui/rusty-pipes-web.js" crossorigin="anonymous" integrity="sha384-uVec/cVKOP6xpZtCOIJZEq1WTv/52kSdUEov6ZVBphQApzJoolHv1jntJOfmnRfX"><link rel="preload" href="/ui/rusty-pipes-web_bg.wasm" crossorigin="anonymous" integrity="sha384-wX68zFK5eP6yAdaE+W4PsqGBKZ6TfTCxC05ZjWxwXp6+/jWchoXfPCpEALcBKE+Q" as="fetch" type="application/wasm"></head>
   <body></body>
 </html>
