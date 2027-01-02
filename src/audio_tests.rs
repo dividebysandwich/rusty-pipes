@@ -61,12 +61,21 @@ impl Harness {
     }
 }
 
+/// The stops of the fixture organ.
+fn index_of(stop: &str) -> usize {
+    match stop {
+        "Stop A" => 0,
+        "Stop B" => 1,
+        other => panic!("no such stop: {other}"),
+    }
+}
+
 fn on(note: u8, stop: &str) -> AppMessage {
-    AppMessage::NoteOn(note, 100, stop.to_string())
+    AppMessage::NoteOn(note, 100, index_of(stop))
 }
 
 fn off(note: u8, stop: &str) -> AppMessage {
-    AppMessage::NoteOff(note, stop.to_string())
+    AppMessage::NoteOff(note, index_of(stop))
 }
 
 fn fixture(mode: FixtureMode) -> (TempDir, Harness) {
@@ -344,7 +353,7 @@ fn real_organ_render() {
             &crate::organ::PerspectiveSelection::Primary,
         )
             .unwrap();
-    let stops: Vec<String> = organ.stops.iter().map(|s| s.name.clone()).collect();
+    let stops: Vec<usize> = (0..organ.stops.len()).collect();
     assert!(!stops.is_empty());
     println!("{} stops, {} ranks", stops.len(), organ.ranks.len());
     let tremulants: Vec<String> = {
@@ -355,10 +364,10 @@ fn real_organ_render() {
 
     let mut h = Harness::new(organ, rate, 0.3);
     // Spread the passage over the whole stop list.
-    let picks: Vec<&String> = stops.iter().step_by((stops.len() / 8).max(1)).collect();
+    let picks: Vec<&usize> = stops.iter().step_by((stops.len() / 8).max(1)).collect();
     for (i, stop) in picks.iter().enumerate() {
         for n in [36 + (i as u8 % 12), 48, 55, 60, 64, 67, 72] {
-            h.send(AppMessage::NoteOn(n, 100, (*stop).clone()));
+            h.send(AppMessage::NoteOn(n, 100, **stop));
         }
         h.render(40);
     }
@@ -369,7 +378,7 @@ fn real_organ_render() {
     for (i, stop) in picks.iter().enumerate() {
         if i % 2 == 0 {
             for n in [48, 60, 67] {
-                h.send(AppMessage::NoteOff(n, (*stop).clone()));
+                h.send(AppMessage::NoteOff(n, **stop));
             }
         }
     }
@@ -434,6 +443,24 @@ fn assert_same(a: &[f32], b: &[f32]) {
     let d = diff_stats(a, b);
     assert!(d.max_abs < 1e-6, "renders differ: {:?}", d);
     assert!(rms(a) > 0.01, "render is silent");
+}
+
+#[test]
+fn stops_with_the_same_name_play_their_own_pipes() {
+    let dir = TempDir::new("same-name");
+    let mut organ = build_fixture_organ(dir.path(), FixtureMode::Precached);
+    organ.stops[1].name = organ.stops[0].name.clone();
+    let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+    h.send(on(64, "Stop A"));
+    h.send(on(64, "Stop B"));
+    h.render(4);
+    h.send(off(64, "Stop B"));
+    h.render(200);
+    let both = h.out.len();
+    h.send(off(64, "Stop A"));
+    h.render(200);
+    // The first one sounds on until it is released itself
+    assert!(rms(&h.out[both / 2..both]) > 0.001 && rms(&h.out[h.out.len() - 1000..]) < 1e-4);
 }
 
 #[test]
@@ -831,7 +858,7 @@ fn a_slow_key_makes_the_pipe_speak_softly_at_first() {
             wind.fast_key_ms = 0.01;
         }
         let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
-        h.send(AppMessage::NoteOn(64, velocity, "Stop A".to_string()));
+        h.send(AppMessage::NoteOn(64, velocity, index_of("Stop A")));
         h.render(60);
         let level = |blocks: std::ops::Range<usize>| {
             rms(&h.out[blocks.start * BLOCK * 2..blocks.end * BLOCK * 2])

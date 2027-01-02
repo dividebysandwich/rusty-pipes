@@ -41,7 +41,6 @@ pub struct AudioEngine {
     /// Finished voices are dropped on their own thread, as freeing memory can take a while.
     finished_voice_tx: mpsc::Sender<Voice>,
 
-    stop_name_to_index_map: HashMap<String, usize>,
     /// Rank links per stop index, resolved once so note-ons don't allocate.
     stop_links: Vec<Vec<StopRankLink>>,
     /// Per-perspective and per-enclosure gains. `*_prev` is the value the
@@ -111,13 +110,6 @@ impl AudioEngine {
         let (finished_voice_tx, finished_voice_rx) = mpsc::channel::<Voice>();
         thread::spawn(move || finished_voice_rx.into_iter().for_each(drop));
 
-        let stop_name_to_index_map: HashMap<String, usize> = organ
-            .stops
-            .iter()
-            .enumerate()
-            .map(|(i, stop)| (stop.name.clone(), i))
-            .collect();
-
         let stop_links: Vec<Vec<StopRankLink>> =
             organ.stops.iter().map(|s| s.effective_links()).collect();
         let perspective_count = organ.perspectives.len().max(1);
@@ -141,7 +133,6 @@ impl AudioEngine {
             ir_request: 0,
             loader_pool,
             finished_voice_tx,
-            stop_name_to_index_map,
             stop_links,
             perspective_gain: vec![1.0; perspective_count],
             perspective_gain_prev: vec![1.0; perspective_count],
@@ -267,7 +258,6 @@ impl AudioEngine {
                 &self.organ,
                 &mut self.voices,
                 &mut self.voice_counter,
-                &self.stop_name_to_index_map,
                 &self.loader_pool,
                 &mut self.pending_note_queue,
                 &mut self.active_tremulants_ids,
@@ -289,7 +279,6 @@ impl AudioEngine {
             active_notes,
             held_pipes,
             voice_counter,
-            stop_name_to_index_map,
             stop_links,
             active_tremulants_ids,
             loader_pool,
@@ -310,7 +299,6 @@ impl AudioEngine {
                     organ,
                     voices,
                     voice_counter,
-                    stop_name_to_index_map,
                     stop_links,
                     active_tremulants_ids,
                     *delays_pipes,

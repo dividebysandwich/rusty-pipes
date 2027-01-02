@@ -360,7 +360,6 @@ pub fn process_note_on(
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     voice_counter: &mut u64,
-    stop_map: &HashMap<String, usize>,
     stop_links: &[Vec<StopRankLink>],
     active_tremulants: &HashMap<String, bool>,
     delays_pipes: bool,
@@ -368,12 +367,12 @@ pub fn process_note_on(
     loader_pool: &LoaderPool,
 ) {
     let frames = |ms: f32| (ms.clamp(0.0, 5000.0) * sample_rate as f32 / 1000.0) as usize;
-    if let AppMessage::NoteOn(note, velocity, stop_name) = msg {
+    if let AppMessage::NoteOn(note, velocity, stop_index) = msg {
         let note_on_time = Instant::now();
-        if let Some(stop_index) = stop_map.get(&stop_name) {
+        if let Some(links) = stop_links.get(stop_index) {
             let mut new_notes = Vec::new();
 
-            for link in &stop_links[*stop_index] {
+            for link in links {
                 let Some(pipe_note) = link.pipe_for_key(note) else {
                     continue;
                 };
@@ -414,7 +413,7 @@ pub fn process_note_on(
                                 pipe_note,
                                 start_time: start.time,
                                 start_frame: start.frame,
-                                stop_index: *stop_index,
+                                stop_index,
                                 rank_id: rank_id.clone(),
                                 is_alt,
                                 voice_id: start.voice_id,
@@ -448,7 +447,7 @@ pub fn process_note_on(
                                     pipe_note,
                                     start_time: note_on_time,
                                     start_frame: clock.frame(),
-                                    stop_index: *stop_index,
+                                    stop_index,
                                     rank_id: rank_id.clone(),
                                     is_alt,
                                     voice_id,
@@ -481,7 +480,6 @@ pub fn process_message(
     organ: &Arc<Organ>,
     voices: &mut HashMap<u64, Voice>,
     voice_counter: &mut u64,
-    stop_map: &HashMap<String, usize>,
     loader_pool: &LoaderPool,
     pending_queue: &mut VecDeque<AppMessage>,
     active_tremulants: &mut HashMap<String, bool>,
@@ -504,30 +502,28 @@ pub fn process_message(
                 });
             }
 
-            if let Some(idx) = stop_map.get(&s) {
-                if let Some(list) = active_notes.get_mut(&n) {
-                    // Partition into notes to release and notes to keep
-                    let (to_release, to_keep) = list
-                        .drain(..)
-                        .partition(|active_note| active_note.stop_index == *idx);
-                    *list = to_keep;
+            if let Some(list) = active_notes.get_mut(&n) {
+                // Partition into notes to release and notes to keep
+                let (to_release, to_keep) = list
+                    .drain(..)
+                    .partition(|active_note| active_note.stop_index == s);
+                *list = to_keep;
 
-                    for stopped in to_release {
-                        trigger_note_release(
-                            stopped,
-                            clock,
-                            held_pipes,
-                            organ,
-                            voices,
-                            sample_rate,
-                            voice_counter,
-                            loader_pool,
-                        );
-                    }
+                for stopped in to_release {
+                    trigger_note_release(
+                        stopped,
+                        clock,
+                        held_pipes,
+                        organ,
+                        voices,
+                        sample_rate,
+                        voice_counter,
+                        loader_pool,
+                    );
+                }
 
-                    if list.is_empty() {
-                        active_notes.remove(&n);
-                    }
+                if list.is_empty() {
+                    active_notes.remove(&n);
                 }
             }
         }

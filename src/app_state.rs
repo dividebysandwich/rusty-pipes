@@ -802,13 +802,10 @@ impl AppState {
     /// Tells the audio engine what the console wants to sound right now.
     fn sync_console(&mut self, audio_tx: &Sender<AppMessage>) {
         for change in self.console.sync(&self.organ) {
-            let Some(stop) = self.organ.stops.get(change.stop_index) else {
-                continue;
-            };
             let msg = if change.on {
-                AppMessage::NoteOn(change.note, change.velocity, stop.name.clone())
+                AppMessage::NoteOn(change.note, change.velocity, change.stop_index)
             } else {
-                AppMessage::NoteOff(change.note, stop.name.clone())
+                AppMessage::NoteOff(change.note, change.stop_index)
             };
             let _ = audio_tx.send(msg);
         }
@@ -2424,11 +2421,12 @@ mod tests {
     }
 
     fn drain(rx: &mpsc::Receiver<AppMessage>) -> Vec<String> {
+        let name = |stop: usize| ["Stop A", "Stop B", "Stop C", "Stop D"][stop];
         let mut out: Vec<String> = rx
             .try_iter()
             .map(|m| match m {
-                AppMessage::NoteOn(n, _, s) => format!("on {} {}", n, s),
-                AppMessage::NoteOff(n, s) => format!("off {} {}", n, s),
+                AppMessage::NoteOn(n, _, s) => format!("on {} {}", n, name(s)),
+                AppMessage::NoteOff(n, s) => format!("off {} {}", n, name(s)),
                 other => format!("{:?}", other),
             })
             .collect();

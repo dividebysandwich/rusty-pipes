@@ -101,10 +101,10 @@ pub struct LoadingState {
 /// Messages sent from the TUI and MIDI threads to the Audio thread.
 #[derive(Debug)]
 pub enum AppMessage {
-    /// MIDI Note On event. (key, velocity, stop name)
-    NoteOn(u8, u8, String),
-    /// MIDI Note Off event. (key, stop name)
-    NoteOff(u8, String),
+    /// MIDI Note On event. (key, velocity, index of the stop). Names of stops aren't unique.
+    NoteOn(u8, u8, usize),
+    /// MIDI Note Off event. (key, index of the stop)
+    NoteOff(u8, usize),
     /// A command to stop all currently playing notes.
     AllNotesOff,
     /// Set the reverb impulse response file path, or no reverb.
