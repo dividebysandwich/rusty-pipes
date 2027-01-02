@@ -23,6 +23,9 @@ use crate::organ_library;
 use crate::organ_manuals;
 use crate::organ_switches::{Switch, SwitchLogic, find_knobs, find_shared_switches, needs_switch};
 use crate::switch_network::SwitchNetwork;
+use crate::crescendo::AddedPedal;
+use crate::organ_crescendo::add_crescendos;
+use crate::stop_sound::{SoundProbe, pick_probes};
 
 /// Top-level structure for the entire organ definition.
 #[derive(Debug, Default)]
@@ -56,6 +59,8 @@ pub struct Organ {
     pub unstored_in_generals: HashSet<ConsoleElement>,
     pub unstored_in_divisionals: HashSet<ConsoleElement>,
     pub enclosures: Vec<Enclosure>,
+    /// The steps of the crescendo pedals among them, as they come with the organ.
+    pub crescendos: Vec<AddedPedal>,
     /// Levels of ranks that sliders of the console set (`Organ::switch_network`).
     pub voicing: Voicing,
     /// The buttons that step through registrations, if the organ has a
@@ -191,7 +196,7 @@ pub struct Manual {
     pub name: String,
     pub short_name: String,
     pub is_pedal: bool,
-    /// By the player, see `Organ::with_added_manuals`.
+    /// By the player, see `Organ::with_additions`.
     pub is_added: bool,
     pub first_midi_note: u8,
     pub key_count: u8,
@@ -287,6 +292,8 @@ pub struct Enclosure {
     pub setting: Option<Setting>,
     /// Whether only the console moves it, like an indicator.
     pub is_fixed: bool,
+    /// By the player: a crescendo pedal, see `Organ::with_additions`.
+    pub is_added: bool,
 }
 
 /// A control that the definition of the organ wants to be as it was left, unlike a pedal.
@@ -463,6 +470,16 @@ pub struct Rank {
     /// Indices into `Organ::enclosures` of the swell boxes this rank sits in.
     /// Each of them makes it softer.
     pub enclosures: Arc<[usize]>,
+    /// Of the lowest pipe in feet, if the organ definition says so
+    pub length: Option<f32>,
+    /// To find out how the rank sounds
+    pub probes: Arc<[SoundProbe]>,
+}
+
+/// The length in feet for a harmonic number of an organ definition, which counts from 64'.
+pub fn parse_length(harmonic_number: &str) -> Option<f32> {
+    let number: f32 = harmonic_number.trim().parse().ok()?;
+    (number > 0.0).then(|| 64.0 / number)
 }
 
 /// Represents a Windchest Group (defines shared tremulants/enclosures).
@@ -926,6 +943,17 @@ impl Organ {
         };
 
         organ_manuals::add_missing_manuals(&mut organ);
+        add_crescendos(&mut organ);
+        let mut offsets: HashMap<String, BTreeSet<i16>> = HashMap::new();
+        for link in organ.stops.iter().flat_map(|stop| stop.effective_links()) {
+            let of_rank = offsets.entry(link.rank_id).or_default();
+            of_rank.insert(link.note_offset);
+        }
+        for (id, rank) in &mut organ.ranks {
+            if let Some(offsets) = offsets.get(id) {
+                rank.probes = pick_probes(rank, offsets, target_sample_rate).into();
+            }
+        }
 
         let organ_id = &organ_library::register_organ(path);
         if compress_precache && !pre_cache {

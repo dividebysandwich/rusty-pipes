@@ -217,6 +217,7 @@ mod tests {
             column: None,
             is_key_noise: false,
             active,
+            is_played: false,
             binding: None,
         }
     }

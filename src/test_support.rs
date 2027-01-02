@@ -282,6 +282,8 @@ pub fn build_fixture_organ(dir: &Path, mode: FixtureMode) -> Organ {
                 is_percussive: false,
                 perspective: 0,
                 enclosures: Arc::default(),
+                length: None,
+                probes: Arc::default(),
             },
         );
     }

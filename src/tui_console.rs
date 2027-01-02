@@ -14,6 +14,7 @@ use ratatui::{
 };
 use rust_i18n::t;
 
+use crate::crescendo::StepScale;
 use crate::console_state::{ConsoleAction, ConsoleView, ItemView};
 use crate::midi_control::ConsoleTargetKind;
 
@@ -39,7 +40,8 @@ enum Cell {
     Tremulant { id: String, name: String, on: bool },
     Switch { index: usize, name: String, on: bool },
     Combination { index: usize, name: String, bound: bool },
-    Enclosure { index: usize, name: String, position: f32, bound: bool },
+    /// `scale` is that of a crescendo
+    Enclosure { index: usize, name: String, position: f32, scale: Option<StepScale>, bound: bool },
     Perspective { index: usize, name: String, level: f32, loaded: bool, enabled: bool },
 }
 
@@ -93,6 +95,7 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
         index: e.index,
         name: e.name.clone(),
         position: e.position,
+        scale: e.scale().cloned(),
         bound: e.pedal.is_some(),
     }));
     extras.extend(view.perspectives.iter().map(|p| Cell::Perspective {
@@ -176,17 +179,22 @@ fn cell_line(cell: &Cell) -> Line<'static> {
         Cell::Enclosure {
             name,
             position,
+            scale,
             bound,
             ..
         } => {
             let filled = (position * 8.0).round() as usize;
+            let value = match scale {
+                Some(scale) => format!("{}/{}", scale.find_step(*position), scale.step_count),
+                None => format!("{:>3.0}%", position * 100.0),
+            };
             Line::from(format!(
-                "{}{} {}{} {:>3.0}%",
+                "{}{} {}{} {}",
                 name,
                 note_mark(*bound),
                 "█".repeat(filled),
                 "░".repeat(8 - filled.min(8)),
-                position * 100.0
+                value
             ))
         }
         Cell::Perspective { name, level, loaded, enabled, .. } => {
@@ -404,10 +412,18 @@ pub fn handle_key(
                         channel: next,
                     }
                 }
-                Cell::Enclosure { index, position, .. } => ConsoleAction::SetEnclosure {
-                    index: *index,
-                    position: (position + step).clamp(0.0, 1.0),
-                },
+                Cell::Enclosure { index, position, scale, .. } => {
+                    // A crescendo moves by one of its steps
+                    let position = match scale {
+                        Some(scale) => {
+                            let current = scale.find_step(*position);
+                            let next = if up { current + 1 } else { current.saturating_sub(1) };
+                            scale.find_position(next.min(scale.step_count))
+                        }
+                        None => (position + step).clamp(0.0, 1.0),
+                    };
+                    ConsoleAction::SetEnclosure { index: *index, position }
+                }
                 Cell::Perspective { index, level, .. } => ConsoleAction::SetPerspectiveLevel {
                     index: *index,
                     level: (level + step).clamp(0.0, 2.0),

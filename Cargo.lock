@@ -6151,6 +6151,7 @@ dependencies = [
  "quick-xml 0.43.0",
  "ratatui",
  "rayon",
+ "realfft",
  "rfd",
  "ringbuf",
  "rubato",

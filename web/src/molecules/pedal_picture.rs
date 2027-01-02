@@ -1,3 +1,4 @@
+use crate::shared::pedal::PedalScale;
 use leptos::ev;
 use leptos::prelude::*;
 use std::time::Duration;
@@ -7,13 +8,14 @@ const OPEN_ANGLE: f64 = 8.0;
 /// How long it keeps showing where it was moved to while the server takes that over.
 const HOLD_MS: u64 = 600;
 
-/// A swell pedal from the side: the toe is up while the box is closed.
+/// A pedal from the side: the toe is up while it is closed.
 #[component]
 pub fn PedalPicture(
     #[prop(into)] label: Signal<String>,
-    /// From 0 (closed) to 100.
+    /// From 0 (closed) to 1.
     #[prop(into)]
-    percent: Signal<f64>,
+    position: Signal<f64>,
+    #[prop(into)] scale: Signal<PedalScale>,
     on_move: Callback<f64>,
     color: &'static str,
 ) -> impl IntoView {
@@ -25,27 +27,31 @@ pub fn PedalPicture(
         }
     };
     on_cleanup(clear_timer);
-    let shown = move || moved.get().unwrap_or_else(|| percent.get());
+    let open = move || scale.with(PedalScale::open);
+    let shown = move || {
+        let value = || scale.with(|scale| scale.to_value(position.get()));
+        moved.get().unwrap_or_else(value)
+    };
     let on_input = move |event: ev::Event| {
-        let Ok(position) = event_target_value(&event).parse::<f64>() else {
+        let Ok(value) = event_target_value(&event).parse::<f64>() else {
             return;
         };
         clear_timer();
-        moved.set(Some(position));
+        moved.set(Some(value));
         let release = move || {
             moved.try_set(None);
         };
         timer.set_value(set_timeout_with_handle(release, Duration::from_millis(HOLD_MS)).ok());
-        on_move.run(position);
+        on_move.run(value / scale.with_untracked(PedalScale::open));
     };
-    let angle = move || CLOSED_ANGLE + shown() / 100.0 * (OPEN_ANGLE - CLOSED_ANGLE);
+    let angle = move || CLOSED_ANGLE + shown() / open() * (OPEN_ANGLE - CLOSED_ANGLE);
     view! {
         <span class="relative flex flex-col items-center gap-1 rounded-md px-4 has-focus-visible:ring-1 has-focus-visible:ring-primary">
             <input
                 type="range"
                 aria-label=move || label.get()
                 min="0"
-                max="100"
+                max=open
                 prop:value=shown
                 class="absolute inset-0 size-full cursor-ns-resize touch-none opacity-0 [writing-mode:vertical-lr]"
                 on:input=on_input
@@ -58,7 +64,7 @@ pub fn PedalPicture(
                     <path d="M14 25V31M20 25V31M40 25V31M46 25V31" stroke="var(--primary-foreground)" stroke-width="1.5"></path>
                 </g>
             </svg>
-            <span class="text-sm text-muted-foreground tabular-nums">{move || format!("{:.0}%", shown())}</span>
+            <span class="text-sm text-muted-foreground tabular-nums">{move || scale.with(|scale| scale.describe(shown()))}</span>
         </span>
     }
 }

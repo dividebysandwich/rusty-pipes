@@ -243,10 +243,13 @@ impl AppState {
         let combinations_tx = json_file::start_writer(Combinations::get_file_path(organ_id));
         let midi_control_map_tx =
             json_file::start_writer(MidiControlMap::get_file_path(organ_id));
-        let added_manuals = &console_settings.layout.added_manuals;
-        let organ = match added_manuals.is_empty() {
-            true => organ,
-            false => Arc::new(organ.with_added_manuals(added_manuals)),
+        let layout = &console_settings.layout;
+        let has_additions = !layout.added_manuals.is_empty()
+            || !layout.added_pedals.is_empty()
+            || !layout.changed_crescendos.is_empty();
+        let organ = match has_additions {
+            false => organ,
+            true => Arc::new(organ.with_additions(layout)),
         };
         let console = ConsoleState::new(&organ, &console_settings);
         let keyboard_manual = organ.manuals.iter().position(|m| !m.is_pedal).unwrap_or(0);
@@ -916,7 +919,9 @@ impl AppState {
         self.console.advance(&organ, Some(ms.min(1000.0)));
         self.console_moved_at = Some(now);
         self.follow_switches(audio_tx);
-        if self.console.engaged_switches != switches {
+        // A pedal that follows another slowly can be a crescendo
+        let plays_others = self.console.move_crescendos(&organ);
+        if plays_others || self.console.engaged_switches != switches {
             self.sync_console(audio_tx);
             self.ws_broadcast(WsMessage::ConsoleChanged);
         }
@@ -935,6 +940,10 @@ impl AppState {
 
     /// Tells the engine how far an enclosure is open.
     fn send_enclosure(&self, index: usize, audio_tx: &Sender<AppMessage>) {
+        // The pedals of the player only play stops
+        if self.organ.enclosures.get(index).is_some_and(|e| e.is_added) {
+            return;
+        }
         let gain = self.console.enclosure_gain(&self.organ, index);
         let _ = audio_tx.send(AppMessage::SetEnclosureLevel(index, gain));
         let position = self.console.enclosure_positions.get(index).copied();
@@ -1293,7 +1302,7 @@ impl AppState {
 
     /// Has to be called after every change of the keyboards, pedals or channels of the manuals.
     pub fn update_assigned_inputs(&self) {
-        let mut inputs = self.console.list_assigned_inputs();
+        let mut inputs = self.console.list_assigned_inputs(&self.organ);
         let learn = self.console_learn.as_ref();
         inputs.learns_pedal_until = learn
             .filter(|l| l.target == ConsoleTargetKind::Enclosure)
@@ -1408,7 +1417,7 @@ impl AppState {
         self.follow_switches(audio_tx);
     }
 
-    fn follow_switches(&mut self, audio_tx: &Sender<AppMessage>) {
+    pub fn follow_switches(&mut self, audio_tx: &Sender<AppMessage>) {
         let organ = Arc::clone(&self.organ);
         self.console.follow_switches(&organ);
         for index in self.console.follow_controls(&organ) {
@@ -1633,7 +1642,9 @@ impl AppState {
         if let Some(slot) = self.console.enclosure_positions.get_mut(index) {
             *slot = position;
             self.send_enclosure(index, audio_tx);
-            if self.move_console_control(index, audio_tx) {
+            let organ = Arc::clone(&self.organ);
+            let plays_others = self.console.move_crescendos(&organ);
+            if self.move_console_control(index, audio_tx) || plays_others {
                 self.sync_console(audio_tx);
             }
             self.ws_broadcast(WsMessage::ConsoleChanged);
@@ -2597,9 +2608,9 @@ mod tests {
         state.console.store(&state.organ, &mut saved);
         let json = serde_json::to_string(&saved).unwrap();
         let saved: ConsoleSettings = serde_json::from_str(&json).unwrap();
-        let organ = state.organ.with_added_manuals(&[]);
+        let organ = state.organ.with_additions(&Default::default());
         assert_eq!((organ.manuals.len(), organ.stops.len()), (2, 2));
-        let organ = organ.with_added_manuals(&saved.layout.added_manuals);
+        let organ = organ.with_additions(&saved.layout);
         let channels = state.console.manual_channels.clone();
         let console = ConsoleState::new(&organ, &saved);
         assert_eq!(console.engaged_stops, [0, 2].into());
@@ -2670,6 +2681,291 @@ mod tests {
         let usual = suggest_file_manuals(&state.organ, &state.midi_file_channels);
         assert!(usual[&0].is_some());
         assert_eq!(state.midi_file_manuals, [(0, usual[&0]), (2, None)].into());
+    }
+
+    #[test]
+    fn a_crescendo_pedal_adds_to_the_drawn_stops() {
+        use crate::crescendo::StepTarget;
+        let (_d, mut state, rx, tx) = console_setup();
+        let own = state.organ.enclosures.len();
+        let id = state.add_pedal("Crescendo".into(), &tx);
+        let solo = state.add_manual("Solo".into(), &tx);
+        state
+            .change_manual(&solo, None, Some([1].into()), &tx)
+            .unwrap();
+        let copy = state.organ.stops[2].id_str.clone();
+        let ids = [0, 1].map(|index| state.organ.stops[index].id_str.clone());
+        state.change_pedal(&id, None, Some(4), &tx).unwrap();
+        let mut set = |target, step| state.set_step(&id, step, target, true, &tx);
+        set(StepTarget::Stop(&ids[1]), 2).unwrap();
+        set(StepTarget::Coupler("c1"), 3).unwrap();
+        set(StepTarget::Stop(&copy), 4).unwrap();
+        for wrong in [StepTarget::Stop("none"), StepTarget::Coupler("none")] {
+            assert!(set(wrong, 1).is_err());
+        }
+        assert!(set(StepTarget::Stop(&ids[1]), 5).is_err());
+
+        state.play_manual_key(0, 60, 100, &tx);
+        state.console_action(ConsoleAction::ToggleStop { index: 0 }, &tx);
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+        let move_to = |state: &mut AppState, position| {
+            let action = ConsoleAction::SetEnclosure {
+                index: own,
+                position,
+            };
+            state.console_action(action, &tx);
+        };
+        // The second step plays a stop of the other manual, the third couples it
+        move_to(&mut state, 0.5);
+        assert_eq!(drain(&rx), [""; 0]);
+        let view = state.console_view();
+        let stop = &view.manuals[1].stops[0];
+        assert!(stop.is_played && !stop.active);
+        assert!(!view.manuals[0].stops[0].is_played);
+        move_to(&mut state, 0.75);
+        assert_eq!(drain(&rx), ["on 60 Stop B"]);
+        assert!(state.console_view().manuals[0].couplers[0].is_played);
+        // The drawn stop stays as it was
+        move_to(&mut state, 0.0);
+        assert_eq!(drain(&rx), ["off 60 Stop B"]);
+        assert_eq!(state.console.engaged_stops, [0].into());
+
+        // What is drawn can be taken into a step
+        state.take_step(&id, 1, &tx).unwrap();
+        let pedal = &state.console.layout.added_pedals[0];
+        assert_eq!(pedal.stops[&ids[0]], [1].into());
+        state.play_manual_key(0, 60, 0, &tx);
+        drain(&rx);
+
+        // It starts closed, and keeps the steps but not those of a manual that is gone
+        move_to(&mut state, 1.0);
+        let mut saved = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut saved);
+        assert!(!saved.enclosures.contains_key(&id));
+        let console = ConsoleState::new(&state.organ, &saved);
+        assert_eq!(console.enclosure_positions[own], 0.0);
+        assert_eq!(console.layout, state.console.layout);
+        state.remove_manual(&solo, &tx).unwrap();
+        assert!(
+            !state.console.layout.added_pedals[0]
+                .stops
+                .contains_key(&copy)
+        );
+        assert_eq!(state.console.enclosure_positions[own], 1.0);
+
+        state.remove_pedal(&id, &tx).unwrap();
+        assert!(state.remove_pedal(&id, &tx).is_err());
+        assert_eq!(state.organ.enclosures.len(), own);
+        state.play_manual_key(0, 60, 100, &tx);
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+    }
+
+    #[test]
+    fn the_steps_of_the_player_replace_the_crescendo_of_the_organ() {
+        use crate::crescendo::StepTarget;
+        use crate::organ::Enclosure;
+        use crate::organ_crescendo::add_crescendos;
+        use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
+        use crate::switch_network::{
+            Control, ControlLink, Link, LinkAction, NetworkCombination, Stage, StoredSwitch,
+            SwitchNetwork,
+        };
+        let (_d, mut state, rx, tx) = console_setup();
+        let mut organ = state.organ.with_additions(&Default::default());
+        // Switch 0 plays the first stop. The crescendo turns the switches 2 and 3 on, which act
+        // on the stops through 4 and 5, but only while switch 1 is on.
+        let follow = |switch: usize| SwitchLogic {
+            switches: vec![switch],
+            function: SwitchFunction::Or,
+        };
+        organ.switches = (0..8).map(|_| Switch::default()).collect();
+        organ.stops[0].follows = Some(follow(4));
+        organ.stops[0].knob = Some(0);
+        organ.stops[1].follows = Some(follow(5));
+        organ.stops[1].knob = Some(7);
+        let if_enabled = |source, dest| Link {
+            source,
+            dest,
+            source_on: true,
+            condition: Some((1, true)),
+            reevaluates: true,
+            on_activation: LinkAction::Engage,
+            on_deactivation: LinkAction::Disengage,
+        };
+        let links = vec![
+            Link::follow(0, 4),
+            Link::follow(7, 5),
+            if_enabled(2, 4),
+            if_enabled(3, 5),
+        ];
+        // It also turns a tremulant on with switch 11 and a knob, 13, but another knob, 12, off
+        let step = |activator, stored: [bool; 5]| NetworkCombination {
+            activator,
+            can_engage: true,
+            can_disengage: true,
+            is_stage: true,
+            elements: [2, 3, 11, 12, 13]
+                .into_iter()
+                .zip(stored)
+                .map(|(switch, stored)| StoredSwitch {
+                    switch,
+                    memory: None,
+                    stored,
+                    inverted: false,
+                })
+                .collect(),
+        };
+        organ.switches.extend((0..6).map(|_| Switch::default()));
+        for (index, switch) in organ.switches.iter_mut().enumerate() {
+            switch.id = index.to_string();
+        }
+        let combinations = vec![
+            step(8, [false; 5]),
+            step(9, [true, false, false, false, false]),
+            step(10, [true, true, true, false, true]),
+        ];
+        let stage = |(value, switch)| Stage {
+            control: 0,
+            value,
+            switch,
+            engage_rising: true,
+            disengage_rising: true,
+            engage_falling: true,
+            disengage_falling: true,
+        };
+        let stages = [(0.0, 8), (64.0, 9), (127.0, 10)].map(stage).into();
+        let network = SwitchNetwork::new(
+            links,
+            combinations,
+            vec![Control::default(), Control::default()],
+            stages,
+            vec![ControlLink::new(1, 0)],
+            &[0, 1, 7, 12, 13].into(),
+        );
+        for index in [2, 3, 8, 9, 10, 11] {
+            organ.switches[index].is_driven = network.is_driven(index);
+            organ.switches[index].is_indicator = true;
+        }
+        assert!(organ.switches[3].is_driven);
+        organ.tremulants.get_mut("001").unwrap().follows = Some(follow(11));
+        organ.switch_network = Some(network);
+        organ.enclosures.push(Enclosure {
+            id: "control0".into(),
+            control: Some(0),
+            ..Default::default()
+        });
+        // A slider on a page for the same crescendo
+        organ.enclosures.insert(
+            1,
+            Enclosure {
+                id: "control1".into(),
+                control: Some(1),
+                is_unlisted: true,
+                ..Default::default()
+            },
+        );
+        add_crescendos(&mut organ);
+        assert_eq!(organ.crescendos[0].id, "control0");
+        let ids = [0, 1].map(|index: usize| organ.stops[index].id_str.clone());
+        assert_eq!(organ.crescendos.len(), 1);
+        let steps = &organ.crescendos[0];
+        assert_eq!(
+            (steps.scale.step_count, &steps.scale.starts),
+            (2, &vec![64, 127])
+        );
+        assert_eq!(steps.stops[&ids[0]], [1, 2].into());
+        assert_eq!(steps.stops[&ids[1]], [2].into());
+
+        let index = organ.enclosures.len() - 1;
+        state.console = ConsoleState::new(&organ, &ConsoleSettings::default());
+        state.organ = Arc::new(organ);
+        let move_to = |state: &mut AppState, position| {
+            state.console_action(ConsoleAction::SetEnclosure { index, position }, &tx);
+            let mut sent = drain(&rx);
+            sent.retain(|message| message.starts_with('o'));
+            sent
+        };
+        let crescendo = |state: &AppState| state.console_view().enclosures[index].crescendo.clone();
+        let switch = |state: &mut AppState, on| {
+            state.console.set_switch(&state.organ.clone(), 1, on);
+            state.follow_switches(&tx);
+            state.sync_console(&tx);
+            let mut sent = drain(&rx);
+            sent.retain(|message| message.starts_with('o'));
+            sent
+        };
+        // The switches of the organ play it
+        state.play_manual_key(1, 60, 100, &tx);
+        assert!(move_to(&mut state, 1.0).is_empty());
+        assert_eq!(switch(&mut state, true), ["on 60 Stop B"]);
+        let view = state.console_view();
+        assert!(view.manuals[1].stops[0].is_played && !view.manuals[1].stops[0].active);
+        assert_eq!(crescendo(&state).unwrap().is_default, Some(true));
+
+        assert!(state.active_tremulants.contains("001"));
+
+        // What can't be changed replaces nothing
+        let unknown = StepTarget::Stop("none");
+        assert!(state.set_step("control0", 2, unknown, true, &tx).is_err());
+        let known = StepTarget::Stop(&ids[1]);
+        assert!(state.set_step("control0", 3, known, true, &tx).is_err());
+        state.change_pedal("control0", None, Some(2), &tx).unwrap();
+        assert_eq!(crescendo(&state).unwrap().is_default, Some(true));
+
+        // A new pedal leaves alone what is drawn while the crescendo is open
+        state.console.set_switch(&state.organ.clone(), 12, true);
+        let added = state.add_pedal("Mine".into(), &tx);
+        state.remove_pedal(&added, &tx).unwrap();
+        assert!(state.console.engaged_switches.contains(&12));
+        // Only what the player has drawn lasts
+        let mut saved = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut saved);
+        let restored = ConsoleState::new(&state.organ, &saved);
+        assert!(state.console.engaged_switches.contains(&13));
+        assert!(
+            restored.engaged_switches.contains(&12) && !restored.engaged_switches.contains(&13)
+        );
+        state.play_manual_key(1, 60, 100, &tx);
+        drain(&rx);
+
+        // The steps of the player, which start as a copy
+        let target = StepTarget::Stop(&ids[1]);
+        state.set_step("control0", 2, target, false, &tx).unwrap();
+        assert!(drain(&rx).contains(&"off 60 Stop B".to_string()));
+        assert_eq!(crescendo(&state).unwrap().is_default, Some(false));
+        // What isn't in the table stays with the organ
+        assert!(state.active_tremulants.contains("001"));
+        assert!(state.console.engaged_switches.is_superset(&[12, 13].into()));
+        state.set_step("control0", 1, target, true, &tx).unwrap();
+        // It sounds from there on, and the pedal stands at the second step
+        assert_eq!(drain(&rx), ["on 60 Stop B"]);
+        assert_eq!(move_to(&mut state, 0.0), ["off 60 Stop B"]);
+        assert_eq!(move_to(&mut state, 0.5), ["on 60 Stop B"]);
+        // The switch of the organ still counts
+        assert_eq!(switch(&mut state, false), ["off 60 Stop B"]);
+        assert_eq!(switch(&mut state, true), ["on 60 Stop B"]);
+
+        // All that open it start closed
+        let mut saved = ConsoleSettings::default();
+        state.console.store(&state.organ, &mut saved);
+        assert_eq!(saved.enclosures.keys().collect::<Vec<_>>(), ["e1"]);
+        let restored = ConsoleState::new(&state.organ, &saved);
+        assert!(
+            restored
+                .engaged_switches
+                .is_disjoint(&[2, 3, 9, 10, 11].into())
+        );
+
+        state.reset_steps("control0", &tx).unwrap();
+        assert_eq!(crescendo(&state).unwrap().is_default, Some(true));
+        let mut sent = drain(&rx);
+        sent.retain(|message| message.starts_with('o'));
+        assert_eq!(sent, ["off 60 Stop B"]);
+        assert_eq!(move_to(&mut state, 1.0), ["on 60 Stop B"]);
+        assert!(move_to(&mut state, 0.0).len() == 1);
+        assert!(!state.console.engaged_switches.contains(&13));
+        assert!(state.remove_pedal("control0", &tx).is_err());
+        assert!(state.reset_steps("e1", &tx).is_err());
     }
 
     #[test]
@@ -4073,7 +4369,10 @@ mod tests {
         move_pedal(&mut state, 4, 0, &source);
         assert_eq!(move_pedal(&mut state, 4, 127, &source), [1.0, 0.0]);
         assert_eq!(pedals(&state), [Some("Pedals, CC 4".to_string()), None]);
-        assert_eq!(state.assigned_inputs.lock().unwrap().pedals[0].1, 0);
+        assert_eq!(
+            state.assigned_inputs.lock().unwrap().pedals[0].1,
+            state.organ.enclosures[0].id.as_str().into()
+        );
         let ports = vec!["Pedals 24:0".to_string()];
         let reconnected = TuiMessage::MidiPortsChanged(ports.clone(), ports);
         state.handle_tui_message(reconnected, &tx).unwrap();

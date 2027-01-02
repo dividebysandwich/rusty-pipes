@@ -22,8 +22,9 @@ use crate::organ::{
     Tremulant, drop_shared_word,
 };
 use crate::organ_knobs::list_stop_columns;
+use crate::crescendo::{AddedPedal, Played, StepScale, find_played};
 use crate::organ_switches::{set_member, turn_on, update_engaged};
-use crate::switch_network::{CONTROL_MAX, Moving, NetworkState};
+use crate::switch_network::{CONTROL_MAX, Moving, NetworkState, SwitchNetwork};
 
 /// How deep coupler chains without a filter are followed (manual -> coupler
 /// -> manual -> ...).
@@ -262,6 +263,8 @@ const CLIENT_VELOCITY: u8 = 100;
 /// State of the console while an organ is loaded.
 #[derive(Debug, Clone, Default)]
 pub struct ConsoleState {
+    /// What the crescendo pedals of the player add to the drawn stops.
+    played: Played,
     /// What is on, including what follows switches.
     pub engaged_stops: BTreeSet<usize>,
     pub engaged_couplers: BTreeSet<usize>,
@@ -310,7 +313,7 @@ pub struct ConsoleState {
     unknown_captures: HashMap<String, SavedRegistration>,
     /// See `ConsoleSettings::midi_files`.
     pub midi_files: BTreeMap<String, BTreeMap<u8, Option<String>>>,
-    /// The added manuals are also in the organ, see `Organ::with_added_manuals`.
+    /// The added manuals are also in the organ, see `Organ::with_additions`.
     pub layout: ConsoleLayout,
     /// Whether the switches come from the file, not from what followed them.
     pub has_saved_switches: bool,
@@ -441,7 +444,11 @@ impl ConsoleState {
         state.follow_switches(organ);
         for (i, enclosure) in organ.enclosures.iter().enumerate() {
             state.pedals[i] = settings.pedals.get(&enclosure.id).cloned();
-            if let Some(position) = settings.enclosures.get(&enclosure.id) {
+            if organ.is_crescendo(enclosure) {
+                // It starts closed, so that it doesn't play unexpectedly
+                state.enclosure_positions[i] = 0.0;
+                state.move_control(organ, i);
+            } else if let Some(position) = settings.enclosures.get(&enclosure.id) {
                 state.enclosure_positions[i] = position.clamp(0.0, 1.0);
                 state.move_control(organ, i);
             }
@@ -473,8 +480,96 @@ impl ConsoleState {
         state
     }
 
-    /// Finds everything again after manuals were added to the organ or removed. No key may be
-    /// held then.
+    /// Lets the switches of the console turn off what these crescendos of the organ play, before
+    /// the player's steps replace those of the organ or the other way round. Returns the knobs
+    /// that the player has drawn, for `open_crescendos`.
+    pub fn close_crescendos(&mut self, organ: &Organ, pedals: &[usize]) -> Vec<usize> {
+        let Some(network) = &organ.switch_network else {
+            return Vec::new();
+        };
+        let mut state = NetworkState {
+            engaged: &mut self.engaged_switches,
+            values: &mut self.control_values,
+            moving: &mut self.moving,
+        };
+        close_crescendos(organ, network, &mut state, pedals)
+    }
+
+    /// Moves them back to where their pedals are.
+    pub fn open_crescendos(&mut self, organ: &Organ, pedals: &[usize], drawn: &[usize]) {
+        for &index in pedals {
+            self.move_control(organ, index);
+        }
+        self.advance(organ, None);
+        for &switch in drawn {
+            self.set_switch(organ, switch, true);
+        }
+        self.follow_switches(organ);
+    }
+
+    /// The switches that are on without the crescendos of the organ, which start closed the next
+    /// time.
+    fn list_lasting_switches(&self, organ: &Organ) -> BTreeSet<usize> {
+        let mut engaged = self.engaged_switches.clone();
+        let Some(network) = &organ.switch_network else {
+            return engaged;
+        };
+        let pedals = organ.enclosures.iter().zip(&self.enclosure_positions);
+        let open = pedals.enumerate().filter(|(_, (pedal, position))| {
+            **position > 0.0 && organ.find_crescendo(&pedal.id).is_some()
+        });
+        let open: Vec<usize> = open.map(|(index, _)| index).collect();
+        if !open.is_empty() {
+            let mut state = NetworkState {
+                engaged: &mut engaged,
+                values: &mut self.control_values.clone(),
+                moving: &mut self.moving.clone(),
+            };
+            for switch in close_crescendos(organ, network, &mut state, &open) {
+                network.set_switch(&mut state, switch, true);
+            }
+        }
+        engaged
+    }
+
+    /// Some organs have a switch that lets their crescendo act.
+    fn is_crescendo_enabled(&self, organ: &Organ, pedal: &AddedPedal) -> bool {
+        let enclosure = organ.enclosures.iter().find(|e| e.id == pedal.id);
+        let control = enclosure.and_then(|e| e.control);
+        let (Some(network), Some(control)) = (&organ.switch_network, control) else {
+            return true;
+        };
+        network.is_crescendo_enabled(control, &self.engaged_switches)
+    }
+
+    /// Plays the steps of the player at the positions of the crescendo pedals. Returns whether
+    /// that plays something else than before.
+    pub fn move_crescendos(&mut self, organ: &Organ) -> bool {
+        let changed = self.layout.changed_crescendos.iter();
+        let changed = changed.filter(|pedal| self.is_crescendo_enabled(organ, pedal));
+        let pedals = self.layout.added_pedals.iter().chain(changed);
+        let played = find_played(organ, pedals, &self.enclosure_positions);
+        let is_changed = played != self.played;
+        self.played = played;
+        is_changed
+    }
+
+    /// The same together with what the switches of the organ play for its own crescendos.
+    fn find_played_by_all(&self, organ: &Organ) -> Played {
+        let is_own = |pedal: &&AddedPedal| {
+            let mut changed = self.layout.changed_crescendos.iter();
+            !changed.any(|other| other.id == pedal.id) && self.is_crescendo_enabled(organ, pedal)
+        };
+        let own = organ.crescendos.iter().filter(is_own);
+        let own = find_played(organ, own, &self.enclosure_positions);
+        Played {
+            stops: &own.stops | &self.played.stops,
+            couplers: &own.couplers | &self.played.couplers,
+        }
+    }
+
+    /// Finds everything again after manuals or pedals were added to the organ or removed. No key
+    /// may be held then.
     pub fn move_to(&mut self, old: &Organ, new: &Organ) {
         let stops = new.stops.iter().enumerate();
         let stops: HashMap<&str, usize> = stops.map(|(i, s)| (s.id_str.as_str(), i)).collect();
@@ -505,6 +600,13 @@ impl ConsoleState {
         self.keyboards = keyboards.collect();
         self.held = vec![BTreeMap::new(); places.len()];
         self.held_by_file = self.held.clone();
+        let find_pedal = |id: &str| old.enclosures.iter().position(|other| other.id == id);
+        let places = new.enclosures.iter().map(|pedal| find_pedal(&pedal.id));
+        let places: Vec<Option<usize>> = places.collect();
+        let positions = places.iter().map(|place| place.map(|i| self.enclosure_positions[i]));
+        self.enclosure_positions = positions.map(Option::unwrap_or_default).collect();
+        let pedals = places.iter().map(|place| self.pedals[(*place)?].clone());
+        self.pedals = pedals.collect();
         self.boxes = list_boxes(new);
         self.columns = list_stop_columns(new);
     }
@@ -537,7 +639,7 @@ impl ConsoleState {
             .filter(|c| c.follows.is_none())
             .map(|c| c.id.clone())
             .collect();
-        settings.switches = list_switch_states(organ, &self.engaged_switches);
+        settings.switches = list_switch_states(organ, &self.list_lasting_switches(organ));
         let pedals = organ.enclosures.iter().zip(&self.pedals);
         settings.pedals = pedals
             .filter_map(|(e, pedal)| Some((e.id.clone(), pedal.clone()?)))
@@ -546,6 +648,7 @@ impl ConsoleState {
             .enclosures
             .iter()
             .zip(&self.enclosure_positions)
+            .filter(|(e, _)| !organ.is_crescendo(e))
             .map(|(e, p)| (e.id.clone(), *p))
             .collect();
         settings.perspective_levels = organ
@@ -875,14 +978,16 @@ impl ConsoleState {
             .position(|p| p.as_ref().is_some_and(is_source))
     }
 
-    pub fn list_assigned_inputs(&self) -> AssignedInputs {
+    pub fn list_assigned_inputs(&self, organ: &Organ) -> AssignedInputs {
         let keyboards = self.keyboards.iter().zip(&self.manual_channels);
-        let pedals = self.pedals.iter().enumerate();
+        let pedals = organ.enclosures.iter().zip(&self.pedals);
         AssignedInputs {
             keyboards: keyboards
                 .filter_map(|(k, channel)| Some((k.clone()?, (*channel)?)))
                 .collect(),
-            pedals: pedals.filter_map(|(i, p)| Some((p.clone()?, i))).collect(),
+            pedals: pedals
+                .filter_map(|(e, p)| Some((p.clone()?, e.id.as_str().into())))
+                .collect(),
             learns_pedal_until: None,
         }
     }
@@ -909,6 +1014,30 @@ impl ConsoleState {
             .filter(|(_, boxes)| boxes.contains(&enclosure))
             .map(|(manual, _)| manual)
             .collect()
+    }
+
+    fn describe_crescendo(&self, organ: &Organ, id: &str) -> Option<CrescendoView> {
+        let default = organ.find_crescendo(id);
+        let layout = &self.layout;
+        let mut own = layout.added_pedals.iter().chain(&layout.changed_crescendos);
+        let own = own.find(|pedal| pedal.id == id);
+        let pedal = own.or(default)?;
+        let to_view = |steps_of: &dyn Fn(&str) -> Option<BTreeSet<u8>>, id: &String| {
+            let steps = steps_of(id)?.into_iter().collect();
+            let id = id.clone();
+            Some(StepsView { id, steps })
+        };
+        // The organ may have lost some of them since
+        let stops = organ.stops.iter().map(|s| &s.id_str);
+        let stops = stops.filter_map(|id| to_view(&|id| pedal.stops.get(id).cloned(), id));
+        let couplers = organ.couplers.iter().map(|c| &c.id);
+        let couplers = couplers.filter_map(|id| to_view(&|id| pedal.couplers.get(id).cloned(), id));
+        Some(CrescendoView {
+            scale: pedal.scale.clone(),
+            is_default: default.map(|_| own.is_none()),
+            stops: stops.collect(),
+            couplers: couplers.collect(),
+        })
     }
 
     fn label_enclosure(&self, organ: &Organ, index: usize) -> String {
@@ -1035,6 +1164,7 @@ impl ConsoleState {
     /// A pipe reached both directly and through a coupler is started once
     /// and only released when nothing holds it any more.
     pub fn sync(&mut self, organ: &Organ) -> Vec<NoteChange> {
+        self.move_crescendos(organ);
         let (mut wanted, keys) = self.wanted(organ);
         if !organ.key_switches.is_empty() && keys != self.division_keys {
             // Some consoles let other things follow the keys
@@ -1168,10 +1298,31 @@ impl ConsoleState {
     }
 }
 
+/// Moves these pedals of the organ to 0. Returns the knobs that the player has drawn: those that
+/// the crescendos can turn as well, but are on for another reason.
+fn close_crescendos(
+    organ: &Organ,
+    network: &SwitchNetwork,
+    state: &mut NetworkState,
+    pedals: &[usize],
+) -> Vec<usize> {
+    let mut drawn = Vec::new();
+    for control in pedals.iter().filter_map(|&index| organ.enclosures[index].control) {
+        drawn.extend(network.list_engaged_besides(control, state));
+        network.set_control(state, control, 0.0);
+    }
+    // Some follow their pedal slowly
+    network.settle(state);
+    drawn.retain(|switch| organ.switches[*switch].is_operated());
+    drawn
+}
+
 /// Sends keys to the divisions they sound, directly and through couplers.
 struct Router<'a> {
     organ: &'a Organ,
     engaged_stops: &'a BTreeSet<usize>,
+    /// Those that crescendo pedals play. They don't follow the switch of the blower themselves.
+    played_stops: &'a BTreeSet<usize>,
     /// Whether the blower is on. The stops of the organ follow its switch themselves, their
     /// second knobs don't.
     has_wind: bool,
@@ -1188,10 +1339,11 @@ struct Router<'a> {
 
 impl<'a> Router<'a> {
     fn new(state: &'a ConsoleState, organ: &'a Organ) -> Self {
-        let engaged = state.engaged_couplers.iter();
+        let engaged = state.engaged_couplers.union(&state.played.couplers);
         Self {
             organ,
             engaged_stops: &state.engaged_stops,
+            played_stops: &state.played.stops,
             has_wind: organ
                 .blower
                 .is_none_or(|blower| state.engaged_switches.contains(&blower)),
@@ -1298,7 +1450,8 @@ impl<'a> Router<'a> {
             return;
         };
         for stop in &division.stop_indices {
-            if !self.engaged_stops.contains(stop) {
+            let is_played = self.has_wind && self.played_stops.contains(stop);
+            if !is_played && !self.engaged_stops.contains(stop) {
                 continue;
             }
             // Only the stops of the organ have pipes
@@ -1431,6 +1584,7 @@ impl SavedRegistration {
         if let Some(saved) = &self.switches {
             let switches = organ.switches.iter().enumerate();
             return switches
+                .filter(|(_, s)| s.keeps_state())
                 .filter_map(|(i, s)| Some((i, *saved.get(&s.id)?)))
                 .collect();
         }
@@ -1533,6 +1687,8 @@ pub struct ItemView {
     /// Whether it is a stop that only makes the sound of the keys
     pub is_key_noise: bool,
     pub active: bool,
+    /// Whether a crescendo plays it, no matter if it is drawn.
+    pub is_played: bool,
     /// The MIDI event(s) bound to this element, for display.
     pub binding: Option<String>,
 }
@@ -1591,6 +1747,35 @@ pub struct EnclosureView {
     pub settings_page: Option<String>,
     /// Where such a setting is when the organ is new.
     pub default_position: Option<f32>,
+    /// Whether the player has added it. Then it can be renamed and removed.
+    pub is_added: bool,
+    /// Only for a crescendo pedal
+    pub crescendo: Option<CrescendoView>,
+}
+
+/// What a crescendo pedal adds to the drawn stops. Its steps count from 1.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CrescendoView {
+    #[serde(flatten)]
+    pub scale: StepScale,
+    /// Whether the steps are those that came with the organ, or none if it has none for it.
+    pub is_default: Option<bool>,
+    pub stops: Vec<StepsView>,
+    pub couplers: Vec<StepsView>,
+}
+
+impl EnclosureView {
+    /// Where its steps are if it is a crescendo.
+    pub fn scale(&self) -> Option<&StepScale> {
+        self.crescendo.as_ref().map(|crescendo| &crescendo.scale)
+    }
+}
+
+/// The steps that a stop or coupler plays in.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct StepsView {
+    pub id: String,
+    pub steps: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1632,6 +1817,7 @@ pub struct ConsoleView {
 
 impl ConsoleState {
     pub fn view(&self, organ: &Organ, tremulants: &BTreeSet<String>) -> ConsoleView {
+        let played = self.find_played_by_all(organ);
         let combination_item = |index: usize| ItemView {
             index,
             id: organ.combinations[index].id.clone(),
@@ -1640,6 +1826,7 @@ impl ConsoleState {
             column: None,
             is_key_noise: false,
             active: false,
+            is_played: false,
             binding: None,
         };
         let manuals = organ
@@ -1664,6 +1851,7 @@ impl ConsoleState {
                             column: self.columns.get(si).copied().flatten(),
                             is_key_noise: organ.stops[si].is_key_noise,
                             active: self.is_stop_drawn(organ, si),
+                            is_played: played.stops.contains(&si),
                             binding: None,
                         });
                     }
@@ -1706,6 +1894,7 @@ impl ConsoleState {
                             column: None,
                             is_key_noise: false,
                             active: self.is_coupler_drawn(organ, i),
+                            is_played: played.couplers.contains(&i),
                             binding: None,
                         })
                         .collect(),
@@ -1757,6 +1946,8 @@ impl ConsoleState {
                     unlisted: e.is_unlisted,
                     settings_page: e.setting.as_ref().map(|s| s.page.clone()),
                     default_position: e.setting.as_ref().map(|s| s.default_position),
+                    is_added: e.is_added,
+                    crescendo: self.describe_crescendo(organ, &e.id),
                 })
                 .collect(),
             engaged_switches: self.engaged_switches.iter().copied().collect(),
@@ -1775,6 +1966,7 @@ impl ConsoleState {
                         let lamp = organ.switches[index].lamp.unwrap_or(index);
                         self.engaged_switches.contains(&lamp)
                     },
+                    is_played: false,
                     binding: None,
                 })
                 .collect(),

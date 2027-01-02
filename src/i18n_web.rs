@@ -164,6 +164,25 @@ pub fn web_translations() -> Value {
     );
     s.insert("manuals".into(), t!("web.manuals").into());
     s.insert("pedals".into(), t!("web.pedals").into());
+    s.insert("pedal_add".into(), t!("web.pedal_add").into());
+    s.insert("pedal_add_hint".into(), t!("web.pedal_add_hint").into());
+    s.insert("pedal_edit".into(), t!("web.pedal_edit").into());
+    s.insert("pedal_remove".into(), t!("web.pedal_remove").into());
+    s.insert(
+        "pedal_remove_hint".into(),
+        t!("web.pedal_remove_hint").into(),
+    );
+    s.insert("crescendo".into(), t!("web.crescendo").into());
+    s.insert("steps_edit".into(), t!("web.steps_edit").into());
+    s.insert("steps_count".into(), t!("web.steps_count").into());
+    s.insert("steps_hint".into(), t!("web.steps_hint").into());
+    s.insert("step_take".into(), t!("web.step_take").into());
+    s.insert("steps_fill".into(), t!("web.steps_fill").into());
+    s.insert("steps_fill_ask".into(), t!("web.steps_fill_ask").into());
+    s.insert("steps_fill_hint".into(), t!("web.steps_fill_hint").into());
+    s.insert("steps_reset".into(), t!("web.steps_reset").into());
+    s.insert("steps_reset_ask".into(), t!("web.steps_reset_ask").into());
+    s.insert("steps_reset_hint".into(), t!("web.steps_reset_hint").into());
     s.insert(
         "tab_stops_couplers".into(),
         t!("web.tab_stops_couplers").into(),

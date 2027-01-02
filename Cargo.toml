@@ -28,6 +28,7 @@ simplelog = "0.12"
 midly = "0.5"
 clap = { version = "4.6.0", features = ["derive"] }
 fft-convolver = "0.4.0"
+realfft = "3.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.149"
 quick-xml = { version = "0.43", features = ["serde", "serialize"] }

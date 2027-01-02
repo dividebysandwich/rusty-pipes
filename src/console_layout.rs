@@ -1,5 +1,5 @@
 //! What the player changes about the console of an organ: manuals of their own, which play
-//! stops of the others, and the order of the manuals and pedals.
+//! stops of the others, crescendo pedals, and the order of the manuals and pedals.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::app::{AppMessage, WsMessage};
 use crate::app_state::AppState;
 use crate::combinations::MAX_BUTTONS;
+use crate::crescendo::AddedPedal;
 use crate::midi_file::{FileManuals, suggest_file_manuals};
-use crate::organ::{ConsoleElement, Division, Manual, Organ, Rank, Stop};
+use crate::organ::{ConsoleElement, Division, Enclosure, Manual, Organ, Rank, Stop};
 
 /// As many as most keyboards have, from C2 on.
 const FIRST_NOTE: u8 = 36;
@@ -34,7 +35,11 @@ pub struct AddedManual {
 #[serde(default)]
 pub struct ConsoleLayout {
     pub added_manuals: Vec<AddedManual>,
-    /// How many were ever added
+    pub added_pedals: Vec<AddedPedal>,
+    /// Crescendo pedals of the organ whose steps the player has changed, by the IDs of their
+    /// enclosures.
+    pub changed_crescendos: Vec<AddedPedal>,
+    /// How many of both were ever added
     pub added_count: u32,
     /// IDs from the lowest to the highest manual. Empty for the order of the organ.
     pub manual_order: Vec<String>,
@@ -96,12 +101,13 @@ impl ConsoleLayout {
 }
 
 impl Organ {
-    /// A copy with these manuals instead of those that were added before. They come after the
-    /// manuals of the organ, and their stops after its stops, so that nothing else moves.
+    /// A copy with the manuals and pedals of this layout instead of those that were added before.
+    /// They come after the ones of the organ, and their stops after its stops, so that nothing
+    /// else moves.
     ///
     /// Each stop that is picked for a manual gets a second knob there, which is drawn on its own.
     /// The copy has no pipes: only the sound engine needs them, and it has the original.
-    pub fn with_added_manuals(&self, added: &[AddedManual]) -> Organ {
+    pub fn with_additions(&self, layout: &ConsoleLayout) -> Organ {
         let ranks = self.ranks.iter().map(|(id, rank)| {
             let rank = Rank {
                 name: rank.name.clone(),
@@ -109,6 +115,7 @@ impl Organ {
                 division_id: rank.division_id.clone(),
                 windchest_group_id: rank.windchest_group_id.clone(),
                 enclosures: Arc::clone(&rank.enclosures),
+                probes: Arc::clone(&rank.probes),
                 pipes: HashMap::new(),
                 ..*rank
             };
@@ -122,7 +129,7 @@ impl Organ {
         // Each added manual has one of its own
         let added_before = self.manuals.len() - manuals.len();
         let mut divisions = self.divisions[..self.divisions.len() - added_before].to_vec();
-        for manual in added {
+        for manual in &layout.added_manuals {
             let first_stop = stops.len();
             for id in &manual.stops {
                 let own = &stops[..own_stop_count];
@@ -157,6 +164,24 @@ impl Organ {
                 tremulant_ids: Vec::new(),
             });
         }
+        let mut enclosures = self.enclosures.clone();
+        enclosures.retain(|pedal| !pedal.is_added);
+        enclosures.extend(layout.added_pedals.iter().map(|pedal| Enclosure {
+            id: pedal.id.clone(),
+            name: pedal.name.clone(),
+            min_level: 1.0,
+            is_added: true,
+            ..Default::default()
+        }));
+        // The switches of the console leave the stops alone if the player has changed the steps
+        let mut switch_network = self.switch_network.clone();
+        if let Some(network) = &mut switch_network {
+            let is_changed =
+                |e: &&Enclosure| layout.changed_crescendos.iter().any(|c| c.id == e.id);
+            let changed = self.enclosures.iter().filter(is_changed);
+            let controls: Vec<usize> = changed.filter_map(|e| e.control).collect();
+            network.replace_crescendos(&controls);
+        }
         // What combinations leave alone, they leave alone on the added manuals as well
         let with_copies = |elements: &HashSet<ConsoleElement>| {
             let is_stop = |element: &&ConsoleElement| matches!(element, ConsoleElement::Stop(_));
@@ -183,13 +208,14 @@ impl Organ {
             divisions,
             couplers: self.couplers.clone(),
             switches: self.switches.clone(),
-            switch_network: self.switch_network.clone(),
+            switch_network,
             key_switches: self.key_switches.clone(),
             shared_switches: self.shared_switches.clone(),
             blower: self.blower,
             unstored_in_generals,
             unstored_in_divisionals,
-            enclosures: self.enclosures.clone(),
+            enclosures,
+            crescendos: self.crescendos.clone(),
             voicing: self.voicing.clone(),
             stepper: self.stepper,
             wind: self.wind.clone(),
@@ -198,6 +224,21 @@ impl Organ {
             console_graphics: self.console_graphics.clone(),
         }
     }
+}
+
+/// The pedals of the organ whose crescendo is played by others than before: by the switches of the
+/// console or by the steps of the player.
+fn list_replaced_crescendos(old: &Organ, new: &Organ) -> Vec<usize> {
+    let (Some(before), Some(after)) = (&old.switch_network, &new.switch_network) else {
+        return Vec::new();
+    };
+    let pedals = old.enclosures.iter().enumerate();
+    pedals
+        .filter(|(_, pedal)| old.find_crescendo(&pedal.id).is_some())
+        .filter_map(|(index, pedal)| Some((index, pedal.control?)))
+        .filter(|(_, c)| before.is_crescendo_replaced(*c) != after.is_crescendo_replaced(*c))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 impl AppState {
@@ -211,7 +252,7 @@ impl AppState {
             name,
             stops: Vec::new(),
         });
-        self.added_manuals_changed(audio_tx);
+        self.layout_changed(audio_tx);
         id
     }
 
@@ -245,7 +286,7 @@ impl AppState {
         if let Some(stops) = stops {
             manual.stops = stops;
         }
-        self.added_manuals_changed(audio_tx);
+        self.layout_changed(audio_tx);
         Ok(())
     }
 
@@ -255,7 +296,7 @@ impl AppState {
         let layout = &mut self.console.layout;
         layout.added_manuals.retain(|manual| manual.id != *id);
         layout.manual_order.retain(|other| other != id);
-        self.added_manuals_changed(audio_tx);
+        self.layout_changed(audio_tx);
         self.combinations.remove_manual(id);
         self.current_divisionals.remove(id);
         self.combinations_changed();
@@ -266,15 +307,21 @@ impl AppState {
     }
 
     /// Builds the console again and finds everything in it by its ID.
-    fn added_manuals_changed(&mut self, audio_tx: &Sender<AppMessage>) {
-        let organ = self
-            .organ
-            .with_added_manuals(&self.console.layout.added_manuals);
+    pub fn layout_changed(&mut self, audio_tx: &Sender<AppMessage>) {
+        let organ = self.organ.with_additions(&self.console.layout);
         let ids = |organ: &Organ| {
             let stops = organ.stops.iter().map(|stop| stop.id_str.clone());
             let manuals = organ.manuals.iter().map(|manual| manual.id.clone());
-            (stops.collect::<Vec<_>>(), manuals.collect::<Vec<_>>())
+            let pedals = organ.enclosures.iter().map(|pedal| pedal.id.clone());
+            (
+                stops.collect::<Vec<_>>(),
+                manuals.collect::<Vec<_>>(),
+                pedals.collect::<Vec<_>>(),
+            )
         };
+        // The pedals of the organ keep their places
+        let replaced = list_replaced_crescendos(&self.organ, &organ);
+        let drawn = self.console.close_crescendos(&self.organ, &replaced);
         if ids(&organ) != ids(&self.organ) {
             // The numbers that wait for an input or a key may belong to others now
             self.cancel_console_learn();
@@ -301,7 +348,22 @@ impl AppState {
             self.midi_file_manuals = routes.collect();
             self.console.move_to(&self.organ, &organ);
         }
+        // The crescendo pedals forget the stops of added manuals that are gone
+        for stop in self.organ.stops.iter().filter(|s| s.copy_of.is_some()) {
+            if !organ.stops.iter().any(|other| other.id_str == stop.id_str) {
+                let layout = &mut self.console.layout;
+                let pedals = layout.added_pedals.iter_mut();
+                for pedal in pedals.chain(&mut layout.changed_crescendos) {
+                    pedal.stops.remove(&stop.id_str);
+                }
+            }
+        }
         self.organ = Arc::new(organ);
+        let organ = Arc::clone(&self.organ);
+        self.console.open_crescendos(&organ, &replaced, &drawn);
+        if !replaced.is_empty() {
+            self.follow_switches(audio_tx);
+        }
         self.update_assigned_inputs();
         self.sync_console(audio_tx);
         self.save_console_settings();
@@ -363,16 +425,19 @@ mod tests {
             unstored_in_generals: [ConsoleElement::Stop(1)].into(),
             ..Default::default()
         };
-        let solo = |stops: &[&str]| AddedManual {
-            id: "added1".to_string(),
-            stops: stops.iter().map(|id| id.to_string()).collect(),
+        let solo = |stops: &[&str]| ConsoleLayout {
+            added_manuals: vec![AddedManual {
+                id: "added1".to_string(),
+                stops: stops.iter().map(|id| id.to_string()).collect(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        let organ = organ.with_added_manuals(&[solo(&["a", "b"])]);
+        let organ = organ.with_additions(&solo(&["a", "b"]));
         let both = [ConsoleElement::Stop(1), ConsoleElement::Stop(3)];
         assert_eq!(organ.unstored_in_generals, both.into());
         // The copies of before don't count
-        let organ = organ.with_added_manuals(&[solo(&["b", "a"])]);
+        let organ = organ.with_additions(&solo(&["b", "a"]));
         let both = [ConsoleElement::Stop(1), ConsoleElement::Stop(2)];
         assert_eq!(organ.unstored_in_generals, both.into());
         assert!(organ.unstored_in_divisionals.is_empty());

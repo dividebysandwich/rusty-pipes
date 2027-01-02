@@ -115,6 +115,8 @@ pub enum Dialog {
     },
     /// For the added manual with that ID.
     ChooseStops(String),
+    /// For the crescendo pedal with that ID.
+    Crescendo(String),
     RenameCombination(CombinationItem),
     RenameRecording(Recording),
     /// `extensions` are separated by commas.

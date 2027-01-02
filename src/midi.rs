@@ -39,7 +39,7 @@ pub fn midi_note_to_name(note: u8) -> String {
 }
 
 /// A key held on a MIDI device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldNote {
     /// The channel after the mapping of the device.
     pub channel: u8,
@@ -139,8 +139,8 @@ fn process_live_midi_message(
     let assigned = assigned_inputs.lock().ok().and_then(|inputs| {
         if msg_type == 0xB0 && is_pedal_controller(message[1]) {
             let is_pedal = |p: &PedalInput| p.keyboard == keyboard && p.controller == message[1];
-            if let Some((_, index)) = inputs.pedals.iter().find(|(p, _)| is_pedal(p)) {
-                return Some((channel, RecordingTrack::Enclosure(*index)));
+            if let Some((_, id)) = inputs.pedals.iter().find(|(p, _)| is_pedal(p)) {
+                return Some((channel, RecordingTrack::Enclosure(Arc::clone(id))));
             }
         }
         let manual = inputs.keyboards.iter().find(|(k, _)| *k == keyboard)?;
@@ -165,10 +165,10 @@ fn process_live_midi_message(
     if let Some(mut recorder_guard) = shared_recorder.lock().ok().filter(|_| !learns_pedal) {
         if let Some(recorder) = recorder_guard.as_mut() {
             if let Some(target) = released {
-                recorder.record(target, 0x80 | raw_channel, message[1], 0);
+                recorder.record(target.clone(), 0x80 | raw_channel, message[1], 0);
             }
-            for &target in &targets {
-                recorder.record(target, status, message[1], message[2]);
+            for target in &targets {
+                recorder.record(target.clone(), status, message[1], message[2]);
             }
         }
     }
@@ -193,7 +193,7 @@ fn track_held_notes(
     target: HeldNote,
     message: &[u8],
 ) -> (Option<RecordingTarget>, Vec<RecordingTarget>) {
-    let mut targets = vec![target.recording];
+    let mut targets = vec![target.recording.clone()];
     let mut released = None;
     let Ok(mut held) = held_notes.lock() else {
         return (None, targets);
@@ -202,7 +202,7 @@ fn track_held_notes(
         (0x90, note, velocity) if velocity > 0 => {
             let old = held.insert((raw_channel, note), target);
             let old = old.map(|pressed| pressed.recording);
-            released = old.filter(|old| *old != target.recording);
+            released = old.filter(|old| *old != targets[0]);
         }
         (0x80 | 0x90, note, _) => {
             if let Some(pressed) = held.remove(&(raw_channel, note)) {
@@ -212,7 +212,7 @@ fn track_held_notes(
         // All Notes Off
         (0xB0, 123, _) => held.retain(|&(channel, _), pressed| {
             if channel == raw_channel && !targets.contains(&pressed.recording) {
-                targets.push(pressed.recording);
+                targets.push(pressed.recording.clone());
             }
             channel != raw_channel
         }),
@@ -722,7 +722,7 @@ mod tests {
                 TuiMessage::MidiNoteOn(_, _, source) => Some(source),
                 _ => None,
             });
-            let recorded = held.lock().unwrap()[&(0, 60)].recording;
+            let recorded = held.lock().unwrap()[&(0, 60)].recording.clone();
             (source.unwrap(), recorded)
         };
         let (source, recorded) = play("Piano 24:0");
@@ -740,7 +740,11 @@ mod tests {
             controller: 4,
         };
         inputs.lock().unwrap().keyboards.push((keyboard, 5));
-        inputs.lock().unwrap().pedals.push((pedal, 1));
+        inputs
+            .lock()
+            .unwrap()
+            .pedals
+            .push((pedal, "swell 1".into()));
         let recorder = Arc::new(Mutex::new(Some(MidiRecorder::new(&Default::default()))));
         let (tui_tx, _rx) = mpsc::channel();
         let play = |message: [u8; 3]| {
@@ -766,7 +770,7 @@ mod tests {
         let counts = guard.as_ref().unwrap().count_events();
         let expected = [
             (RecordingTrack::Keyboards, 2),
-            (RecordingTrack::Enclosure(1), 1),
+            (RecordingTrack::Enclosure("swell 1".into()), 1),
         ];
         assert_eq!(counts, expected);
     }

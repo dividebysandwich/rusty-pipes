@@ -21,17 +21,17 @@ const KEYBOARD_TRACK: &str = "Assigned keyboards";
 const ENCLOSURE_TRACK: &str = "Swell box ";
 
 /// The part of a recording that an event belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RecordingTrack {
     Main,
     /// From a keyboard that is assigned to the manual that has the channel
     Keyboards,
-    /// From the pedal that is assigned to this swell box
-    Enclosure(usize),
+    /// From the pedal that is assigned to the swell box or crescendo with this ID
+    Enclosure(Arc<str>),
 }
 
 /// Where an event is recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordingTarget {
     pub channel: u8,
     pub track: RecordingTrack,
@@ -61,7 +61,6 @@ pub struct MidiRecorder {
     tracks: BTreeMap<RecordingTrack, Track>,
     started: Instant,
     organ_name: String,
-    enclosure_ids: Vec<String>,
 }
 
 impl MidiRecorder {
@@ -70,7 +69,6 @@ impl MidiRecorder {
             tracks: BTreeMap::new(),
             started: Instant::now(),
             organ_name: organ.name.clone(),
-            enclosure_ids: organ.enclosures.iter().map(|e| e.id.clone()).collect(),
         }
     }
 
@@ -124,7 +122,9 @@ impl MidiRecorder {
     #[cfg(test)]
     pub fn count_events(&self) -> Vec<(RecordingTrack, usize)> {
         let tracks = self.tracks.iter();
-        tracks.map(|(track, t)| (*track, t.events.len())).collect()
+        tracks
+            .map(|(track, t)| (track.clone(), t.events.len()))
+            .collect()
     }
 
     /// The names have to live as long as the file.
@@ -132,10 +132,7 @@ impl MidiRecorder {
         let name = |track: &RecordingTrack| match track {
             RecordingTrack::Main => String::new(),
             RecordingTrack::Keyboards => KEYBOARD_TRACK.to_string(),
-            RecordingTrack::Enclosure(index) => {
-                let id = self.enclosure_ids.get(*index).map_or("", |id| id);
-                format!("{ENCLOSURE_TRACK}{id}")
-            }
+            RecordingTrack::Enclosure(id) => format!("{ENCLOSURE_TRACK}{id}"),
         };
         self.tracks.keys().map(name).collect()
     }
@@ -208,7 +205,6 @@ impl MidiRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::organ::Enclosure;
 
     #[test]
     fn a_recording_without_a_pressed_key_is_empty() {
@@ -217,32 +213,28 @@ mod tests {
             channel: 1,
             track: RecordingTrack::Main,
         };
-        recorder.record(target, 0xB0, 11, 64);
-        recorder.record(target, 0x80, 60, 0);
-        recorder.record(target, 0x90, 60, 0);
+        recorder.record(target.clone(), 0xB0, 11, 64);
+        recorder.record(target.clone(), 0x80, 60, 0);
+        recorder.record(target.clone(), 0x90, 60, 0);
         assert!(recorder.is_empty());
         assert_eq!(recorder.save().unwrap(), None);
-        recorder.record(target, 0x90, 60, 100);
+        recorder.record(target.clone(), 0x90, 60, 100);
         assert!(!recorder.is_empty());
     }
 
     #[test]
     fn assigned_keyboards_and_pedals_have_tracks_of_their_own() {
-        let mut organ = Organ::default();
-        organ.enclosures = ["a", "swell 1"]
-            .map(|id| Enclosure {
-                id: id.to_string(),
-                name: "Swell".to_string(),
-                min_level: 0.0,
-                ..Default::default()
-            })
-            .to_vec();
-        let mut recorder = MidiRecorder::new(&organ);
+        let mut recorder = MidiRecorder::new(&Organ::default());
         let target = |channel, track| RecordingTarget { channel, track };
         recorder.record(target(1, RecordingTrack::Main), 0x90, 36, 100);
         let names = recorder.list_track_names();
         assert_eq!(recorder.to_smf(&names).header.format, Format::SingleTrack);
-        recorder.record(target(1, RecordingTrack::Enclosure(1)), 0xB0, 4, 100);
+        recorder.record(
+            target(1, RecordingTrack::Enclosure("swell 1".into())),
+            0xB0,
+            4,
+            100,
+        );
         recorder.record(target(1, RecordingTrack::Keyboards), 0x90, 60, 100);
         recorder.record(target(1, RecordingTrack::Keyboards), 0x80, 60, 0);
 

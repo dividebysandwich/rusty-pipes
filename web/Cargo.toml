@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 leptos = { version = "0.8", features = ["csr"] }
-lucide-leptos = { version = "3.63", features = ["accessibility", "arrows", "files", "home", "layout", "math", "multimedia", "seasons", "text"] }
+lucide-leptos = { version = "3.63", features = ["accessibility", "arrows", "design", "files", "home", "layout", "math", "multimedia", "seasons", "text"] }
 console_error_panic_hook = "0.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

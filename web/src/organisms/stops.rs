@@ -1,19 +1,18 @@
 //! The stops, couplers and tremulants of each manual, with its swell boxes.
 
 use crate::atoms::button::{Button, Variant};
-use crate::atoms::slider::Slider;
 use crate::atoms::tile::Look;
 use crate::organisms::added_manuals::open_stop_chooser;
 use crate::organisms::console_tiles::{
     find_tremulant, item_tile, list_other_tremulants, part, tremulant_tile,
 };
+use crate::organisms::crescendo::{CrescendoCard, pedal_slider};
 use crate::shared::api::{Console, Manual, Tremulant};
-use crate::shared::pedal::create_pedal_mover;
+use crate::shared::columns::to_columns;
 use crate::shared::store::{store, t, tf};
 use leptos::prelude::*;
 use lucide_leptos::{Pencil, Plus};
 use serde_json::json;
-use std::collections::BTreeMap;
 
 const CARD: &str = "rounded-lg border border-l-4 border-l-primary bg-card p-3.5";
 const CARD_TITLE: &str = "mb-3 border-b pb-2 text-base font-bold tracking-wide text-primary-text";
@@ -26,8 +25,8 @@ struct Shape {
     other_tremulants: Vec<String>,
     /// Those of the keys, as the places of the manual and the stop.
     noises: Vec<(usize, usize)>,
-    /// Places of the boxes that no manual has stops in.
-    other_boxes: Vec<usize>,
+    /// IDs of the pedals that belong to no manual, and whether they are crescendos.
+    other_pedals: Vec<(String, bool)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -40,26 +39,18 @@ struct Division {
     columns: Vec<Vec<usize>>,
     couplers: usize,
     tremulants: usize,
-    boxes: Vec<usize>,
-}
-
-/// From the player outwards. Those that the console doesn't draw in columns come last.
-fn to_columns(manual: &Manual, stops: Vec<usize>) -> Vec<Vec<usize>> {
-    let mut columns: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
-    for at in stops {
-        let column = manual.stops[at].column.unwrap_or(u16::MAX);
-        columns.entry(column).or_default().push(at);
-    }
-    columns.into_values().collect()
+    /// IDs of its swell boxes
+    boxes: Vec<String>,
 }
 
 impl Shape {
     fn of(console: &Console, tremulants: &[Tremulant]) -> Self {
         let list_boxes = |is_wanted: &dyn Fn(&[usize]) -> bool| {
-            let boxes = console.enclosures.iter().enumerate();
+            let boxes = console.enclosures.iter();
+            let boxes = boxes.filter(|e| !e.unlisted && e.settings_page.is_none());
+            let boxes = boxes.filter(|e| is_wanted(&e.manuals));
             boxes
-                .filter(|(_, e)| !e.unlisted && e.settings_page.is_none() && is_wanted(&e.manuals))
-                .map(|(place, _)| place)
+                .map(|e| (e.id.clone(), e.crescendo.is_some()))
                 .collect::<Vec<_>>()
         };
         let list_stops = |manual: &Manual, is_noise: bool| {
@@ -85,7 +76,10 @@ impl Shape {
                 columns: to_columns(manual, list_stops(manual, false)),
                 couplers: manual.couplers.len(),
                 tremulants: manual.tremulants.len(),
-                boxes: list_boxes(&|manuals| manuals.contains(&manual.index)),
+                boxes: list_boxes(&|manuals| manuals.contains(&manual.index))
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect(),
             })
             .filter(|d| d.added.is_some() || !d.columns.is_empty() || d.couplers + d.tremulants > 0)
             .collect();
@@ -94,33 +88,22 @@ impl Shape {
             divisions,
             other_tremulants: list_other_tremulants(console, tremulants),
             noises,
-            other_boxes: list_boxes(&<[usize]>::is_empty),
+            other_pedals: list_boxes(&<[usize]>::is_empty),
         }
     }
 }
 
-fn box_slider(place: usize, is_labeled: bool) -> impl IntoView {
-    let enclosure = part(move |c| c.enclosures.get(place).map(|e| (e.index, e.label.clone())));
-    let percent = Memo::new(move |_| {
-        store().console.with(|c| {
-            let enclosure = c.as_ref().and_then(|c| c.enclosures.get(place));
-            enclosure.map_or(0.0, |e| (e.position * 100.0).round())
-        })
+/// `id` is that of the swell box.
+fn box_slider(id: String, is_labeled: bool) -> impl IntoView {
+    let wanted = id.clone();
+    let label = part(move |c| {
+        let enclosure = c.enclosures.iter().find(|e| e.id == wanted);
+        enclosure.map(|e| e.label.clone())
     });
-    let move_pedal = create_pedal_mover();
-    let set = Callback::new(move |percent: f64| {
-        if let Some((index, _)) = enclosure.get_untracked() {
-            move_pedal(index, percent / 100.0);
-        }
-    });
-    let label = enclosure
-        .get_untracked()
-        .map(|(_, name)| name)
-        .unwrap_or_default();
     view! {
         <div class="mt-3 flex max-w-lg items-center gap-4 text-sm">
-            {is_labeled.then(|| view! { <span class="text-muted-foreground">{label.clone()}</span> })}
-            <Slider label=label.clone() value=percent min=0.0 max=100.0 step=1.0 unit="%" on_move=set on_commit=set />
+            {is_labeled.then(|| view! { <span class="text-muted-foreground">{move || label.get()}</span> })}
+            {pedal_slider(id)}
         </div>
     }
 }
@@ -199,7 +182,7 @@ fn division_card(division: Division) -> impl IntoView {
                         </div>
                     }
                 })}
-            {boxes.into_iter().map(|place| box_slider(place, true)).collect_view()}
+            {boxes.into_iter().map(|id| box_slider(id, true)).collect_view()}
         </section>
     }
 }
@@ -209,14 +192,22 @@ fn cards(shape: Shape) -> impl IntoView {
         divisions,
         other_tremulants,
         noises,
-        other_boxes,
+        other_pedals,
     } = shape;
-    let box_card = |place: usize| {
-        let name = part(move |c| c.enclosures.get(place).map(|e| e.label.clone()));
+    let pedal_card = |(id, is_crescendo): (String, bool)| {
+        let wanted = id.clone();
+        let name = part(move |c| {
+            let enclosure = c.enclosures.iter().find(|e| e.id == wanted);
+            enclosure.map(|e| e.label.clone())
+        });
+        let content = match is_crescendo {
+            true => view! { <CrescendoCard id=id /> }.into_any(),
+            false => box_slider(id, false).into_any(),
+        };
         view! {
             <section class=CARD>
                 <h3 class=CARD_TITLE>{move || name.get()}</h3>
-                {box_slider(place, false)}
+                {content}
             </section>
         }
     };
@@ -242,7 +233,7 @@ fn cards(shape: Shape) -> impl IntoView {
                             <div class="flex flex-wrap gap-1.5">{other_tremulants.into_iter().map(tile).collect_view()}</div>
                         </section>
                     }
-                })} {other_boxes.into_iter().map(box_card).collect_view()}
+                })} {other_pedals.into_iter().map(pedal_card).collect_view()}
         </div>
     }
 }
@@ -270,29 +261,5 @@ pub fn StopsSection() -> impl IntoView {
             </p>
         </Show>
         {move || shape.get().map(cards)}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn columns_go_from_the_player_outwards() {
-        let stop = |column: Option<u16>| {
-            json!({ "index": 0, "id": "", "name": "", "short_name": null, "column": column,
-                "is_key_noise": false, "active": false, "binding": null })
-        };
-        let manual: Manual = serde_json::from_value(json!({
-            "index": 0, "id": "", "name": "", "short_name": "", "is_pedal": false, "is_added": false, "picked_stops": [], "first_note": 36, "key_count": 61,
-            "channel": null, "keyboard": null, "couplers": [], "tremulants": [], "divisionals": [],
-            "held_keys": [], "stops": [stop(Some(1)), stop(None), stop(Some(0)), stop(Some(1))]
-        }))
-        .unwrap();
-        assert_eq!(
-            to_columns(&manual, vec![0, 1, 2, 3]),
-            [vec![2], vec![0, 3], vec![1]]
-        );
-        assert!(to_columns(&manual, vec![]).is_empty());
     }
 }

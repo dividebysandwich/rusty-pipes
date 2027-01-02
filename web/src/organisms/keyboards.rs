@@ -8,12 +8,13 @@ use crate::molecules::keyboard_picture::KeyboardPicture;
 use crate::molecules::pedal_picture::PedalPicture;
 use crate::organisms::added_manuals::{add_manual_button, edit_manual_button};
 use crate::organisms::console_tiles::part;
+use crate::organisms::crescendo::{add_pedal_button, edit_pedal_button};
 use crate::organisms::generals::{divisionals, generals};
 use crate::organisms::learn_dialog::{LearnDialog, Target, create_learning};
 use crate::shared::api::{Console, Enclosure, Manual};
 use crate::shared::connection::{operate, save_order};
-use crate::shared::keys::color_of;
-use crate::shared::pedal::create_pedal_mover;
+use crate::shared::keys::{SHARED_COLOR, color_of};
+use crate::shared::pedal::{PedalScale, create_pedal_mover};
 use crate::shared::store::{store, t};
 use leptos::prelude::*;
 use lucide_leptos::{Undo2, X};
@@ -50,6 +51,14 @@ struct Pedal {
     place: usize,
     index: usize,
     manuals: Vec<usize>,
+    crescendo: Option<CrescendoPedal>,
+}
+
+#[derive(Clone, PartialEq)]
+struct CrescendoPedal {
+    id: String,
+    /// By the player.
+    is_added: bool,
 }
 
 impl Shape {
@@ -71,6 +80,10 @@ impl Shape {
             place,
             index: enclosure.index,
             manuals: enclosure.manuals.clone(),
+            crescendo: enclosure.crescendo.as_ref().map(|_| CrescendoPedal {
+                id: enclosure.id.clone(),
+                is_added: enclosure.is_added,
+            }),
         };
         let enclosures = console.enclosures.iter().enumerate();
         let pedals = enclosures.filter(|(_, e)| console.pedal_order.contains(&e.index));
@@ -216,6 +229,7 @@ fn pedal_row(
         place,
         index,
         manuals,
+        crescendo,
     } = pedal;
     let name = part(move |c| c.enclosures.get(place).map(|e| e.label.clone()));
     let input = part(move |c| c.enclosures.get(place).and_then(|e| e.pedal.clone()));
@@ -223,24 +237,32 @@ fn pedal_row(
         kind: "enclosure",
         index,
     };
-    let percent = Signal::derive(move || {
+    let position = Signal::derive(move || {
         store().console.with(|c| {
             let enclosure = c.as_ref().and_then(|c| c.enclosures.get(place));
-            enclosure.map_or(0.0, |e| (e.position * 100.0).round())
+            enclosure.map_or(0.0, |e| e.position)
         })
     });
     let move_pedal = create_pedal_mover();
-    let colors: Vec<&'static str> = manuals.into_iter().map(color_of).collect();
+    let scale = part(move |c| Some(c.enclosures.get(place)?.crescendo.as_ref()?.scale.clone()));
+    let scale = Signal::derive(move || PedalScale(scale.get()));
+    let colors: Vec<&'static str> = match crescendo {
+        Some(_) => vec![SHARED_COLOR],
+        None => manuals.into_iter().map(color_of).collect(),
+    };
+    let title = Signal::derive(move || name.get().unwrap_or_default());
+    let tool = crescendo.map(|pedal| edit_pedal_button(pedal.id, pedal.is_added, title));
     let color = match colors.as_slice() {
         [only] => only,
         _ => "var(--primary)",
     };
     view! {
-        <InputRow target=target colors=colors name=name input=input learn=learn on_move=on_move>
+        <InputRow target=target colors=colors name=name input=input learn=learn tool=tool on_move=on_move>
             <PedalPicture
-                label=Signal::derive(move || name.get().unwrap_or_default())
-                percent=percent
-                on_move=Callback::new(move |percent: f64| move_pedal(index, percent / 100.0))
+                label=title
+                position=position
+                scale=scale
+                on_move=Callback::new(move |position: f64| move_pedal(index, position))
                 color=color
             />
         </InputRow>
@@ -333,12 +355,12 @@ fn console(shape: Shape, learn: Callback<(Target, String)>) -> impl IntoView {
                     }
                 })}
             {generals(general_count)}
-            {(!pedals.is_empty())
+            {(manual_count + pedals.len() > 0)
                 .then(|| {
                     view! {
                         <section class=CARD>
-                            {list_head("pedals", None, are_pedals_moved, set_pedal_order, None)}
-                            <ul class="flex flex-col divide-y sm:flex-row sm:divide-x sm:divide-y-0">
+                            {list_head("pedals", None, are_pedals_moved, set_pedal_order, Some(add_pedal_button().into_any()))}
+                            <ul class="flex flex-col divide-y empty:hidden sm:flex-row sm:divide-x sm:divide-y-0">
                                 {pedals.into_iter().map(pedal).collect_view()}
                             </ul>
                         </section>

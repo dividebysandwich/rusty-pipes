@@ -1,6 +1,7 @@
 use crate::organisms::added_manuals::ChooseStopsDialog;
 use crate::organisms::confirm_dialog::confirm_dialog;
 use crate::organisms::control_dialog::ControlDialog;
+use crate::organisms::crescendo::CrescendoDialog;
 use crate::organisms::file_browser::FileBrowser;
 use crate::organisms::mapping_dialog::MappingDialog;
 use crate::organisms::menu_dialog::MenuDialog;
@@ -41,6 +42,7 @@ pub fn Dialogs() -> impl IntoView {
             .into_any(),
             Dialog::Menu { title, actions } => view! { <MenuDialog title=title actions=actions /> }.into_any(),
             Dialog::ChooseStops(id) => view! { <ChooseStopsDialog id=id /> }.into_any(),
+            Dialog::Crescendo(id) => view! { <CrescendoDialog id=id /> }.into_any(),
             Dialog::RenameCombination(combination) => {
                 view! { <RenameCombinationDialog combination=combination /> }.into_any()
             }

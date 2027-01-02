@@ -1,4 +1,5 @@
 pub mod api;
+pub mod columns;
 pub mod combinations;
 pub mod connection;
 pub mod format;

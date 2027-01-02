@@ -14,7 +14,8 @@ use std::sync::{Arc, mpsc};
 use crate::organ::{
     AltRank, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division,
     Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stepper, Stop,
-    StopRankLink, SwellFilter, Tremulant, WindchestGroup, perspective_tag, plan_perspectives_preferring, rank_base_name,
+    StopRankLink, SwellFilter, Tremulant, WindchestGroup, parse_length, perspective_tag,
+    plan_perspectives_preferring, rank_base_name,
 };
 use crate::organ_cache;
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
@@ -1924,6 +1925,8 @@ fn load_hauptwerk_with_cache(
                 is_percussive: false,
                 perspective: 0,
                 enclosures: Arc::default(),
+                length: None,
+                probes: Arc::default(),
             },
         );
     }
@@ -2121,6 +2124,9 @@ fn load_hauptwerk_with_cache(
             );
             continue;
         };
+        if rank.length.is_none() {
+            rank.length = pipe_info.harmonic.as_deref().and_then(parse_length);
+        }
 
         if rank.pipes.contains_key(&pipe_info.midi_note) || !plan.is_loaded(&pipe_info.rank_id) {
             continue;

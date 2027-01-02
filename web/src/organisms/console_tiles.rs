@@ -61,8 +61,13 @@ pub fn item_tile(
     });
     let is_active =
         Signal::derive(move || item.with(|item| item.as_ref().is_some_and(|item| item.active)));
+    // By a crescendo, whether it is on or not
+    let frame = move || {
+        let is_played = item.with(|item| item.as_ref().is_some_and(|item| item.is_played));
+        is_played.then(|| "border-shared! inset-ring-1 inset-ring-shared".to_string())
+    };
     view! {
-        <Tile look=look active=is_active title=title on_tap=Callback::new(tap) on_long=long>
+        <Tile look=look extra=Signal::derive(frame) active=is_active title=title on_tap=Callback::new(tap) on_long=long>
             {text}
         </Tile>
     }

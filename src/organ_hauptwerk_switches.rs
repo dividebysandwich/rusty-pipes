@@ -1217,6 +1217,7 @@ pub(crate) fn build_switch_network(
             is_unlisted: is_fixed || !is_yes(row, "AccessibleForInput"),
             setting: is_yes(row, "RememberStateFromLastLoad").then(|| to_setting(row)),
             is_fixed,
+            is_added: false,
         });
     }
 
@@ -1286,6 +1287,7 @@ pub(crate) fn build_switch_network(
             is_unlisted: true,
             setting: None,
             is_fixed: true,
+            is_added: false,
         });
         voicing.levels.push(VoicedLevel {
             control,
@@ -2015,14 +2017,19 @@ mod tests {
         assert!(turn(&mut console, 6, true));
         assert!(!turn(&mut console, 6, false));
 
-        // What is saved comes back
-        turn(&mut console, 6, true);
+        // What is saved comes back, but a crescendo starts closed
+        assert!(turn(&mut console, 6, true));
+        turn(&mut console, 0, false);
         let mut settings = ConsoleSettings::default();
         console.store(&organ, &mut settings);
         let saved = settings.switches.as_ref().unwrap();
-        assert!(saved.contains_key("9") && !saved.contains_key("3"));
-        let restored = ConsoleState::new(&organ, &settings);
-        assert_eq!(restored.engaged_switches, console.engaged_switches);
+        assert!(saved.contains_key("1") && !saved.contains_key("3") && !saved.contains_key("9"));
+        let mut restored = ConsoleState::new(&organ, &settings);
+        assert!(!restored.engaged_stops.contains(&0));
+        assert_eq!(restored.engaged_switches, [6].into());
+        restored.enclosure_positions[0] = 1.0;
+        restored.move_control(&organ, 0);
+        restored.follow_switches(&organ);
         assert!(restored.engaged_stops.contains(&0));
 
         // An older version only saved the stops that were drawn

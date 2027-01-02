@@ -15,6 +15,8 @@ use tokio::sync::broadcast;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::crescendo::{MAX_STEPS, StepTarget};
+use crate::crescendo_order::rank_stops;
 use crate::app::{AppMessage, LoadingState, MainLoopAction, TuiMessage, WsMessage};
 use crate::app_state::{AppState, HeldKeysSender};
 use crate::control_learning::LearningState;
@@ -322,6 +324,13 @@ macro_rules! require_config {
         remove_manual,
         set_manual_order,
         set_pedal_order,
+        add_pedal,
+        change_pedal,
+        remove_pedal,
+        change_step,
+        take_step,
+        fill_steps,
+        reset_steps,
         delete_combination,
         get_audio_settings,
         set_gain,
@@ -741,6 +750,160 @@ async fn set_pedal_order(
     let play = require_play!(data);
     let mut state = play.app_state.lock().unwrap();
     to_response(state.set_pedal_order(body.into_inner().order))
+}
+
+/// What is missing stays as it is.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangePedalRequest {
+    name: Option<String>,
+    /// New steps sound like the last one.
+    step_count: Option<u8>,
+}
+
+/// Either a stop or a coupler.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeStepRequest {
+    /// ID of a stop, also of one on an added manual
+    stop: Option<String>,
+    /// ID of a coupler
+    coupler: Option<String>,
+    active: bool,
+}
+
+/// Adds a crescendo pedal, which plays more stops the further it is open.
+#[utoipa::path(
+    post, path = "/console/pedals", tag = "Console",
+    request_body = AddManualRequest,
+    responses((status = 200, body = AddManualResponse), (status = 400))
+)]
+async fn add_pedal(body: web::Json<AddManualRequest>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let name = body.name.trim().to_string();
+    if !is_manual_name(&name) {
+        return HttpResponse::BadRequest().body("The pedal needs a name");
+    }
+    let mut state = play.app_state.lock().unwrap();
+    let id = state.add_pedal(name, &play.audio_tx);
+    HttpResponse::Ok().json(AddManualResponse { id })
+}
+
+/// Renames an added pedal or changes the number of steps of a crescendo pedal.
+#[utoipa::path(
+    patch, path = "/console/pedals/{id}", tag = "Console",
+    params(("id" = String, Path, description = "ID of the added pedal")),
+    request_body = ChangePedalRequest,
+    responses((status = 200), (status = 400))
+)]
+async fn change_pedal(
+    path: web::Path<String>,
+    body: web::Json<ChangePedalRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let ChangePedalRequest { name, step_count } = body.into_inner();
+    let name = name.map(|name| name.trim().to_string());
+    if name.as_ref().is_some_and(|name| !is_manual_name(name)) {
+        return HttpResponse::BadRequest().body("The pedal needs a name");
+    }
+    if step_count.is_some_and(|count| !(1..=MAX_STEPS).contains(&count)) {
+        return HttpResponse::BadRequest().body(format!("A pedal has 1 to {} steps", MAX_STEPS));
+    }
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.change_pedal(&path, name, step_count, &play.audio_tx))
+}
+
+/// Removes an added pedal with its steps.
+#[utoipa::path(
+    delete, path = "/console/pedals/{id}", tag = "Console",
+    params(("id" = String, Path, description = "ID of the added pedal")),
+    responses((status = 200), (status = 400))
+)]
+async fn remove_pedal(path: web::Path<String>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.remove_pedal(&path, &play.audio_tx))
+}
+
+/// Switches a stop or coupler of a crescendo pedal on or off from a step on: until the end, or
+/// until the step from which it already is.
+#[utoipa::path(
+    put, path = "/console/pedals/{id}/steps/{step}", tag = "Console",
+    params(
+        ("id" = String, Path, description = "ID of the added pedal"),
+        ("step" = u8, Path, description = "From 1")
+    ),
+    request_body = ChangeStepRequest,
+    responses((status = 200), (status = 400))
+)]
+async fn change_step(
+    path: web::Path<(String, u8)>,
+    body: web::Json<ChangeStepRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let (id, step) = path.into_inner();
+    let target = match (&body.stop, &body.coupler) {
+        (Some(stop), None) => StepTarget::Stop(stop),
+        (None, Some(coupler)) => StepTarget::Coupler(coupler),
+        _ => return HttpResponse::BadRequest().body("Either a stop or a coupler is needed"),
+    };
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.set_step(&id, step, target, body.active, &play.audio_tx))
+}
+
+/// Takes the drawn stops and couplers into a step of a crescendo pedal.
+#[utoipa::path(
+    post, path = "/console/pedals/{id}/steps/{step}/take", tag = "Console",
+    params(
+        ("id" = String, Path, description = "ID of the added pedal"),
+        ("step" = u8, Path, description = "From 1")
+    ),
+    responses((status = 200), (status = 400))
+)]
+async fn take_step(path: web::Path<(String, u8)>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let (id, step) = path.into_inner();
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.take_step(&id, step, &play.audio_tx))
+}
+
+/// Replaces all steps of a crescendo pedal by the stops of the organ from soft to loud. Their
+/// samples are measured for it, which takes a moment.
+#[utoipa::path(
+    post, path = "/console/pedals/{id}/fill", tag = "Console",
+    params(("id" = String, Path, description = "ID of the pedal")),
+    responses((status = 200), (status = 400), (status = 409))
+)]
+async fn fill_steps(path: web::Path<String>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let organ = Arc::clone(&play.app_state.lock().unwrap().organ);
+    let ranked = match web::block(move || rank_stops(&organ)).await {
+        Ok(Ok(ranked)) => ranked,
+        Ok(Err(e)) => return HttpResponse::InternalServerError().body(e.to_string()),
+        Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
+    };
+    if ranked.is_empty() {
+        return HttpResponse::BadRequest().body("The stops can't be measured");
+    }
+    // The organ may have been closed or loaded again in the meantime
+    let current = require_play!(data);
+    if !Arc::ptr_eq(&current.app_state, &play.app_state) {
+        return HttpResponse::Conflict().body("Another organ has been loaded");
+    }
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.fill_steps(&path, &ranked, &play.audio_tx))
+}
+
+/// Gives a crescendo pedal the steps back that came with the organ.
+#[utoipa::path(
+    post, path = "/console/pedals/{id}/reset", tag = "Console",
+    params(("id" = String, Path, description = "ID of the pedal")),
+    responses((status = 200), (status = 400))
+)]
+async fn reset_steps(path: web::Path<String>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    to_response(state.reset_steps(&path, &play.audio_tx))
 }
 
 fn to_response(result: anyhow::Result<()>) -> HttpResponse {
@@ -2633,6 +2796,19 @@ pub fn start_api_server(
                 .route("/console/manuals/{id}", web::patch().to(change_manual))
                 .route("/console/manuals/{id}", web::delete().to(remove_manual))
                 .route("/console/pedals/order", web::put().to(set_pedal_order))
+                .route("/console/pedals", web::post().to(add_pedal))
+                .route("/console/pedals/{id}", web::patch().to(change_pedal))
+                .route("/console/pedals/{id}", web::delete().to(remove_pedal))
+                .route(
+                    "/console/pedals/{id}/steps/{step}",
+                    web::put().to(change_step),
+                )
+                .route(
+                    "/console/pedals/{id}/steps/{step}/take",
+                    web::post().to(take_step),
+                )
+                .route("/console/pedals/{id}/fill", web::post().to(fill_steps))
+                .route("/console/pedals/{id}/reset", web::post().to(reset_steps))
                 .route("/console/action", web::post().to(console_action))
                 .route("/console/key", web::post().to(console_key))
                 .route("/console/panels", web::get().to(get_console_panels))

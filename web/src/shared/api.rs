@@ -4,6 +4,7 @@ use gloo_net::http::{Method, RequestBuilder};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use web_sys::RequestCache;
 
@@ -175,6 +176,9 @@ pub struct Item {
     /// Whether it is a stop that only makes the sound of the keys.
     pub is_key_noise: bool,
     pub active: bool,
+    /// Whether a crescendo plays it, no matter if it is on.
+    #[serde(default)]
+    pub is_played: bool,
     /// The MIDI events and the key that operate it, as text.
     pub binding: Option<String>,
 }
@@ -207,7 +211,7 @@ pub struct Manual {
 
 /// The answer when a manual was added.
 #[derive(Deserialize)]
-pub struct AddedManual {
+pub struct Added {
     pub id: String,
 }
 
@@ -232,6 +236,37 @@ pub struct Enclosure {
     /// Where such a setting is when the organ is new.
     #[serde(default)]
     pub default_position: Option<f64>,
+    /// Whether the player has added it.
+    #[serde(default)]
+    pub is_added: bool,
+    #[serde(default)]
+    pub crescendo: Option<Crescendo>,
+}
+
+/// Where the steps of a crescendo are on the way of its pedal.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct StepScale {
+    pub step_count: u8,
+    /// Where each step begins, as a MIDI value. Empty if they divide the way evenly.
+    pub starts: Vec<u8>,
+}
+
+/// What a crescendo pedal adds to the drawn stops. Its steps count from 1.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Crescendo {
+    #[serde(flatten)]
+    pub scale: StepScale,
+    /// Whether the steps are those that came with the organ, or none if it has none for it.
+    pub is_default: Option<bool>,
+    pub stops: Vec<Steps>,
+    pub couplers: Vec<Steps>,
+}
+
+/// The steps that the stop or coupler with that ID plays in.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Steps {
+    pub id: String,
+    pub steps: BTreeSet<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

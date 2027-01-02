@@ -365,11 +365,15 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                     for enclosure in &enclosures {
                                         ui.label(&enclosure.name);
                                         let mut position = enclosure.position;
+                                        let mut slider = egui::Slider::new(&mut position, 0.0..=1.0);
+                                        if let Some(scale) = enclosure.scale() {
+                                            slider = slider.custom_formatter(|position, _| {
+                                                let step = scale.find_step(position as f32);
+                                                format!("{} / {}", step, scale.step_count)
+                                            });
+                                        }
                                         if ui
-                                            .add(
-                                                egui::Slider::new(&mut position, 0.0..=1.0)
-                                                    .show_value(true),
-                                            )
+                                            .add(slider.show_value(true))
                                             .changed()
                                         {
                                             response.actions.push(ConsoleAction::SetEnclosure {

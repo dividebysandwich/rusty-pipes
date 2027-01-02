@@ -16,6 +16,9 @@ pub fn Slider(
     step: f64,
     #[prop(optional)] decimals: usize,
     #[prop(optional)] unit: &'static str,
+    /// What to show instead of the value
+    #[prop(optional_no_strip)]
+    describe: Option<Callback<f64, String>>,
     #[prop(into, optional)] disabled: Signal<bool>,
     /// Gets the values on the way there, too.
     #[prop(optional)]
@@ -65,7 +68,10 @@ pub fn Slider(
                     on_commit.run(chosen);
                 }
             />
-            <output class="min-w-14 text-right text-muted-foreground tabular-nums">{move || format!("{:.*}{unit}", decimals, shown())}</output>
+            <output class="min-w-14 text-right whitespace-nowrap text-muted-foreground tabular-nums">{move || match describe {
+                Some(describe) => describe.run(shown()),
+                None => format!("{:.*}{unit}", decimals, shown()),
+            }}</output>
         </div>
     }
 }

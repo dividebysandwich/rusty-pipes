@@ -13,7 +13,7 @@ use crate::organ::{
     ChainFilter, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, CouplerKind,
     Division, Enclosure,
     Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop, StopRankLink, Tremulant,
-    WindchestGroup, plan_perspectives,
+    WindchestGroup, parse_length, plan_perspectives,
 };
 use crate::organ_cache::{self, NewFile};
 use crate::organ_grandorgue_panels::{ConsoleRefs, ManualRefs, build_panels};
@@ -1016,6 +1016,12 @@ where
                 );
             }
         }
+        let harmonic_number = get_prop("HarmonicNumber", "harmonicnumber", "");
+        let length = parse_length(&get_prop(
+            "Pipe001HarmonicNumber",
+            "pipe001harmonicnumber",
+            &harmonic_number,
+        ));
         let division_id = String::new();
         let perspective = plan.perspective_of(&id_str);
         ranks_map.insert(
@@ -1033,6 +1039,8 @@ where
                 is_percussive,
                 perspective,
                 enclosures: Arc::default(),
+                length,
+                probes: Arc::default(),
             },
         );
     }

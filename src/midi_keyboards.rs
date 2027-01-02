@@ -81,8 +81,8 @@ impl From<u8> for MidiSource {
 pub struct AssignedInputs {
     /// With the channel that they are recorded on, which is the one of their manual.
     pub keyboards: Vec<(KeyboardInput, u8)>,
-    /// With the index of their swell box.
-    pub pedals: Vec<(PedalInput, usize)>,
+    /// With the ID of their swell box or crescendo.
+    pub pedals: Vec<(PedalInput, Arc<str>)>,
     /// Until then, a pedal may be moved only to assign it.
     pub learns_pedal_until: Option<Instant>,
 }

@@ -11,7 +11,7 @@
 //! moment its source changes. The state of a switch is therefore not a
 //! function of the others, and changes are passed on one after the other.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::organ_switches::set_member;
 
@@ -305,6 +305,13 @@ pub struct SwitchNetwork {
     control_links_if: HashMap<usize, Vec<usize>>,
     /// Switches that only follow others, so their states need not be kept.
     driven: Vec<usize>,
+    /// Switches that are only on because of the position of a crescendo. Those start closed, so
+    /// their states aren't kept either.
+    set_by_crescendo: HashSet<usize>,
+    /// Switches that stops and couplers follow, also through others.
+    sounding: HashSet<usize>,
+    /// Indices of the combinations that leave the stops alone, see `replace_crescendos`.
+    replaced: HashSet<usize>,
 }
 
 impl SwitchNetwork {
@@ -354,7 +361,32 @@ impl SwitchNetwork {
             }
         }
         network.driven = network.find_driven(operated);
+        network.set_by_crescendo = network.find_set_by_crescendo(operated);
         network
+    }
+
+    fn find_set_by_crescendo(&self, operated: &HashSet<usize>) -> HashSet<usize> {
+        // The same kind of combination may also be recalled by a button
+        let turned: HashSet<usize> = self.stages.iter().map(|s| s.switch).collect();
+        let is_step = |c: &&NetworkCombination| c.is_stage && turned.contains(&c.activator);
+        let list_set = |by_steps: bool| -> HashSet<usize> {
+            let combinations = self.combinations.iter();
+            let combinations = combinations.filter(|c| is_step(c) == by_steps);
+            combinations
+                .flat_map(|c| c.elements.iter().map(|e| e.switch))
+                .collect()
+        };
+        let by_others = list_set(false);
+        let mut found = list_set(true);
+        found.retain(|switch| !turned.contains(switch));
+        let steps = self.combinations.iter().filter(is_step);
+        found.extend(steps.map(|c| c.activator));
+        found.retain(|switch| {
+            !operated.contains(switch)
+                && !by_others.contains(switch)
+                && !self.links_to.contains_key(switch)
+        });
+        found
     }
 
     fn find_driven(&self, operated: &HashSet<usize>) -> Vec<usize> {
@@ -403,9 +435,117 @@ impl SwitchNetwork {
         self.stages_of.contains_key(&control)
     }
 
-    /// Whether a switch only follows others.
+    /// The stages on the way of a control that set switches like a step of a crescendo, each with
+    /// the index of the combination that it recalls.
+    fn list_crescendo_stages(&self, control: usize) -> Vec<(&Stage, usize)> {
+        let controls = self.list_followers(control).into_iter();
+        let stages = controls.filter_map(|control| self.stages_of.get(&control));
+        let stages = stages.flatten().map(|&index| &self.stages[index]);
+        stages
+            .flat_map(|stage| {
+                let recalled = self.combinations_of.get(&stage.switch);
+                let recalled = recalled.into_iter().flatten().copied();
+                let steps = recalled.filter(|&index| self.combinations[index].is_stage);
+                steps.map(move |index| (stage, index))
+            })
+            .collect()
+    }
+
+    /// The combinations that are the steps of the crescendo that this control moves through.
+    pub fn list_crescendo_steps(&self, control: usize) -> BTreeSet<usize> {
+        let stages = self.list_crescendo_stages(control).into_iter();
+        stages.map(|(_, index)| index).collect()
+    }
+
+    /// The step of a crescendo that has been reached: the combination of the last stage that isn't
+    /// above the value of its control.
+    pub fn find_crescendo_step(&self, control: usize, values: &[f32]) -> Option<usize> {
+        let stages = self.list_crescendo_stages(control).into_iter();
+        let is_reached =
+            |stage: &Stage| values.get(stage.control).is_some_and(|v| *v >= stage.value);
+        let reached = stages.filter(|(stage, _)| is_reached(stage));
+        let last = reached.max_by(|a, b| a.0.value.total_cmp(&b.0.value));
+        last.map(|(_, index)| index)
+    }
+
+    /// Tells the network which switches stops and couplers follow.
+    pub fn set_sounding(&mut self, followed: impl IntoIterator<Item = usize>) {
+        let mut waiting: Vec<usize> = followed.into_iter().collect();
+        self.sounding = waiting.iter().copied().collect();
+        while let Some(switch) = waiting.pop() {
+            for &link in self.links_to.get(&switch).into_iter().flatten() {
+                let source = self.links[link].source;
+                if self.sounding.insert(source) {
+                    waiting.push(source);
+                }
+            }
+        }
+    }
+
+    /// The links through which the switches that a crescendo sets play stops and couplers.
+    fn list_crescendo_links(&self, control: usize) -> Vec<&Link> {
+        let stages = self.list_crescendo_stages(control).into_iter();
+        let elements = stages.flat_map(|(_, index)| &self.combinations[index].elements);
+        let switches: BTreeSet<usize> = elements.map(|element| element.switch).collect();
+        let links = switches.iter().filter_map(|s| self.links_from.get(s));
+        let links = links.flatten().map(|&index| &self.links[index]);
+        links
+            .filter(|link| self.sounding.contains(&link.dest))
+            .collect()
+    }
+
+    /// The switches that let a crescendo act, with the states that they need for it.
+    pub fn list_crescendo_conditions(&self, control: usize) -> BTreeMap<usize, bool> {
+        let links = self.list_crescendo_links(control).into_iter();
+        links.filter_map(|link| link.condition).collect()
+    }
+
+    /// Whether the console lets a crescendo act. Some have a switch for that.
+    pub fn is_crescendo_enabled(&self, control: usize, engaged: &BTreeSet<usize>) -> bool {
+        let links = self.list_crescendo_links(control);
+        links.is_empty() || links.iter().any(|link| link.is_allowed(engaged))
+    }
+
+    /// Keeps the crescendos of these controls from playing stops and couplers, and only those.
+    /// What else they turn on, like a tremulant, they still do.
+    pub fn replace_crescendos(&mut self, controls: &[usize]) {
+        let steps = controls.iter().flat_map(|c| self.list_crescendo_steps(*c));
+        self.replaced = steps.collect();
+    }
+
+    pub fn is_crescendo_replaced(&self, control: usize) -> bool {
+        !self
+            .replaced
+            .is_disjoint(&self.list_crescendo_steps(control).into_iter().collect())
+    }
+
+    /// The switches that a crescendo can set and that are on although its current step doesn't
+    /// turn them on.
+    pub fn list_engaged_besides(&self, control: usize, state: &NetworkState) -> Vec<usize> {
+        let current = self.find_crescendo_step(control, state.values);
+        let current = current.map_or(&[][..], |index| &self.combinations[index].elements);
+        let is_replaced = self.is_crescendo_replaced(control);
+        let plays = |switch: usize| {
+            let is_left_alone = is_replaced && self.sounding.contains(&switch);
+            !is_left_alone
+                && current.iter().any(|element| {
+                    let memory = element.memory;
+                    let stored = memory.map_or(element.stored, |m| state.engaged.contains(&m));
+                    element.switch == switch && stored != element.inverted
+                })
+        };
+        let all = self.list_crescendo_steps(control).into_iter();
+        let all = all.flat_map(|index| &self.combinations[index].elements);
+        let all: BTreeSet<usize> = all.map(|element| element.switch).collect();
+        let besides = all.into_iter();
+        besides
+            .filter(|switch| state.engaged.contains(switch) && !plays(*switch))
+            .collect()
+    }
+
+    /// Whether the state of a switch can be told from others or doesn't outlast the session.
     pub fn is_driven(&self, switch: usize) -> bool {
-        self.driven.binary_search(&switch).is_ok()
+        self.driven.binary_search(&switch).is_ok() || self.set_by_crescendo.contains(&switch)
     }
 
     /// The state in which nothing has been touched yet.
@@ -654,10 +794,12 @@ impl SwitchNetwork {
                 continue;
             };
             let combination = &self.combinations[recalled];
+            let is_replaced = self.replaced.contains(&recalled);
             // The stored states are those of the moment it is recalled
             let wanted: Vec<(usize, bool)> = combination
                 .elements
                 .iter()
+                .filter(|element| !is_replaced || !self.sounding.contains(&element.switch))
                 .map(|element| {
                     let memory = element.memory;
                     let stored = memory.map_or(element.stored, |m| state.engaged.contains(&m));
