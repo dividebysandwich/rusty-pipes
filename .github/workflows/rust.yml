@@ -34,6 +34,31 @@ jobs:
       - name: Run tests
         run: cargo test --verbose
 
+  web:
+    name: Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ./target
+          key: web-cargo-registry-${{ hashFiles('Cargo.lock') }}
+
+      - name: Install rust target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Run tests
+        run: cargo test --verbose -p rusty-pipes-web
+
+      # The page itself is committed in assets/web (see web/README.md);
+      # this only makes sure that its source still builds.
+      - name: Check the WebAssembly build
+        run: cargo check --verbose -p rusty-pipes-web --target wasm32-unknown-unknown
+
   flatpak:
     name: Build Linux Flatpak
     needs: test
@@ -296,11 +321,13 @@ jobs:
 
       - name: Build MSI
         run: |
+          # The package has to be named, as the workspace has a second one
+          # (the web UI).
           if [ ! -d "wix" ]; then
             echo "Wix configuration not found, initializing defaults..."
-            cargo wix init
+            cargo wix init --package rusty-pipes
           fi
-          cargo wix
+          cargo wix --package rusty-pipes
 
       - name: Archive MSI
         uses: actions/upload-artifact@v4

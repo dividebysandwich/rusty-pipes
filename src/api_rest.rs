@@ -1404,6 +1404,14 @@ struct ConfigStateResponse {
     organ_library: Vec<ConfigOrganLibraryEntry>,
     last_used_organ: Option<String>,
     error_msg: Option<String>,
+    /// The temperaments that `settings.temperament` can be, in the order they are offered.
+    temperaments: Vec<ConfigTemperamentEntry>,
+}
+
+#[derive(Serialize)]
+struct ConfigTemperamentEntry {
+    name: &'static str,
+    title: &'static str,
 }
 
 #[derive(Serialize)]
@@ -1630,6 +1638,10 @@ async fn get_config_state(data: web::Data<ApiData>) -> impl Responder {
         organ_library,
         last_used_organ,
         error_msg: st.error_msg.clone(),
+        temperaments: crate::temperament::TEMPERAMENTS
+            .iter()
+            .map(|(name, title)| ConfigTemperamentEntry { name, title })
+            .collect(),
     };
     HttpResponse::Ok().json(resp)
 }
@@ -2196,26 +2208,40 @@ fn format_host(ip: &std::net::IpAddr) -> String {
 
 // --- Embedded Web UI ---
 
-const WEB_UI_HTML: &str = include_str!("../assets/web/index.html");
-const WEB_UI_CSS: &str = include_str!("../assets/web/app.css");
-const WEB_UI_JS: &str = include_str!("../assets/web/app.js");
+/// The files of the web UI by their names under `/ui/`, with their types.
+/// They are built from `web/` with Trunk, see `web/README.md`.
+const WEB_UI_FILES: &[(&str, &str, &[u8])] = &[
+    ("", "text/html; charset=utf-8", include_bytes!("../assets/web/index.html")),
+    ("style.css", "text/css; charset=utf-8", include_bytes!("../assets/web/style.css")),
+    (
+        "rusty-pipes-web.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/web/rusty-pipes-web.js"),
+    ),
+    (
+        "rusty-pipes-web_bg.wasm",
+        "application/wasm",
+        include_bytes!("../assets/web/rusty-pipes-web_bg.wasm"),
+    ),
+];
 
-async fn web_ui_index() -> impl Responder {
+async fn web_ui(req: HttpRequest) -> HttpResponse {
+    let name = req.match_info().get("file").unwrap_or("");
+    let Some((_, content_type, bytes)) = WEB_UI_FILES.iter().find(|(file, ..)| *file == name) else {
+        return HttpResponse::NotFound().body("No such file");
+    };
+    // Browsers keep the files, but ask each time whether they are still the
+    // same: after an update of the program they are not.
+    let tag = format!("\"{:08x}\"", crc32fast::hash(bytes));
+    let known = req.headers().get("If-None-Match").and_then(|tag| tag.to_str().ok());
+    if known == Some(tag.as_str()) {
+        return HttpResponse::NotModified().finish();
+    }
     HttpResponse::Ok()
-        .content_type("text/html; charset=utf-8")
-        .body(WEB_UI_HTML)
-}
-
-async fn web_ui_css() -> impl Responder {
-    HttpResponse::Ok()
-        .content_type("text/css; charset=utf-8")
-        .body(WEB_UI_CSS)
-}
-
-async fn web_ui_js() -> impl Responder {
-    HttpResponse::Ok()
-        .content_type("application/javascript; charset=utf-8")
-        .body(WEB_UI_JS)
+        .content_type(*content_type)
+        .insert_header(("ETag", tag))
+        .insert_header(("Cache-Control", "no-cache"))
+        .body(*bytes)
 }
 
 // --- Server Launcher ---
@@ -2300,10 +2326,13 @@ pub fn start_api_server(
                 )
                 .route("/", web::get().to(index))
                 // Embedded Web UI
-                .route("/ui", web::get().to(web_ui_index))
-                .route("/ui/", web::get().to(web_ui_index))
-                .route("/ui/app.css", web::get().to(web_ui_css))
-                .route("/ui/app.js", web::get().to(web_ui_js))
+                .route("/ui", web::get().to(web_ui))
+                // Compressed, the WebAssembly file is a third of its size.
+                .service(
+                    web::resource(["/ui/", "/ui/{file}"])
+                        .wrap(actix_web::middleware::Compress::default())
+                        .route(web::get().to(web_ui)),
+                )
                 // Mode discovery
                 .route("/mode", web::get().to(get_mode))
                 .route("/i18n", web::get().to(i18n))

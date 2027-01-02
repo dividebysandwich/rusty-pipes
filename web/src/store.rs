@@ -1,0 +1,326 @@
+//! Everything the page shows, in one place, and the small helpers that
+//! every part of the page uses: texts, toasts and dialogs.
+
+use crate::api::{
+    AudioSettings, Config, Console, Mode, OrganEntry, Panels, Preset, Reverb, Stop, Translations,
+    Tremulant,
+};
+use leptos::prelude::*;
+use std::cell::Cell;
+use std::fmt::Display;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Connecting,
+    Connected,
+    Reconnecting,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LearnPhase {
+    Waiting,
+    Captured,
+    TimedOut,
+}
+
+/// A MIDI-learn request of this page.
+#[derive(Clone, PartialEq)]
+pub struct Learn {
+    pub target: String,
+    pub phase: LearnPhase,
+    pub event: String,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Toast {
+    pub id: u32,
+    pub text: String,
+    pub error: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActionKind {
+    Primary,
+    Plain,
+    Destructive,
+}
+
+/// One choice of an action dialog.
+#[derive(Clone)]
+pub struct Action {
+    pub label: String,
+    pub kind: ActionKind,
+    pub disabled: bool,
+    pub run: Callback<()>,
+}
+
+impl Action {
+    pub fn new(label: String, run: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            label,
+            kind: ActionKind::Plain,
+            disabled: false,
+            run: Callback::new(move |_| run()),
+        }
+    }
+
+    pub fn kind(mut self, kind: ActionKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+/// The dialog that is open. There is only one at a time, apart from those
+/// for loading and MIDI learn, which the server opens.
+#[derive(Clone)]
+pub enum Dialog {
+    Actions {
+        title: String,
+        description: Option<String>,
+        actions: Vec<Action>,
+    },
+    Confirm {
+        question: String,
+        confirm: String,
+        on_confirm: Callback<()>,
+    },
+    SavePreset(Preset),
+    /// `extensions` are separated by commas.
+    Files {
+        title: String,
+        extensions: &'static str,
+        on_pick: Callback<String>,
+    },
+    /// The channel mapping of the MIDI device of that name.
+    Mapping(String),
+}
+
+#[derive(Clone, Copy)]
+pub struct Store {
+    pub i18n: RwSignal<Option<Arc<Translations>>>,
+    pub status: RwSignal<Status>,
+    pub mode: RwSignal<Mode>,
+    pub play_tab: RwSignal<String>,
+    pub config_tab: RwSignal<String>,
+    /// The channel that the Stops tab switches stops for.
+    pub channel: RwSignal<u8>,
+    pub organ_name: RwSignal<String>,
+    pub stops: RwSignal<Vec<Stop>>,
+    pub presets: RwSignal<Vec<Preset>>,
+    pub tremulants: RwSignal<Option<Vec<Tremulant>>>,
+    pub console: RwSignal<Option<Console>>,
+    pub panels: RwSignal<Option<Arc<Panels>>>,
+    /// Show the console as the organ draws it.
+    pub graphical: RwSignal<bool>,
+    /// The panel chosen; the default one of the organ until then.
+    pub panel_index: RwSignal<Option<usize>>,
+    pub audio: RwSignal<Option<AudioSettings>>,
+    pub reverbs: RwSignal<Vec<Reverb>>,
+    pub organs: RwSignal<Option<Vec<OrganEntry>>>,
+    pub config: RwSignal<Option<Config>>,
+    /// Progress from 0 to 1 and what is being done, while an organ loads.
+    pub loading: RwSignal<Option<(f64, String)>>,
+    pub learning: RwSignal<Option<Learn>>,
+    pub dialog: RwSignal<Option<Dialog>>,
+    pub toasts: RwSignal<Vec<Toast>>,
+}
+
+const VIEW_KEY: &str = "rp-console-view";
+
+fn local_storage() -> Option<web_sys::Storage> {
+    // Some browsers refuse it in private windows.
+    window().local_storage().ok().flatten()
+}
+
+pub fn save_console_view(graphical: bool) {
+    if let Some(storage) = local_storage() {
+        let _ = storage.set_item(VIEW_KEY, if graphical { "console" } else { "controls" });
+    }
+}
+
+thread_local! {
+    static STORE: Cell<Option<Store>> = const { Cell::new(None) };
+    static NEXT_TOAST: Cell<u32> = const { Cell::new(0) };
+}
+
+impl Store {
+    /// Has to be called once, where the page is built, before anything else here is used.
+    pub fn create() -> Self {
+        // Deep link, e.g. /ui/#stops opens the Stops tab.
+        let wanted = window().location().hash().unwrap_or_default();
+        let wanted = wanted.trim_start_matches('#');
+        let graphical = local_storage()
+            .and_then(|s| s.get_item(VIEW_KEY).ok().flatten())
+            .is_some_and(|view| view == "console");
+        let store = Self {
+            i18n: RwSignal::new(None),
+            status: RwSignal::new(Status::Connecting),
+            mode: RwSignal::new(Mode::Unknown),
+            play_tab: RwSignal::new(wanted.to_string()),
+            config_tab: RwSignal::new("organ".to_string()),
+            channel: RwSignal::new(0),
+            organ_name: RwSignal::new(String::new()),
+            stops: RwSignal::new(Vec::new()),
+            presets: RwSignal::new(Vec::new()),
+            tremulants: RwSignal::new(None),
+            console: RwSignal::new(None),
+            panels: RwSignal::new(None),
+            graphical: RwSignal::new(graphical),
+            panel_index: RwSignal::new(None),
+            audio: RwSignal::new(None),
+            reverbs: RwSignal::new(Vec::new()),
+            organs: RwSignal::new(None),
+            config: RwSignal::new(None),
+            loading: RwSignal::new(None),
+            learning: RwSignal::new(None),
+            dialog: RwSignal::new(None),
+            toasts: RwSignal::new(Vec::new()),
+        };
+        STORE.set(Some(store));
+        store
+    }
+
+    /// Forgets everything that belongs to the organ or the settings shown.
+    pub fn clear(&self) {
+        self.organ_name.set(String::new());
+        self.stops.set(Vec::new());
+        self.presets.set(Vec::new());
+        self.tremulants.set(None);
+        self.console.set(None);
+        self.panels.set(None);
+        self.panel_index.set(None);
+        self.audio.set(None);
+        self.reverbs.set(Vec::new());
+        self.organs.set(None);
+        self.config.set(None);
+        self.dialog.set(None);
+    }
+}
+
+pub fn store() -> Store {
+    STORE.get().expect("the store is created with the page")
+}
+
+// ---------- Texts ----------
+
+/// The text of that key in the language of the server. The page is built
+/// again when the language changes, so nothing has to follow the texts.
+pub fn t(key: &str) -> String {
+    store()
+        .i18n
+        .with_untracked(|i18n| {
+            i18n.as_ref()
+                .and_then(|i18n| i18n.strings.get(key).cloned())
+        })
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// A text with its `%{name}` placeholders filled in.
+pub fn tf(key: &str, values: &[(&str, &dyn Display)]) -> String {
+    fill(&t(key), values)
+}
+
+fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
+    values
+        .iter()
+        .fold(template.to_string(), |text, (name, value)| {
+            text.replace(&format!("%{{{name}}}"), &value.to_string())
+        })
+}
+
+pub fn channel_choices() -> Vec<(String, String)> {
+    (0..16)
+        .map(|channel| {
+            (
+                channel.to_string(),
+                tf("channel_fmt", &[("num", &(channel + 1))]),
+            )
+        })
+        .collect()
+}
+
+// ---------- Toasts ----------
+
+fn show_toast(text: String, error: bool) {
+    let toasts = store().toasts;
+    let id = NEXT_TOAST.get();
+    NEXT_TOAST.set(id.wrapping_add(1));
+    toasts.update(|all| all.push(Toast { id, text, error }));
+    set_timeout(
+        move || toasts.update(|all| all.retain(|toast| toast.id != id)),
+        Duration::from_millis(if error { 5000 } else { 2600 }),
+    );
+}
+
+pub fn toast(text: String) {
+    show_toast(text, false);
+}
+
+pub fn toast_error(text: String) {
+    show_toast(text, true);
+}
+
+/// Waits for a request. Tells the user when it failed, with the text of
+/// `error_key`, and when it worked if there is something to say.
+pub async fn attempt<T>(
+    action: impl Future<Output = Result<T, String>>,
+    error_key: &str,
+    success: Option<String>,
+) -> Option<T> {
+    match action.await {
+        Ok(value) => {
+            if let Some(text) = success {
+                toast(text);
+            }
+            Some(value)
+        }
+        Err(err) => {
+            toast_error(tf(error_key, &[("err", &err)]));
+            None
+        }
+    }
+}
+
+/// The same for a request that nothing waits for.
+pub fn attempt_spawn(
+    action: impl Future<Output = Result<(), String>> + 'static,
+    error_key: &'static str,
+    success: Option<String>,
+) {
+    leptos::task::spawn_local(async move {
+        attempt(action, error_key, success).await;
+    });
+}
+
+pub fn open_dialog(dialog: Dialog) {
+    store().dialog.set(Some(dialog));
+}
+
+pub fn close_dialog() {
+    store().dialog.set(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholders_are_filled() {
+        assert_eq!(
+            fill(
+                "Channel %{num} of %{name}",
+                &[("num", &3), ("name", &"Great")]
+            ),
+            "Channel 3 of Great"
+        );
+        assert_eq!(fill("%{other} stays", &[("num", &3)]), "%{other} stays");
+    }
+}

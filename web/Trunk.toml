@@ -1,0 +1,60 @@
+# `trunk serve` shows the page at http://localhost:3000/ui/ and builds it
+# again whenever a file changes. Everything else is taken from the Rusty
+# Pipes that runs on port 8080.
+#
+# The page that becomes part of the program is built with ./build.sh.
+
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/ui/"
+filehash = false
+
+[serve]
+port = 3000
+
+[[proxy]]
+backend = "ws://localhost:8080/ws"
+ws = true
+
+[[proxy]]
+backend = "http://localhost:8080/mode"
+
+[[proxy]]
+backend = "http://localhost:8080/i18n"
+
+[[proxy]]
+backend = "http://localhost:8080/organ"
+
+[[proxy]]
+backend = "http://localhost:8080/organs"
+
+[[proxy]]
+backend = "http://localhost:8080/stops"
+
+[[proxy]]
+backend = "http://localhost:8080/presets"
+
+[[proxy]]
+backend = "http://localhost:8080/panic"
+
+[[proxy]]
+backend = "http://localhost:8080/audio"
+
+[[proxy]]
+backend = "http://localhost:8080/console"
+
+[[proxy]]
+backend = "http://localhost:8080/tremulants"
+
+[[proxy]]
+backend = "http://localhost:8080/midi-learn"
+
+[[proxy]]
+backend = "http://localhost:8080/midi-bindings"
+
+[[proxy]]
+backend = "http://localhost:8080/record"
+
+[[proxy]]
+backend = "http://localhost:8080/config"

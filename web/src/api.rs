@@ -1,0 +1,458 @@
+//! The REST API of Rusty Pipes as the web UI uses it.
+
+use gloo_net::http::{Method, RequestBuilder};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use web_sys::RequestCache;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Idle,
+    Config,
+    Play,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Deserialize)]
+pub struct ModeAnswer {
+    pub mode: Mode,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Language {
+    pub code: String,
+    pub native_name: String,
+    pub flag: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Translations {
+    pub locale: String,
+    pub strings: HashMap<String, String>,
+    pub languages: Vec<Language>,
+}
+
+#[derive(Deserialize)]
+pub struct OrganInfo {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Stop {
+    pub index: usize,
+    pub name: String,
+    pub active_channels: Vec<u8>,
+    pub division: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Preset {
+    pub slot: usize,
+    pub name: Option<String>,
+    pub occupied: bool,
+    pub is_last_loaded: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Tremulant {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+}
+
+/// A stop, coupler, combination or switch of the console.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Item {
+    pub index: usize,
+    pub name: String,
+    pub active: bool,
+    /// The MIDI events that operate it, as text.
+    pub binding: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Manual {
+    pub index: usize,
+    pub name: String,
+    pub channel: Option<u8>,
+    pub stops: Vec<Item>,
+    pub couplers: Vec<Item>,
+    pub tremulants: Vec<Tremulant>,
+    pub divisionals: Vec<Item>,
+    pub held_keys: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Enclosure {
+    pub index: usize,
+    pub name: String,
+    pub position: f64,
+    /// Whether it is only found on a page of the graphical console.
+    #[serde(default)]
+    pub unlisted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Perspective {
+    pub index: usize,
+    pub name: String,
+    pub level: f64,
+    pub loaded: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Learning {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Console {
+    /// False when the organ definition doesn't describe a console.
+    pub available: bool,
+    pub organ_mode: bool,
+    pub manuals: Vec<Manual>,
+    pub generals: Vec<Item>,
+    pub enclosures: Vec<Enclosure>,
+    pub perspectives: Vec<Perspective>,
+    /// Indices of all switches that are on.
+    #[serde(default)]
+    pub engaged_switches: Vec<usize>,
+    /// Switches apart from the knobs of stops, couplers and tremulants.
+    #[serde(default)]
+    pub switches: Vec<Item>,
+    pub capture_armed: bool,
+    #[serde(default)]
+    pub has_stepper: bool,
+    pub needs_reload: bool,
+    pub learning: Option<Learning>,
+}
+
+/// Left, top, width and height in pixels of the panel.
+pub type Rect = [f64; 4];
+pub type Color = [f64; 3];
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PanelText {
+    pub text: String,
+    pub rect: Rect,
+    pub color: Color,
+    pub size: f64,
+    pub wrap: f64,
+}
+
+/// Something a button of a panel switches.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelSwitch {
+    Stop(usize),
+    Coupler(usize),
+    Tremulant(String),
+    Switch(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PanelTarget {
+    Elements {
+        elements: Vec<PanelSwitch>,
+    },
+    Combination {
+        index: usize,
+    },
+    Set,
+    Cancel,
+    /// A lamp or a picture that can't be operated.
+    Fixed {
+        on: bool,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// Images are numbers for `/console/panels/image`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PanelButton {
+    pub name: String,
+    pub rect: Rect,
+    pub on: Option<usize>,
+    pub off: Option<usize>,
+    pub piston: bool,
+    pub hit: Rect,
+    /// Of a round button, otherwise 0.
+    pub radius: f64,
+    pub target: PanelTarget,
+    pub text: Option<PanelText>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PanelEnclosure {
+    pub name: String,
+    pub rect: Rect,
+    /// From closed to open.
+    pub frames: Vec<usize>,
+    pub hit: Rect,
+    pub enclosure: Option<usize>,
+    pub text: Option<PanelText>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PanelKey {
+    pub note: u8,
+    pub sharp: bool,
+    pub rect: Rect,
+    pub hit: Rect,
+    pub on: Option<usize>,
+    pub off: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PanelKeyboard {
+    pub manual: usize,
+    pub keys: Vec<PanelKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum PanelElement {
+    Fill {
+        rect: Rect,
+        color: Color,
+    },
+    Image {
+        rect: Rect,
+        image: usize,
+        offset: [f64; 2],
+    },
+    Button(PanelButton),
+    Enclosure(PanelEnclosure),
+    Keyboard(PanelKeyboard),
+    Label {
+        rect: Rect,
+        image: Option<usize>,
+        plate: bool,
+        text: Option<PanelText>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Panel {
+    pub name: String,
+    pub width: f64,
+    pub height: f64,
+    pub elements: Vec<PanelElement>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Panels {
+    pub available: bool,
+    pub organ_id: Option<String>,
+    pub default_panel: usize,
+    pub panels: Vec<Panel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct OrganEntry {
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub is_current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AudioSettings {
+    pub gain: f64,
+    pub polyphony: u32,
+    pub reverb_mix: f64,
+    pub active_reverb_index: Option<usize>,
+    pub is_recording_midi: bool,
+    pub is_recording_audio: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Reverb {
+    pub index: usize,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MidiDevice {
+    pub name: String,
+    pub enabled: bool,
+    /// "Simple" or "Complex"
+    pub mapping_mode: String,
+    pub simple_target_channel: u8,
+    /// Index = input channel, value = target channel
+    pub complex_mapping: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Settings {
+    pub organ_file: Option<String>,
+    pub ir_file: Option<String>,
+    pub sample_rate: u32,
+    #[serde(default)]
+    pub midi_devices: Vec<MidiDevice>,
+    pub gain: f64,
+    pub polyphony: u32,
+    pub reverb_mix: f64,
+    pub audio_buffer_frames: u32,
+    pub max_ram_gb: f64,
+    pub precache: bool,
+    #[serde(default)]
+    pub compress_precache: bool,
+    pub convert_to_16bit: bool,
+    pub original_tuning: bool,
+    /// What the organ is tuned to when it doesn't keep its original tuning.
+    #[serde(default)]
+    pub temperament: String,
+}
+
+/// A temperament: the name it is chosen by, and what it is shown as.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Temperament {
+    pub name: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Named {
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Config {
+    pub settings: Settings,
+    pub available_audio_devices: Vec<String>,
+    pub selected_audio_device_name: Option<String>,
+    pub available_sample_rates: Vec<u32>,
+    pub available_ir_files: Vec<Named>,
+    pub system_midi_ports: Vec<Named>,
+    pub organ_library: Vec<Named>,
+    #[serde(default)]
+    pub temperaments: Vec<Temperament>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Folder {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<FileEntry>,
+    pub is_drives_view: bool,
+}
+
+#[derive(Deserialize)]
+pub struct LearnStarted {
+    pub target_name: Option<String>,
+}
+
+// ---------- Requests ----------
+
+async fn request(
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<gloo_net::http::Response, String> {
+    let name = method.to_string();
+    // Nothing may come from the cache: after another organ was loaded the
+    // same addresses answer differently.
+    let builder = RequestBuilder::new(path)
+        .method(method)
+        .cache(RequestCache::NoStore);
+    let sent = match body {
+        Some(body) => builder.json(body).map_err(|e| e.to_string())?.send().await,
+        None => builder.send().await,
+    };
+    let response = sent.map_err(|e| e.to_string())?;
+    if !response.ok() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(format!("{name} {path} → {} {text}", response.status())
+            .trim_end()
+            .to_string());
+    }
+    Ok(response)
+}
+
+pub async fn get<T: DeserializeOwned>(path: impl AsRef<str>) -> Result<T, String> {
+    request(Method::GET, path.as_ref(), None)
+        .await?
+        .json()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// A request whose answer is of no interest.
+pub async fn post(path: impl AsRef<str>, body: Value) -> Result<(), String> {
+    request(Method::POST, path.as_ref(), Some(&body))
+        .await
+        .map(|_| ())
+}
+
+pub async fn post_empty(path: impl AsRef<str>) -> Result<(), String> {
+    request(Method::POST, path.as_ref(), None).await.map(|_| ())
+}
+
+pub async fn post_for<T: DeserializeOwned>(
+    path: impl AsRef<str>,
+    body: Value,
+) -> Result<T, String> {
+    request(Method::POST, path.as_ref(), Some(&body))
+        .await?
+        .json()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn delete(path: impl AsRef<str>) -> Result<(), String> {
+    request(Method::DELETE, path.as_ref(), None)
+        .await
+        .map(|_| ())
+}
+
+pub fn encode(text: &str) -> String {
+    js_sys::encode_uri_component(text).into()
+}
+
+pub async fn browse(path: Option<String>, extensions: &str) -> Result<Folder, String> {
+    let mut query = format!("/config/browse?exts={}", encode(extensions));
+    if let Some(path) = path {
+        query.push_str(&format!("&path={}", encode(&path)));
+    }
+    get(&query).await
+}
+
+pub async fn console_action(action: Value) -> Result<Console, String> {
+    post_for("/console/action", action).await
+}
+
+pub async fn console_key(manual: usize, note: u8, on: bool) -> Result<(), String> {
+    post(
+        "/console/key",
+        json!({ "manual": manual, "note": note, "on": on }),
+    )
+    .await
+}
+
+pub async fn set_audio_config(settings: Value) -> Result<(), String> {
+    post("/config/audio-settings", settings).await
+}
+
+pub async fn update_midi_device(device: Value) -> Result<(), String> {
+    post("/config/midi-device", device).await
+}

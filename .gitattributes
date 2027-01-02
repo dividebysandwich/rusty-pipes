@@ -1,0 +1,2 @@
+# Built from web/ with web/build.sh
+assets/web/** linguist-generated -diff

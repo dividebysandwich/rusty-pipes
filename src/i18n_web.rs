@@ -330,6 +330,11 @@ pub fn web_translations() -> Value {
     );
     s.insert("config_chk_convert".into(), t!("config.chk_convert").into());
     s.insert("config_chk_tuning".into(), t!("config.chk_tuning").into());
+    s.insert("config_temperament".into(), t!("config.temperament").into());
+    s.insert(
+        "config_tooltip_temperament".into(),
+        t!("config.tooltip_temperament").into(),
+    );
 
     // MIDI mapping modal — reuse desktop translations
     s.insert("midi_modal_title".into(), t!("midi_config.heading").into());

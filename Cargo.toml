@@ -59,11 +59,24 @@ flate2 = "1.1.9"
 local-ip-address = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "ico"] }
 
+[workspace]
+# The web UI is built for WebAssembly with Trunk, see web/README.md. Its
+# output in assets/web is committed, so building the program needs neither.
+members = [".", "web"]
+default-members = ["."]
+
 [features]
 hotpath = ["dep:hotpath", "hotpath/hotpath"]
 
 [profile.release]
 lto = true
+
+# What Trunk builds the web UI with: small rather than fast.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+codegen-units = 1
+panic = "abort"
 
 [package.metadata.deb]
 depends = "libasound2, libpulse-dev, libjack-jackd2-0, libx11-6, libxkbcommon0, libwayland-client0, libegl1, libgl1, desktop-file-utils"
