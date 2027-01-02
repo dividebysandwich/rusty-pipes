@@ -76,6 +76,7 @@ mod voice;
 mod wind;
 mod wav;
 mod wav_converter;
+mod wavpack;
 
 use app::{AppMessage, TuiMessage};
 use app_state::AppState;

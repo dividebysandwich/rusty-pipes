@@ -32,7 +32,7 @@ Cesar Franck - Chorale No. 3 - Friesach organ: [[FLAC](https://playspoon.com/fil
 
 ## Features
 
-* GrandOrgue Sample Set support
+* GrandOrgue Sample Set support, including sets with WavPack compressed samples
 * Hauptwerk Sample Set support (Experimental)
 * Streaming-based sample playback
 * RAM based sample playback (optional)
