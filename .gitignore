@@ -5,6 +5,7 @@ target
 *.log
 *.mid
 *.wav
+!tests/wavpack/*.wav
 rusty-pipes.presets.json
 vendor/
 .cargo/
