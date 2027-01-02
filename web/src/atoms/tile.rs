@@ -10,6 +10,8 @@ const MAX_MOVE_PX: f64 = 8.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Look {
     Small,
+    /// A small one for what acts on stops, such as a coupler.
+    SmallCoupler,
     Stop,
     /// What acts on stops, such as a coupler.
     Coupler,
@@ -26,15 +28,18 @@ impl Look {
         const FRAME: &str = "border text-left transition duration-75 select-none [-webkit-touch-callout:none] hover:border-primary active:scale-98 aria-pressed:font-semibold";
         const SMALL: &str = "truncate rounded-md bg-secondary px-3 py-2 text-sm";
         const STOP: &str = "truncate rounded-md bg-secondary px-3 py-2.5 text-sm";
-        const COUPLER: &str = "rounded-lg bg-card px-4 py-2 text-sm";
-        const KEY: &str = "relative flex flex-col items-center justify-center rounded-lg bg-card";
-        const ON: &str = "aria-pressed:border-primary-strong aria-pressed:bg-primary aria-pressed:text-primary-foreground";
+        const COUPLER: &str = "rounded-lg bg-secondary px-4 py-2 text-sm";
+        const KEY: &str = "relative flex flex-col items-center justify-center rounded-lg bg-secondary";
+        // Tinted, with a bar at the left, like the tabs of the desktop window
+        const ON: &str = "aria-pressed:border-primary/60 aria-pressed:bg-[color-mix(in_srgb,var(--primary)_28%,var(--secondary))] aria-pressed:text-strong aria-pressed:shadow-[inset_3px_0_0_var(--primary)]";
+        const LINKED: &str = "aria-pressed:border-linking/60 aria-pressed:bg-[color-mix(in_srgb,var(--linking)_28%,var(--secondary))] aria-pressed:text-strong aria-pressed:shadow-[inset_3px_0_0_var(--linking)]";
         const RED: &str =
             "aria-pressed:border-destructive aria-pressed:bg-destructive aria-pressed:text-white";
         match self {
             Self::Small => [FRAME, SMALL, ON],
+            Self::SmallCoupler => [FRAME, SMALL, LINKED],
             Self::Stop => [FRAME, STOP, ON],
-            Self::Coupler => [FRAME, COUPLER, ON],
+            Self::Coupler => [FRAME, COUPLER, LINKED],
             Self::Key => [FRAME, KEY, ""],
             Self::RedKey => [FRAME, KEY, RED],
             Self::Invisible => ["[-webkit-touch-callout:none]", "", ""],

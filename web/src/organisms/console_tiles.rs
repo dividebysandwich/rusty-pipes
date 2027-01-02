@@ -17,14 +17,14 @@ pub fn part<T: Clone + PartialEq + Send + Sync + 'static>(
 }
 
 /// A tile of a stop, coupler, combination or switch. With a `kind` a MIDI
-/// event can be learned for it. All looks but the small one show the short name.
+/// event can be learned for it. All looks but the small ones show the short name.
 pub fn item_tile(
     look: Look,
     kind: Option<&'static str>,
     item: Memo<Option<Item>>,
     action: impl Fn(&Item) -> Value + Send + Sync + 'static,
 ) -> impl IntoView {
-    let is_short = look != Look::Small;
+    let is_short = !matches!(look, Look::Small | Look::SmallCoupler);
     let tap = move |_| {
         if let Some(item) = item.get_untracked() {
             operate(vec![action(&item)]);

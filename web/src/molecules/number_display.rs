@@ -66,7 +66,7 @@ pub fn NumberDisplay(
         };
         view! {
             <span
-                class="flex h-12 w-9 items-center justify-center rounded-md border bg-background font-mono text-2xl font-semibold tabular-nums lg:w-10"
+                class="flex h-12 w-9 items-center justify-center rounded-md border bg-sunken font-mono text-2xl font-semibold tabular-nums lg:w-10"
                 class=(["border-primary"], move || is_typing() && is_next())
                 class=(["group-has-[input:focus]:border-primary"], is_next)
                 class=(["text-muted-foreground"], move || digit().is_none() || is_dimmed.get() && !is_typing())

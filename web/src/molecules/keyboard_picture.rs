@@ -96,6 +96,8 @@ pub fn KeyboardPicture(
     let gap = if is_pedal { 0.3 } else { 0.0 };
     let sharp_width = if is_pedal { 0.5 } else { 0.6 };
     let natural_color = if is_pedal { "#c39a6b" } else { "#e9ebef" };
+    // Dark wood: black would vanish against the dark theme, as nothing lies behind these
+    let sharp_color = if is_pedal { "#5f4128" } else { SHARP_COLOR };
     let size = if is_pedal {
         "h-14 max-w-2xl"
     } else {
@@ -111,7 +113,7 @@ pub fn KeyboardPicture(
                 key.position - sharp_width / 2.0,
                 sharp_width,
                 HEIGHT * 0.6,
-                SHARP_COLOR,
+                sharp_color,
             )
         } else {
             (key.position + gap / 2.0, 1.0 - gap, HEIGHT, natural_color)

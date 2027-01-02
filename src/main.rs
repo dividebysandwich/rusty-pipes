@@ -38,6 +38,7 @@ mod gui_config;
 mod gui_console;
 mod gui_console_graphic;
 mod gui_filepicker;
+mod gui_keyboard;
 mod gui_midi;
 mod gui_midi_learn;
 mod gui_organ_manager;

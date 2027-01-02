@@ -703,9 +703,6 @@
   .bg-\[\#f0ece0\] {
     background-color: #f0ece0;
   }
-  .bg-background {
-    background-color: var(--background);
-  }
   .bg-black\/55 {
     background-color: color-mix(in srgb, #000 55%, transparent);
     @supports (color: color-mix(in lab, red, red)) {
@@ -732,6 +729,9 @@
   }
   .bg-success {
     background-color: var(--success);
+  }
+  .bg-sunken {
+    background-color: var(--sunken);
   }
   .bg-warning {
     background-color: var(--warning);
@@ -917,6 +917,9 @@
   .text-primary-foreground {
     color: var(--primary-foreground);
   }
+  .text-primary-text {
+    color: var(--primary-text);
+  }
   .lowercase {
     text-transform: lowercase;
   }
@@ -1055,6 +1058,9 @@
     .hover\:text-foreground:hover {
       color: var(--foreground);
     }
+    .hover\:text-strong:hover {
+      color: var(--strong);
+    }
     .hover\:text-white:hover {
       color: var(--color-white);
     }
@@ -1133,33 +1139,65 @@
   .aria-pressed\:border-destructive[aria-pressed="true"] {
     border-color: var(--destructive);
   }
+  .aria-pressed\:border-linking\/60[aria-pressed="true"] {
+    border-color: var(--linking);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--linking) 60%, transparent);
+    }
+  }
   .aria-pressed\:border-primary[aria-pressed="true"] {
     border-color: var(--primary);
   }
-  .aria-pressed\:border-primary-strong[aria-pressed="true"] {
-    border-color: var(--primary-strong);
+  .aria-pressed\:border-primary\/60[aria-pressed="true"] {
+    border-color: var(--primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--primary) 60%, transparent);
+    }
+  }
+  .aria-pressed\:bg-\[color-mix\(in_srgb\,var\(--linking\)_28\%\,var\(--secondary\)\)\][aria-pressed="true"] {
+    background-color: var(--linking);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in srgb,var(--linking) 28%,var(--secondary));
+    }
+  }
+  .aria-pressed\:bg-\[color-mix\(in_srgb\,var\(--primary\)_28\%\,var\(--secondary\)\)\][aria-pressed="true"] {
+    background-color: var(--primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in srgb,var(--primary) 28%,var(--secondary));
+    }
   }
   .aria-pressed\:bg-destructive[aria-pressed="true"] {
     background-color: var(--destructive);
   }
-  .aria-pressed\:bg-primary[aria-pressed="true"] {
-    background-color: var(--primary);
+  .aria-pressed\:bg-linking[aria-pressed="true"] {
+    background-color: var(--linking);
   }
   .aria-pressed\:font-semibold[aria-pressed="true"] {
     --tw-font-weight: var(--font-weight-semibold);
     font-weight: var(--font-weight-semibold);
   }
-  .aria-pressed\:text-primary-foreground[aria-pressed="true"] {
-    color: var(--primary-foreground);
+  .aria-pressed\:text-linking-foreground[aria-pressed="true"] {
+    color: var(--linking-foreground);
+  }
+  .aria-pressed\:text-strong[aria-pressed="true"] {
+    color: var(--strong);
   }
   .aria-pressed\:text-white[aria-pressed="true"] {
     color: var(--color-white);
   }
-  .aria-selected\:bg-secondary[aria-selected="true"] {
-    background-color: var(--secondary);
+  .aria-pressed\:shadow-\[inset_3px_0_0_var\(--linking\)\][aria-pressed="true"] {
+    --tw-shadow: inset 3px 0 0 var(--tw-shadow-color, var(--linking));
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
-  .aria-selected\:text-primary[aria-selected="true"] {
-    color: var(--primary);
+  .aria-pressed\:shadow-\[inset_3px_0_0_var\(--primary\)\][aria-pressed="true"] {
+    --tw-shadow: inset 3px 0 0 var(--tw-shadow-color, var(--primary));
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+  .aria-selected\:bg-linking[aria-selected="true"] {
+    background-color: var(--linking);
+  }
+  .aria-selected\:text-linking-foreground[aria-selected="true"] {
+    color: var(--linking-foreground);
   }
   .data-on\:bg-\[\#e69628\][data-on] {
     background-color: #e69628;
@@ -1266,37 +1304,45 @@
   }
 }
 :root {
-  --background: #1d2025;
-  --foreground: #e6e9ef;
-  --card: #262a31;
-  --secondary: #2f343c;
-  --muted-foreground: #a4abb6;
-  --primary: #f0a000;
-  --primary-strong: #ffb627;
-  --primary-foreground: #1c1c1c;
-  --success: #5dbb63;
-  --warning: #f5c542;
-  --destructive: #d04a4a;
-  --destructive-text: #ff8a8a;
-  --border: #3a4049;
-  --input: #4a515c;
+  --background: #0b1220;
+  --card: #0f182a;
+  --sunken: #070c17;
+  --secondary: #1a253b;
+  --border: #2a3855;
+  --input: #2a3855;
+  --foreground: #d8dde6;
+  --strong: #f4f6fa;
+  --muted-foreground: #939db0;
+  --primary: #cd7f32;
+  --primary-text: #e6a05c;
+  --primary-foreground: #1c1004;
+  --linking: #4a7fd6;
+  --linking-foreground: #051024;
+  --success: #4a7fd6;
+  --warning: #e0b04a;
+  --destructive: #d64b45;
+  --destructive-text: #ec8a85;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
-  --background: #f3f4f6;
-  --foreground: #1d2025;
-  --card: #ffffff;
-  --secondary: #e7e9ed;
-  --muted-foreground: #5a6170;
-  --primary: #a35f00;
-  --primary-strong: #8a5000;
+  --background: #f3f5f9;
+  --card: #e9edf4;
+  --sunken: #ffffff;
+  --secondary: #dde3ee;
+  --border: #c2cbdb;
+  --input: #c2cbdb;
+  --foreground: #242c3c;
+  --strong: #101a33;
+  --muted-foreground: #667085;
+  --primary: #c47426;
+  --primary-text: #9a5512;
   --primary-foreground: #ffffff;
-  --success: #2e7d32;
-  --warning: #b7791f;
-  --destructive: #c53030;
-  --destructive-text: #b42323;
-  --border: #d5d9e0;
-  --input: #b4bbc7;
+  --linking: #1e3a8a;
+  --linking-foreground: #ffffff;
+  --success: #1e3a8a;
+  --warning: #a86a00;
+  --destructive: #c0392b;
+  --destructive-text: #a93226;
   color-scheme: light;
 }
 @layer base {

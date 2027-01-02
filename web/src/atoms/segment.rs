@@ -10,7 +10,7 @@ pub fn segment(
     view! {
         <button
             type="button"
-            class="min-h-8 rounded-md bg-secondary px-3 text-sm font-medium disabled:opacity-50 aria-pressed:bg-primary aria-pressed:font-semibold aria-pressed:text-primary-foreground"
+            class="min-h-8 rounded-md bg-secondary px-3 text-sm font-medium disabled:opacity-50 aria-pressed:bg-linking aria-pressed:font-semibold aria-pressed:text-linking-foreground"
             aria-pressed=move || is_chosen.get().to_string()
             disabled=move || is_disabled.get()
             on:click=move |_| choose()

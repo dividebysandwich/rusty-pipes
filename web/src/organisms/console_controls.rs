@@ -89,7 +89,7 @@ fn manual_card(
     view! {
         <section class="flex flex-col gap-3 rounded-lg border bg-card p-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                <h3 class="text-base font-bold" class:text-primary=move || is_playing.get() == Some(true)>{move || name.get()}</h3>
+                <h3 class="text-base font-bold" class:text-primary-text=move || is_playing.get() == Some(true)>{move || name.get()}</h3>
                 <InputAssignment
                     target=Assignable::Manual
                     index=Signal::derive(move || channel.get().map(|(index, _)| index))
@@ -130,7 +130,7 @@ fn manual_card(
                                         c.manuals.get(place).and_then(|m| m.couplers.get(at).cloned())
                                     });
                                     item_tile(
-                                        Look::Small,
+                                        Look::SmallCoupler,
                                         Some("coupler"),
                                         coupler,
                                         |item| json!({ "action": "toggle_coupler", "index": item.index }),
@@ -146,7 +146,7 @@ fn manual_card(
                         <TileGroup title=t("console_tremulants")>
                             {(0..tremulants)
                                 .map(|at| {
-                                    tremulant_tile(Look::Small, part(move |c| {
+                                    tremulant_tile(Look::SmallCoupler, part(move |c| {
                                         c.manuals.get(place).and_then(|m| m.tremulants.get(at).cloned())
                                     }))
                                 })
@@ -294,7 +294,7 @@ pub fn controls(shape: Shape) -> impl IntoView {
                         <TileGroup title=t("console_tremulants")>
                             {other_tremulants
                                 .into_iter()
-                                .map(|id| tremulant_tile(Look::Small, find_tremulant(id)))
+                                .map(|id| tremulant_tile(Look::SmallCoupler, find_tremulant(id)))
                                 .collect_view()}
                         </TileGroup>
                     }

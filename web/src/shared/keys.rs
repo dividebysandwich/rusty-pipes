@@ -3,14 +3,14 @@
 const SHARPS: [u8; 5] = [1, 3, 6, 8, 10];
 const KEYS: u8 = 128;
 
-/// The same as in the desktop window.
+/// The same as in the desktop window (`src/gui_keyboard.rs`).
 const COLORS: [&str; 10] = [
     "#ff0000", "#ffa500", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#800080", "#ff00ff",
     "#ffc0cb", "#8b4513",
 ];
 
 pub fn color_of(manual: usize) -> &'static str {
-    COLORS.get(manual).copied().unwrap_or("#b4b4b4")
+    COLORS.get(manual).copied().unwrap_or("#808898")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

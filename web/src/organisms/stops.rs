@@ -13,7 +13,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 const CARD: &str = "rounded-lg border border-l-4 border-l-primary bg-card p-3.5";
-const CARD_TITLE: &str = "mb-3 border-b pb-2 text-base font-bold tracking-wide text-primary";
+const CARD_TITLE: &str = "mb-3 border-b pb-2 text-base font-bold tracking-wide text-primary-text";
 
 /// What the cards consist of. They are only built again when this changes, so that a tile
 /// stays the same element while it is being pressed.

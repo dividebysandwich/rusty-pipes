@@ -43,7 +43,7 @@ pub fn entry_list(entries: Vec<Entry>) -> impl IntoView {
                     {badge
                         .map(|badge| {
                             view! {
-                                <span class="flex-none text-xs font-bold tracking-wider text-primary uppercase">
+                                <span class="flex-none text-xs font-bold tracking-wider text-primary-text uppercase">
                                     {badge}
                                 </span>
                             }

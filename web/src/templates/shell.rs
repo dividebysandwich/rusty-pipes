@@ -70,7 +70,7 @@ pub fn Shell(
                             <button
                                 type="button"
                                 role="tab"
-                                class="h-8.5 flex-none rounded-md px-3 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground aria-selected:bg-secondary aria-selected:text-primary"
+                                class="h-8.5 flex-none rounded-md px-3 font-medium whitespace-nowrap text-muted-foreground hover:text-strong aria-selected:bg-linking aria-selected:text-linking-foreground"
                                 aria-selected=move || (tab.get() == id).to_string()
                                 on:click=move |_| {
                                     tab.set(id.to_string());

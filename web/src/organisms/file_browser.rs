@@ -109,7 +109,7 @@ pub fn FileBrowser(
                         if folder.entries.is_empty() {
                             view! { <p class="text-sm text-muted-foreground">{t("file_browser_empty")}</p> }.into_any()
                         } else {
-                            view! { <ul class="max-h-[50vh] flex-none divide-y overflow-y-auto rounded-md border bg-background">{folder.entries.into_iter().map(row).collect_view()}</ul> }.into_any()
+                            view! { <ul class="max-h-[50vh] flex-none divide-y overflow-y-auto rounded-md border bg-sunken">{folder.entries.into_iter().map(row).collect_view()}</ul> }.into_any()
                         }
                     })
             }}

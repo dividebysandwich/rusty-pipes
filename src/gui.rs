@@ -1,6 +1,6 @@
 use anyhow::Result;
 use eframe::{App, Frame, egui};
-use egui::{Stroke, UiBuilder};
+use egui::UiBuilder;
 use rust_i18n::t;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ use crate::{
     control_learning::find_function_key,
     config::{MidiEventSpec, get_available_ir_files, get_reverb_directory},
     gui_console_graphic::GraphicalConsole,
+    gui_keyboard::{draw_legend, draw_piano},
     gui_midi_learn::{LearnTarget, MidiLearnState, draw_midi_learn_modal},
     gui_organ_manager::OrganManagerUi,
     input::MusicCommand,
@@ -1337,7 +1338,7 @@ impl EguiApp {
 
         egui::Panel::bottom("bottom_panel")
             .resizable(true)
-            .default_size(100.0)
+            .default_size(125.0)
             .show(root_ui, |ui| {
                 let full_rect = ui.available_rect_before_wrap();
                 let split_x = (full_rect.left() + LOG_WIDTH).min(full_rect.right());
@@ -1374,128 +1375,16 @@ impl EguiApp {
                     },
                     |ui| {
                         ui.vertical(|ui| {
-                            ui.heading(t!("gui.midi_activity_heading"));
-                            self.draw_midi_indicator(ui, active_notes);
+                            ui.horizontal(|ui| {
+                                ui.heading(t!("gui.midi_activity_heading"));
+                                let right = egui::Layout::right_to_left(egui::Align::Center);
+                                ui.with_layout(right, draw_legend);
+                            });
+                            draw_piano(ui, active_notes);
                         });
                     },
                 );
             });
-    }
-
-    #[cfg_attr(feature = "hotpath", hotpath::measure)]
-    fn draw_midi_indicator(&self, ui: &mut egui::Ui, active_notes: &HashMap<u8, Vec<u8>>) {
-        const PIANO_LOW_NOTE: u8 = 21; // A0
-        const PIANO_HIGH_NOTE: u8 = 108; // C8
-        const BLACK_KEY_MODS: [u8; 5] = [1, 3, 6, 8, 10]; // C#, D#, F#, G#, A#
-
-        let desired_size = egui::vec2(ui.available_width(), 65.0);
-        let (response, painter) = ui.allocate_painter(desired_size, egui::Sense::hover());
-        let rect = response.rect;
-
-        // Define the area strictly for keys (top 50px)
-        let keys_area = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 50.0));
-
-        let note_range = (PIANO_HIGH_NOTE - PIANO_LOW_NOTE + 1) as f32;
-        let key_width = keys_area.width() / note_range;
-
-        for note in PIANO_LOW_NOTE..=PIANO_HIGH_NOTE {
-            let note_mod = note % 12;
-            let is_black_key = BLACK_KEY_MODS.contains(&note_mod);
-
-            let x_start = egui::remap(
-                note as f64,
-                PIANO_LOW_NOTE as f64..=(PIANO_HIGH_NOTE + 1) as f64,
-                keys_area.left() as f64..=keys_area.right() as f64,
-            ) as f32;
-
-            let key_rect =
-                egui::Rect::from_x_y_ranges(x_start..=(x_start + key_width), keys_area.y_range());
-
-            // Draw Background
-            let palette = crate::gui_theme::current(ui);
-            // Dark keys stay dark and light keys light in both themes.
-            let dark = ui.visuals().dark_mode;
-            let base_color = match (is_black_key, dark) {
-                (true, true) => palette.sunken,
-                (true, false) => palette.text_strong,
-                (false, true) => palette.surface_hover,
-                (false, false) => palette.sunken,
-            };
-
-            painter.add(egui::Shape::Rect(egui::epaint::RectShape::new(
-                key_rect,
-                egui::CornerRadius::ZERO,
-                base_color,
-                Stroke::new(1.0_f32, egui::Color32::BLACK),
-                egui::StrokeKind::Middle,
-            )));
-
-            // Draw Active Slices & Channel Numbers
-            if let Some(channels) = active_notes.get(&note) {
-                let count = channels.len();
-                if count > 0 {
-                    let slice_height = key_rect.height() / count as f32;
-
-                    for (i, &channel) in channels.iter().enumerate() {
-                        let active_color = Self::get_channel_color(channel);
-
-                        let y_start = key_rect.top() + (i as f32 * slice_height);
-                        let slice_rect = egui::Rect::from_min_size(
-                            egui::pos2(key_rect.left(), y_start),
-                            egui::vec2(key_rect.width(), slice_height),
-                        );
-
-                        // Draw Color Slice
-                        painter.add(egui::Shape::Rect(egui::epaint::RectShape::new(
-                            slice_rect,
-                            egui::CornerRadius::ZERO,
-                            active_color,
-                            Stroke::new(0.5_f32, egui::Color32::BLACK),
-                            egui::StrokeKind::Middle,
-                        )));
-
-                        // Only draw channel number if the slice is tall enough to be readable (> 10px)
-                        if slice_height > 10.0 {
-                            // Calculate contrast color: if background is bright, use black text
-                            let brightness = (active_color.r() as u32
-                                + active_color.g() as u32
-                                + active_color.b() as u32)
-                                / 3;
-                            let text_color = if brightness > 128 {
-                                egui::Color32::BLACK
-                            } else {
-                                egui::Color32::WHITE
-                            };
-
-                            painter.text(
-                                slice_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                (channel + 1).to_string(),
-                                egui::FontId::proportional(10.0), // Small font to fit key width
-                                text_color,
-                            );
-                        }
-                    }
-                }
-            }
-
-            // Draw Octave Labels below the keys
-            if !is_black_key && note_mod == 0 {
-                let octave = (note / 12) - 1;
-                let note_label = format!("C{}", octave);
-
-                // Position text below the key rect
-                let pos = egui::pos2(key_rect.center().x, keys_area.bottom() + 8.0);
-
-                painter.text(
-                    pos,
-                    egui::Align2::CENTER_CENTER,
-                    note_label,
-                    egui::FontId::proportional(10.0),
-                    crate::gui_theme::current(ui).text_muted,
-                );
-            }
-        }
     }
 
     /// Renders a modal window for saving a preset.
@@ -1558,24 +1447,6 @@ impl EguiApp {
         // Sync the internal state if the user clicked the window's 'X' button
         if !is_open {
             self.show_preset_save_modal = false;
-        }
-    }
-
-    /// helper function inside impl EguiApp or as a standalone function
-    fn get_channel_color(channel: u8) -> egui::Color32 {
-        match channel {
-            0 => egui::Color32::from_rgb(255, 0, 0),     // Red
-            1 => egui::Color32::from_rgb(255, 165, 0),   // Orange
-            2 => egui::Color32::from_rgb(255, 255, 0),   // Yellow
-            3 => egui::Color32::from_rgb(0, 255, 0),     // Lime Green
-            4 => egui::Color32::from_rgb(0, 255, 255),   // Cyan
-            5 => egui::Color32::from_rgb(0, 0, 255),     // Blue
-            6 => egui::Color32::from_rgb(128, 0, 128),   // Purple
-            7 => egui::Color32::from_rgb(255, 0, 255),   // Magenta
-            8 => egui::Color32::from_rgb(255, 192, 203), // Pink
-            9 => egui::Color32::from_rgb(139, 69, 19),   // Brown
-            10..=15 => egui::Color32::from_gray(180),    // Light Gray for higher channels
-            _ => egui::Color32::WHITE,                   // Fallback
         }
     }
 }
