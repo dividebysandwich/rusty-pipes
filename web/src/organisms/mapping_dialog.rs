@@ -1,6 +1,8 @@
+use crate::atoms::button::{Button, Variant};
 use crate::atoms::modal::Modal;
 use crate::atoms::select_box::SelectBox;
 use crate::molecules::cancel_button::close;
+use crate::molecules::dialog_actions::DialogActions;
 use crate::shared::api;
 use crate::shared::store::{attempt, channel_choices, close_dialog, store, t, tf};
 use leptos::prelude::*;
@@ -41,7 +43,7 @@ pub fn MappingDialog(name: String) -> impl IntoView {
         move |value: &'static str, text: String| {
             let update = update.clone();
             view! {
-                <label class="check">
+                <label class="flex w-fit cursor-pointer items-center gap-2.5">
                     <input
                         type="radio"
                         name="midi-mapping-mode"
@@ -58,7 +60,7 @@ pub fn MappingDialog(name: String) -> impl IntoView {
         move || {
             let update = update.clone();
             view! {
-                <label class="field">
+                <label class="flex items-center gap-3">
                     <span>{t("midi_modal_target_label")}</span>
                     <SelectBox
                         label=t("midi_modal_target_label")
@@ -93,8 +95,8 @@ pub fn MappingDialog(name: String) -> impl IntoView {
                 }
             });
             view! {
-                <div class="mapping-row">
-                    <span class="muted">{label.clone()}</span>
+                <div class="flex items-center justify-between gap-2 pr-2 text-sm">
+                    <span class="text-muted-foreground">{label.clone()}</span>
                     <SelectBox
                         label=label
                         value=Signal::derive(move || {
@@ -109,22 +111,21 @@ pub fn MappingDialog(name: String) -> impl IntoView {
             }
         };
         view! {
-            <p class="muted small">{t("midi_modal_complex_hint")}</p>
-            <div class="mapping">{(0..16).map(row).collect_view()}</div>
+            <p class="text-sm text-muted-foreground">{t("midi_modal_complex_hint")}</p>
+            <div class="grid max-h-[50vh] gap-x-4 gap-y-2 overflow-y-auto sm:grid-cols-2">{(0..16).map(row).collect_view()}</div>
         }
     };
     view! {
-        <Modal wide=true on_close=close()>
-            <h3>{tf("midi_modal_title_fmt", &[("name", &name)])}</h3>
-            <div class="row">
+        <Modal title=tf("midi_modal_title_fmt", &[("name", &name)]) wide=true on_close=close()>
+            <div class="flex flex-wrap items-center gap-3">
                 {mode("Simple", t("midi_modal_mode_simple"))} {mode("Complex", t("midi_modal_mode_complex"))}
             </div>
             {move || if is_simple.get() { simple().into_any() } else { complex().into_any() }}
-            <div class="modal-actions">
-                <button type="button" class="button primary" on:click=|_| close_dialog()>
+            <DialogActions>
+                <Button variant=Variant::Primary on:click=|_| close_dialog()>
                     {t("midi_modal_done")}
-                </button>
-            </div>
+                </Button>
+            </DialogActions>
         </Modal>
     }
 }

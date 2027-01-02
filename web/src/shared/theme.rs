@@ -91,7 +91,7 @@ fn show(is_dark: bool) {
         .get_computed_style(&root)
         .ok()
         .flatten()
-        .and_then(|style| style.get_property_value("--bg-elev").ok());
+        .and_then(|style| style.get_property_value("--card").ok());
     if let (Some(color), Ok(Some(meta))) =
         (color, document().query_selector("meta[name=theme-color]"))
     {

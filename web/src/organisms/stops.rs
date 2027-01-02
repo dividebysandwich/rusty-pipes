@@ -1,5 +1,5 @@
 use crate::atoms::select_box::SelectBox;
-use crate::atoms::tile::Tile;
+use crate::atoms::tile::{Look, Tile};
 use crate::molecules::section_head::SectionHead;
 use crate::shared::api;
 use crate::shared::api::Stop;
@@ -118,14 +118,14 @@ pub fn StopsSection() -> impl IntoView {
             }
         };
         view! {
-            <Tile class="tile small" active=is_active title=name on_tap=Callback::new(tap) on_long=Some(Callback::new(long))>
+            <Tile look=Look::Small active=is_active title=name on_tap=Callback::new(tap) on_long=Some(Callback::new(long))>
                 {shown}
             </Tile>
         }
     };
     view! {
         <SectionHead title=t("tab_stops") hint=t("stops_channel_hint")>
-            <label class="field">
+            <label class="flex items-center gap-3">
                 <span>{t("stops_channel_label")}</span>
                 <SelectBox
                     label=t("stops_channel_label")
@@ -135,16 +135,16 @@ pub fn StopsSection() -> impl IntoView {
                 />
             </label>
         </SectionHead>
-        <div class="divisions">
+        <div class="flex flex-col gap-4">
             {move || {
                 divisions
                     .get()
                     .into_iter()
                     .map(|(division, tiles)| {
                         view! {
-                            <section class="division">
-                                <h3>{division}</h3>
-                                <div class="grid stops">{tiles.into_iter().map(tile).collect_view()}</div>
+                            <section class="rounded-lg border border-l-4 border-l-primary bg-card p-3.5">
+                                <h3 class="mb-3 border-b pb-2 text-base font-bold tracking-wide text-primary">{division}</h3>
+                                <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(170px,1fr))]">{tiles.into_iter().map(tile).collect_view()}</div>
                             </section>
                         }
                     })

@@ -3936,6 +3936,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lucide-leptos"
+version = "3.63.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "661b2ffddfcdc941dd37d7b14316ebc3903c7b021711fb6b35b82e890df774bf"
+dependencies = [
+ "leptos",
+]
+
+[[package]]
 name = "lzma-rust2"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6104,6 +6113,7 @@ dependencies = [
  "gloo-net",
  "js-sys",
  "leptos",
+ "lucide-leptos",
  "serde",
  "serde_json",
  "wasm-bindgen",

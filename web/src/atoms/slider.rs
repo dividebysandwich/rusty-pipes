@@ -31,9 +31,10 @@ pub fn Slider(
     on_cleanup(clear_timer);
 
     view! {
-        <div class="slider">
+        <div class="flex min-w-0 flex-1 items-center gap-4">
             <input
                 type="range"
+                class="h-8 min-w-0 flex-1 accent-primary"
                 aria-label=label
                 min=min
                 // The saved value may be higher than the slider usually goes.
@@ -57,7 +58,7 @@ pub fn Slider(
                     on_commit.run(chosen);
                 }
             />
-            <output>{move || format!("{:.*}{unit}", decimals, shown())}</output>
+            <output class="min-w-14 text-right text-muted-foreground tabular-nums">{move || format!("{:.*}{unit}", decimals, shown())}</output>
         </div>
     }
 }

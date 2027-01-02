@@ -4,6 +4,7 @@ use leptos::{ev, html};
 /// A dialog above the page. Without `on_close` it can't be closed by the user.
 #[component]
 pub fn Modal(
+    #[prop(into)] title: String,
     #[prop(optional)] wide: bool,
     #[prop(optional)] on_close: Option<Callback<()>>,
     children: Children,
@@ -25,9 +26,10 @@ pub fn Modal(
         });
         on_cleanup(move || listener.remove());
     }
+    let width = if wide { "max-w-140" } else { "max-w-105" };
     view! {
         <div
-            class="modal"
+            class="fixed inset-0 z-200 flex items-center justify-center bg-black/55 p-4"
             node_ref=backdrop
             on:pointerdown=move |event| began_outside.set_value(is_backdrop(event.target()))
             on:click=move |event| {
@@ -38,7 +40,12 @@ pub fn Modal(
                 }
             }
         >
-            <div class="modal-card" class:wide=wide role="dialog" aria-modal="true">
+            <div
+                class=format!("flex max-h-full w-full flex-col gap-3 overflow-y-auto rounded-lg border bg-card p-5 shadow-lg {width}")
+                role="dialog"
+                aria-modal="true"
+            >
+                <h3 class="text-lg font-semibold">{title}</h3>
                 {children()}
             </div>
         </div>

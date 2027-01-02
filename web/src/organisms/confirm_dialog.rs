@@ -1,5 +1,7 @@
+use crate::atoms::button::{Button, Variant};
 use crate::atoms::modal::Modal;
 use crate::molecules::cancel_button::{cancel_button, close};
+use crate::molecules::dialog_actions::DialogActions;
 use crate::shared::store::{close_dialog, t};
 use leptos::prelude::*;
 
@@ -13,14 +15,13 @@ pub fn confirm_dialog(
         on_confirm.run(());
     };
     view! {
-        <Modal on_close=close()>
-            <h3>{question}</h3>
-            <div class="modal-actions">
+        <Modal title=question on_close=close()>
+            <DialogActions>
                 {cancel_button(t("modal_btn_cancel"))}
-                <button type="button" class="button primary" on:click=confirmed>
+                <Button variant=Variant::Primary on:click=confirmed>
                     {confirm}
-                </button>
-            </div>
+                </Button>
+            </DialogActions>
         </Modal>
     }
 }

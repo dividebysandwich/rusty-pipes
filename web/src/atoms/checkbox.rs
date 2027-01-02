@@ -10,8 +10,9 @@ pub fn Checkbox(
     #[prop(into, optional)] class: String,
     on_change: Callback<bool>,
 ) -> impl IntoView {
+    let look = "flex w-fit cursor-pointer items-center gap-2.5 has-disabled:cursor-default has-disabled:opacity-50";
     view! {
-        <label class=format!("check {class}") title=title class:disabled=move || disabled.get()>
+        <label class=format!("{look} {class}") title=title>
             <input
                 type="checkbox"
                 prop:checked=move || checked.get()

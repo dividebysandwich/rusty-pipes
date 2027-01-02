@@ -1,3 +1,4 @@
+use crate::atoms::button::{Button, Variant};
 use crate::organisms::audio::AudioSection;
 use crate::organisms::console::ConsoleSection;
 use crate::organisms::organs::OrgansSection;
@@ -45,9 +46,9 @@ pub fn PlayPage() -> impl IntoView {
         )
     };
     let actions = view! {
-        <button type="button" class="button destructive panic" on:click=panic>
+        <Button variant=Variant::Destructive on:click=panic>
             {t("topbar_panic")}
-        </button>
+        </Button>
     }
     .into_any();
 

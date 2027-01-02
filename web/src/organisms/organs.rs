@@ -55,7 +55,7 @@ pub fn OrgansSection() -> impl IntoView {
         </SectionHead>
         {move || match organs.get() {
             None => ().into_any(),
-            Some(all) if all.is_empty() => view! { <p class="muted">{t("organs_none")}</p> }.into_any(),
+            Some(all) if all.is_empty() => view! { <p class="text-muted-foreground">{t("organs_none")}</p> }.into_any(),
             Some(all) => entry_list(entries(all)).into_any(),
         }}
     }

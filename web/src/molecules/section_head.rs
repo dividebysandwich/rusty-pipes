@@ -8,10 +8,10 @@ pub fn SectionHead(
     #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     view! {
-        <div class="section-head">
+        <div class="mt-1 mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
             <div>
-                <h2>{title}</h2>
-                {(!hint.is_empty()).then(|| view! { <p class="muted">{hint}</p> })}
+                <h2 class="text-xl font-semibold">{title}</h2>
+                {(!hint.is_empty()).then(|| view! { <p class="text-sm text-muted-foreground">{hint}</p> })}
             </div>
             {children.map(|children| children())}
         </div>

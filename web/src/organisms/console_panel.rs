@@ -1,6 +1,6 @@
 //! Organ mode: the console as the organ definition draws it.
 
-use crate::atoms::tile::Tile;
+use crate::atoms::tile::{Look, Tile};
 use crate::organisms::learn_menu::open_learn_menu;
 use crate::shared::api;
 use crate::shared::api::{
@@ -29,8 +29,23 @@ fn place(rect: Rect) -> String {
     format!("left:{left}px;top:{top}px;width:{width}px;height:{height}px;")
 }
 
+const PICTURE: &str = "pointer-events-none absolute top-0 left-0 size-full max-w-none";
+
+// Stand-ins for definitions that rely on built-in artwork. They are drawn
+// with shadows: a border would shift the text inside.
+const KNOB: &str = "rounded-full bg-[#eee8d6] shadow-[inset_0_0_0_3px_#3c2818,0_2px_3px_#00000073] data-on:bg-[#ffecaa] data-on:shadow-[inset_0_0_0_3px_#e69628,0_2px_3px_#00000073]";
+const PISTON: &str = "rounded-full bg-[#d6d0c4] shadow-[inset_0_0_0_3px_#3c2818,0_2px_3px_#00000073] data-on:bg-[#ffecaa] data-on:shadow-[inset_0_0_0_3px_#e69628,0_2px_3px_#00000073]";
+const KEY: &str =
+    "rounded-[1px] bg-[#f0ece0] shadow-[inset_0_0_0_1px_#32281e] data-on:bg-[#e69628]";
+const SHARP: &str =
+    "rounded-[1px] bg-[#1c1816] shadow-[inset_0_0_0_1px_#32281e] data-on:bg-[#e69628]";
+const PLATE: &str = "rounded-[2px] bg-[#e8dec4] shadow-[inset_0_0_0_1px_#5a4628]";
+const SHOE: &str = "rounded-[3px] bg-[#282422] shadow-[inset_0_0_0_1px_#786e64]";
+
 fn picture(url: Option<String>, class: &'static str) -> impl IntoView {
-    url.map(|url| view! { <img class=class src=url alt="" draggable="false" /> })
+    url.map(
+        |url| view! { <img class=format!("{PICTURE} {class}") src=url alt="" draggable="false" /> },
+    )
 }
 
 /// `origin` is the place of the element that the text belongs to.
@@ -44,7 +59,7 @@ fn text_of(text: Option<PanelText>, origin: Rect) -> impl IntoView {
             text.size
         );
         view! {
-            <div class="pg-text" style=style>
+            <div class="pointer-events-none absolute flex items-center justify-center text-center leading-[1.1]" style=style>
                 <span style=format!("max-width:{}px", text.wrap)>{text.text}</span>
             </div>
         }
@@ -63,11 +78,11 @@ fn switch_picture(
 ) -> impl IntoView {
     let on_url = on_url.or_else(|| off_url.clone());
     let off_url = off_url.or_else(|| on_url.clone());
-    let class = if on_url.is_some() { "pg" } else { shape };
+    let shape = if on_url.is_some() { "" } else { shape };
     view! {
-        <div class=class class:on=is_on style=place(rect)>
-            {picture(off_url, "pg-off")}
-            {picture(on_url, "pg-on")}
+        <div class=format!("group absolute {shape}") data-on=is_on style=place(rect)>
+            {picture(off_url, "group-data-on:invisible")}
+            {picture(on_url, "invisible group-data-on:visible")}
             {text_of(text, rect)}
         </div>
     }
@@ -121,7 +136,7 @@ fn swell_area(hit: Rect, name: String, index: usize) -> impl IntoView {
     view! {
         <div
             node_ref=node
-            class="pg-hit pg-drag"
+            class="absolute cursor-pointer touch-none [-webkit-touch-callout:none]"
             style=place(hit)
             title=name
             on:pointerdown=move |event: ev::PointerEvent| {
@@ -268,7 +283,7 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
     let draw = |element: &PanelElement| {
         match element.clone() {
         PanelElement::Fill { rect, color: [red, green, blue] } => {
-            view! { <div class="pg" style=format!("{}background:rgb({red},{green},{blue});", place(rect))></div> }.into_any()
+            view! { <div class="absolute" style=format!("{}background:rgb({red},{green},{blue});", place(rect))></div> }.into_any()
         }
         PanelElement::Image { rect, image, offset } => {
             // As a background it repeats when the area is larger.
@@ -279,29 +294,35 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
                 -offset[0],
                 -offset[1]
             );
-            view! { <div class="pg" style=style></div> }.into_any()
+            view! { <div class="absolute" style=style></div> }.into_any()
         }
         PanelElement::Button(PanelButton { rect, on, off, piston, target, text, .. }) => {
-            let shape = if piston { "pg pg-knob pg-piston" } else { "pg pg-knob" };
+            let shape = if piston { PISTON } else { KNOB };
             let is_on = move || state.with(|state| state.is_on(&target));
             switch_picture(rect, on.map(&url), off.map(&url), text, shape, is_on).into_any()
         }
         PanelElement::Enclosure(PanelEnclosure { rect, frames, enclosure, text, .. }) => {
             let position = move || state.with(|state| state.position(enclosure));
             let count = frames.len();
-            let class = if count == 0 { "pg pg-shoe" } else { "pg" };
+            let shape = if count == 0 { SHOE } else { "" };
             view! {
-                <div class=class style=place(rect)>
+                <div class=format!("absolute {shape}") style=place(rect)>
                     {frames
                         .into_iter()
                         .enumerate()
                         .map(|(frame, image)| {
                             let is_shown = move || (position() * (count - 1) as f64).round() as usize == frame;
-                            view! { <img class="pg-frame" class:shown=is_shown src=url(image) alt="" draggable="false" /> }
+                            view! { <img
+                                    class=format!("{PICTURE} invisible data-shown:visible")
+                                    data-shown=is_shown
+                                    src=url(image)
+                                    alt=""
+                                    draggable="false"
+                                /> }
                         })
                         .collect_view()}
                     {(count == 0)
-                        .then(|| view! { <div class="pg-level" style:height=move || format!("{}%", position() * 100.0)></div> })}
+                        .then(|| view! { <div class="absolute inset-x-[18%] bottom-[12%] max-h-[76%] rounded-[2px] bg-[#c89646]" style:height=move || format!("{}%", position() * 100.0)></div> })}
                     {text_of(text, rect)}
                 </div>
             }
@@ -317,17 +338,17 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
                 .map(|key| {
                     let id = (manual, key.note);
                     let is_on = move || held.with(|held| held.contains(&id)) || state.with(|state| state.held.contains(&id));
-                    let shape = if key.sharp { "pg pg-key pg-sharp" } else { "pg pg-key" };
+                    let shape = if key.sharp { SHARP } else { KEY };
                     switch_picture(key.rect, key.on.map(&url), key.off.map(&url), None, shape, is_on)
                 })
                 .collect_view()
                 .into_any()
         }
         PanelElement::Label { rect, image, plate, text } => {
-            let class = if image.is_none() && plate { "pg pg-plate" } else { "pg" };
+            let shape = if image.is_none() && plate { PLATE } else { "" };
             view! {
-                <div class=class style=place(rect)>
-                    {picture(image.map(&url), "pg-shown")}
+                <div class=format!("absolute {shape}") style=place(rect)>
+                    {picture(image.map(&url), "")}
                     {text_of(text, rect)}
                 </div>
             }
@@ -348,7 +369,7 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
                 // Some organs leave gaps between the sensitive areas of their
                 // keys; the whole width of the key is used instead.
                 let style = place([key.rect[0], key.hit[1], key.rect[2], key.hit[3]]);
-                view! { <div class="pg-hit pg-key-hit" style=style data-manual=manual data-note=key.note></div> }
+                view! { <div class="absolute cursor-pointer touch-none [-webkit-touch-callout:none]" style=style data-manual=manual data-note=key.note></div> }
             })
             .collect_view()
     };
@@ -381,7 +402,8 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
             };
             view! {
                 <Tile
-                    class="pg-hit"
+                    look=Look::Invisible
+                    class="absolute"
                     style=style
                     title=button.name.clone()
                     label=button.name.clone()
@@ -407,9 +429,9 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
     };
 
     view! {
-        <div class="pg-stage" node_ref=stage style:height=move || format!("{}px", layout.get().2)>
+        <div class="relative w-full overflow-hidden rounded-lg bg-[#181412]" node_ref=stage style:height=move || format!("{}px", layout.get().2)>
             <div
-                class="pg-canvas"
+                class="absolute top-0 left-0 origin-top-left overflow-hidden select-none"
                 style=format!("width:{width}px;height:{height}px;")
                 style:transform=move || {
                     let (scale, left, _) = layout.get();

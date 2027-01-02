@@ -1,4 +1,4 @@
-use crate::atoms::tile::Tile;
+use crate::atoms::tile::{Look, Tile};
 use crate::molecules::section_head::SectionHead;
 use crate::shared::api;
 use crate::shared::api::Tremulant;
@@ -90,7 +90,7 @@ pub fn TremulantsSection() -> impl IntoView {
         let is_active =
             Signal::derive(move || tremulant.with(|t| t.as_ref().is_some_and(|t| t.active)));
         view! {
-            <Tile class="tile" active=is_active on_tap=Callback::new(tap) on_long=Some(Callback::new(long))>
+            <Tile look=Look::Large active=is_active on_tap=Callback::new(tap) on_long=Some(Callback::new(long))>
                 {move || tremulant.with(|t| t.as_ref().map(tremulant_name))}
             </Tile>
         }
@@ -98,8 +98,8 @@ pub fn TremulantsSection() -> impl IntoView {
     view! {
         <SectionHead title=t("tab_tremulants") hint=t("tremulants_hint") />
         {move || match count.get() {
-            Some(0) => view! { <p class="muted">{t("no_tremulants")}</p> }.into_any(),
-            count => view! { <div class="grid tremulants">{(0..count.unwrap_or(0)).map(tile).collect_view()}</div> }
+            Some(0) => view! { <p class="text-muted-foreground">{t("no_tremulants")}</p> }.into_any(),
+            count => view! { <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">{(0..count.unwrap_or(0)).map(tile).collect_view()}</div> }
                 .into_any(),
         }}
     }

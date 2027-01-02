@@ -1,7 +1,9 @@
 //! Organ mode: as lists of controls, or as the organ draws its console.
 
+use crate::atoms::button::{Button, Variant};
 use crate::atoms::segment::segment;
 use crate::molecules::section_head::SectionHead;
+use crate::molecules::segments::Segments;
 use crate::organisms::console_controls::{Shape, controls};
 use crate::organisms::console_panel::ConsolePanel;
 use crate::shared::api::Console;
@@ -69,9 +71,8 @@ pub fn ConsoleSection() -> impl IntoView {
     view! {
         <SectionHead title=t("console_tab") hint=t("console_mode_hint") />
         <Show when=move || is_known.get()>
-            <div class="toolbar">
-                <fieldset class="segments">
-                    <legend>{t("console_mode_label")}</legend>
+            <div class="mb-4 flex flex-wrap gap-x-6 gap-y-2">
+                <Segments title=t("console_mode_label")>
                     {segment(
                         t("console_mode_organ"),
                         is_organ_mode.into(),
@@ -84,10 +85,9 @@ pub fn ConsoleSection() -> impl IntoView {
                         false.into(),
                         || set_organ_mode(false),
                     )}
-                </fieldset>
+                </Segments>
                 <Show when=move || has_panels.get()>
-                    <fieldset class="segments">
-                        <legend>{t("console_view_label")}</legend>
+                    <Segments title=t("console_view_label")>
                         {segment(
                             t("console_view_controls"),
                             Signal::derive(move || !s.graphical.get()),
@@ -95,10 +95,10 @@ pub fn ConsoleSection() -> impl IntoView {
                             move || choose_view(false),
                         )}
                         {segment(t("console_view_console"), s.graphical.into(), false.into(), move || choose_view(true))}
-                    </fieldset>
+                    </Segments>
                 </Show>
                 <Show when=move || shown_panel.get().is_some() && panel_names.with(|names| names.len() > 1)>
-                    <fieldset class="segments">
+                    <Segments>
                         {move || {
                             panel_names
                                 .get()
@@ -114,7 +114,7 @@ pub fn ConsoleSection() -> impl IntoView {
                                 })
                                 .collect_view()
                         }}
-                    </fieldset>
+                    </Segments>
                 </Show>
             </div>
             {move || {
@@ -122,22 +122,21 @@ pub fn ConsoleSection() -> impl IntoView {
                     .get()
                     .map(|name| {
                         view! {
-                            <output class="learning">
+                            <output class="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-primary bg-card p-3">
                                 <span>{tf("console_learn_waiting", &[("name", &name)])}</span>
-                                <button
-                                    type="button"
-                                    class="button secondary"
+                                <Button
+                                    variant=Variant::Secondary
                                     on:click=|_| operate(vec![json!({ "action": "cancel_learn" })])
                                 >
                                     {t("console_learn_cancel")}
-                                </button>
+                                </Button>
                             </output>
                         }
                     })
             }}
             {move || {
                 if !is_available.get() {
-                    return view! { <p class="muted">{t("console_unavailable")}</p> }.into_any();
+                    return view! { <p class="text-muted-foreground">{t("console_unavailable")}</p> }.into_any();
                 }
                 if let Some(index) = shown_panel.get()
                     && let Some(panels) = s.panels.get()

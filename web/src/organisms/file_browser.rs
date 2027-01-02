@@ -1,11 +1,14 @@
+use crate::atoms::button::{Button, Size, Variant};
 use crate::atoms::modal::Modal;
 use crate::molecules::cancel_button::{cancel_button, close};
+use crate::molecules::dialog_actions::DialogActions;
 use crate::shared::api;
 use crate::shared::api::Folder;
 use crate::shared::format::file_size;
 use crate::shared::store::{close_dialog, t, tf, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use lucide_leptos::{ArrowUp, File, Folder as FolderIcon};
 
 /// Lets the user pick a file of the computer that Rusty Pipes runs on.
 #[component]
@@ -60,29 +63,27 @@ pub fn FileBrowser(
         };
         view! {
             <li>
-                <button type="button" class="file" class:dir=is_dir on:click=choose>
-                    <span class="icon">{if is_dir { "📁" } else { "📄" }}</span>
-                    <span class="name">{name}</span>
-                    {size.filter(|_| !is_dir).map(|size| view! { <span class="size">{file_size(size)}</span> })}
+                <button type="button" class="flex w-full min-w-0 items-center gap-2.5 px-3 py-2 text-left hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none" on:click=choose>
+                    {if is_dir { view! { <FolderIcon size=18 /> }.into_any() } else { view! { <File size=18 /> }.into_any() }}
+                    <span class="min-w-0 flex-1 truncate" class:font-medium=is_dir>{name}</span>
+                    {size.filter(|_| !is_dir).map(|size| view! { <span class="flex-none text-xs text-muted-foreground tabular-nums">{file_size(size)}</span> })}
                 </button>
             </li>
         }
     };
     view! {
-        <Modal wide=true on_close=close()>
-            <h3>{title}</h3>
-            <div class="file-toolbar">
-                <button
-                    type="button"
-                    class="button outline"
-                    title=t("file_browser_up_title")
-                    aria-label=t("file_browser_up_title")
+        <Modal title=title wide=true on_close=close()>
+            <div class="flex min-w-0 items-center gap-2">
+                <Button
+                    variant=Variant::Outline size=Size::Icon
+                    attr:title=t("file_browser_up_title")
+                    attr:aria-label=t("file_browser_up_title")
                     disabled=move || parent().is_none()
                     on:click=move |_| open(parent())
                 >
-                    "↑"
-                </button>
-                <span class="path">
+                    <ArrowUp size=18 />
+                </Button>
+                <span class="min-w-0 truncate font-mono text-sm text-muted-foreground">
                     {move || {
                         folder
                             .with(|folder| {
@@ -100,19 +101,19 @@ pub fn FileBrowser(
                     }}
                 </span>
             </div>
-            {move || error.get().map(|error| view! { <p class="error" role="alert">{error}</p> })}
+            {move || error.get().map(|error| view! { <p class="text-sm break-all text-destructive-text" role="alert">{error}</p> })}
             {move || {
                 folder
                     .get()
                     .map(|folder| {
                         if folder.entries.is_empty() {
-                            view! { <p class="muted small">{t("file_browser_empty")}</p> }.into_any()
+                            view! { <p class="text-sm text-muted-foreground">{t("file_browser_empty")}</p> }.into_any()
                         } else {
-                            view! { <ul class="files">{folder.entries.into_iter().map(row).collect_view()}</ul> }.into_any()
+                            view! { <ul class="max-h-[50vh] flex-none divide-y overflow-y-auto rounded-md border bg-background">{folder.entries.into_iter().map(row).collect_view()}</ul> }.into_any()
                         }
                     })
             }}
-            <div class="modal-actions">{cancel_button(t("modal_btn_cancel"))}</div>
+            <DialogActions>{cancel_button(t("modal_btn_cancel"))}</DialogActions>
         </Modal>
     }
 }

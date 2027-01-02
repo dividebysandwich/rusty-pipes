@@ -37,13 +37,13 @@ fn RecordButton(kind: &'static str) -> impl IntoView {
         <Card>
             <button
                 type="button"
-                class="button record"
+                class="min-h-16 w-full rounded-md border bg-secondary font-semibold tracking-wide transition hover:brightness-110 aria-pressed:border-destructive aria-pressed:bg-destructive aria-pressed:text-white"
                 aria-pressed=move || is_recording.get().to_string()
                 on:click=toggle
             >
                 {move || t(&format!("rec_{kind}_{}", if is_recording.get() { "stop" } else { "start" }))}
             </button>
-            <p class="muted small">{t(&format!("rec_{kind}_hint"))}</p>
+            <p class="mt-2 text-sm text-muted-foreground">{t(&format!("rec_{kind}_hint"))}</p>
         </Card>
     }
 }

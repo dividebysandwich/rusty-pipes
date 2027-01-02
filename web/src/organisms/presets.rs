@@ -1,4 +1,4 @@
-use crate::atoms::tile::Tile;
+use crate::atoms::tile::{Look, Tile};
 use crate::molecules::section_head::SectionHead;
 use crate::shared::api;
 use crate::shared::api::Preset;
@@ -86,9 +86,9 @@ pub fn PresetsSection() -> impl IntoView {
         let is_last =
             Signal::derive(move || preset.with(|p| p.as_ref().is_some_and(|p| p.is_last_loaded)));
         view! {
-            <Tile class="tile preset" active=is_last on_tap=Callback::new(tap) on_long=Some(Callback::new(long))>
-                <span class="slot">{move || preset.with(|p| p.as_ref().map(|p| format!("F{}", p.slot)))}</span>
-                <span class="name" class:empty=move || preset.with(|p| p.as_ref().is_none_or(|p| !p.occupied))>
+            <Tile look=Look::Large class="min-h-20" active=is_last on_tap=Callback::new(tap) on_long=Some(Callback::new(long))>
+                <span class="block text-xs font-semibold tracking-wide opacity-70">{move || preset.with(|p| p.as_ref().map(|p| format!("F{}", p.slot)))}</span>
+                <span class="block truncate" class=(["italic", "opacity-60"], move || preset.with(|p| p.as_ref().is_none_or(|p| !p.occupied)))>
                     {move || preset.with(|p| p.as_ref().and_then(|p| p.name.clone())).unwrap_or_else(|| t("preset_empty"))}
                 </span>
             </Tile>
@@ -96,6 +96,6 @@ pub fn PresetsSection() -> impl IntoView {
     };
     view! {
         <SectionHead title=t("tab_presets") hint=t("presets_hint") />
-        <div class="grid presets">{move || (0..count.get()).map(tile).collect_view()}</div>
+        <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">{move || (0..count.get()).map(tile).collect_view()}</div>
     }
 }

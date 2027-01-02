@@ -1,3 +1,4 @@
+use crate::atoms::FIELD;
 use leptos::prelude::*;
 
 /// A selection list. `choices` are pairs of value and text.
@@ -11,7 +12,12 @@ pub fn SelectBox(
     #[prop(into, optional)] disabled: Signal<bool>,
 ) -> impl IntoView {
     view! {
-        <select aria-label=label class=class disabled=move || disabled.get() on:change=move |event| on_select.run(event_target_value(&event))>
+        <select
+            aria-label=label
+            class=format!("{FIELD} {class}")
+            disabled=move || disabled.get()
+            on:change=move |event| on_select.run(event_target_value(&event))
+        >
             {move || {
                 choices
                     .get()

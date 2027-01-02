@@ -21,10 +21,13 @@ pub fn LoadingDialog() -> impl IntoView {
     };
     view! {
         <Show when=move || is_loading.get()>
-            <Modal>
-                <h3>{t("toast_loading_organ")}</h3>
-                <progress class="loading-bar" max="1" prop:value=percent></progress>
-                <p class="muted small loading-message">{message}</p>
+            <Modal title=t("toast_loading_organ")>
+                <progress
+                    class="h-3 w-full appearance-none overflow-hidden rounded-full bg-secondary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-secondary [&::-webkit-progress-value]:bg-primary [&::-webkit-progress-value]:transition-[width]"
+                    max="1"
+                    prop:value=percent
+                ></progress>
+                <p class="truncate text-sm text-muted-foreground tabular-nums">{message}</p>
             </Modal>
         </Show>
     }

@@ -1,3 +1,4 @@
+use crate::atoms::button::{Button, Variant};
 use crate::atoms::card::Card;
 use crate::atoms::select_box::SelectBox;
 use crate::atoms::slider::Slider;
@@ -100,37 +101,37 @@ pub fn AudioConfigSection() -> impl IntoView {
         <Card title=t("config_audio_device_heading")>
             <SelectBox
                 label=t("config_audio_device_heading")
-                class="full"
+                class="w-full"
                 value=setting(|c| c.selected_audio_device_name.clone().unwrap_or_default(), String::new())
                 choices=devices
                 on_select=set_device
             />
         </Card>
         <Card title=t("config_sample_rate_heading")>
-            <div class="row">
+            <div class="flex flex-wrap items-center gap-3">
                 <SelectBox
                     label=t("config_sample_rate_heading")
                     value=setting(|c| c.settings.sample_rate.to_string(), String::new())
                     choices=rates
                     on_select=set_rate
                 />
-                <span class="muted small">{t("config_sample_rate_hint")}</span>
+                <span class="text-sm text-muted-foreground">{t("config_sample_rate_hint")}</span>
             </div>
         </Card>
         <Card title=t("config_reverb_heading")>
-            <div class="field wide">
+            <div class="flex items-center gap-3">
                 <SelectBox
                     label=t("config_reverb_heading")
-                    class="grow"
+                    class="flex-1"
                     value=setting(|c| c.settings.ir_file.clone().unwrap_or_default(), String::new())
                     choices=reverbs
                     on_select=set_reverb
                 />
-                <button type="button" class="button outline" on:click=browse>
+                <Button variant=Variant::Outline on:click=browse>
                     {t("config_btn_browse")}
-                </button>
+                </Button>
             </div>
-            <div class="field wide">
+            <div class="mt-3 flex items-center gap-3">
                 <span>{t("audio_mix_label")}</span>
                 <Slider
                     label=t("audio_mix_label")

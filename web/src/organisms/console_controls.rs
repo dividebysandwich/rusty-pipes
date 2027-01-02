@@ -1,9 +1,10 @@
 //! The console as lists of its controls.
 
+use crate::atoms::button::{Button, Variant};
 use crate::atoms::card::Card;
 use crate::atoms::select_box::SelectBox;
 use crate::atoms::slider::Slider;
-use crate::atoms::tile::Tile;
+use crate::atoms::tile::{Look, Tile};
 use crate::molecules::tile_group::TileGroup;
 use crate::organisms::learn_menu::open_learn_menu;
 use crate::shared::api;
@@ -104,20 +105,20 @@ fn item_tile(
     let is_active =
         Signal::derive(move || item.with(|item| item.as_ref().is_some_and(|item| item.active)));
     view! {
-        <Tile class="tile small" active=is_active title=binding on_tap=Callback::new(tap) on_long=long>
+        <Tile look=Look::Small active=is_active title=binding on_tap=Callback::new(tap) on_long=long>
             {text}
         </Tile>
     }
 }
 
 fn plain_tile(
-    class: &'static str,
+    look: Look,
     text: String,
     active: Signal<bool>,
     tap: impl Fn() + Send + Sync + 'static,
 ) -> impl IntoView {
     view! {
-        <Tile class=class active=active on_tap=Callback::new(move |_| tap())>
+        <Tile look=look active=active on_tap=Callback::new(move |_| tap())>
             {text}
         </Tile>
     }
@@ -164,15 +165,15 @@ fn manual_card(
         let is_active =
             Signal::derive(move || tremulant.with(|t| t.as_ref().is_some_and(|t| t.active)));
         view! {
-            <Tile class="tile small" active=is_active on_tap=Callback::new(tap)>
+            <Tile look=Look::Small active=is_active on_tap=Callback::new(tap)>
                 {move || tremulant.with(|t| t.as_ref().map(|t| t.name.clone()))}
             </Tile>
         }
     };
     view! {
-        <section class="manual">
-            <div class="manual-head">
-                <h3 class:playing=move || is_playing.get() == Some(true)>{move || name.get()}</h3>
+        <section class="flex flex-col gap-3 rounded-lg border bg-card p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                <h3 class="text-base font-bold" class:text-primary=move || is_playing.get() == Some(true)>{move || name.get()}</h3>
                 <SelectBox
                     label=t("console_channel")
                     value=Signal::derive(move || {
@@ -256,7 +257,7 @@ fn enclosure_row(place: usize) -> impl IntoView {
         }
     });
     view! {
-        <div class="level">
+        <div class="mt-2 text-sm">
             <span>{move || enclosure.get().map(|(_, name)| name)}</span>
             <Slider label=t("console_enclosures") value=percent min=0.0 max=100.0 step=1.0 unit="%" on_commit=set />
         </div>
@@ -288,8 +289,8 @@ fn perspective_row(place: usize) -> impl IntoView {
         }
     });
     view! {
-        <div class="level">
-            <label class="check">
+        <div class="mt-2 text-sm">
+            <label class="flex w-fit cursor-pointer items-center gap-2.5">
                 <input
                     type="checkbox"
                     prop:checked=move || perspective.with(|p| p.as_ref().is_some_and(|p| p.enabled))
@@ -328,7 +329,7 @@ pub fn controls(shape: Shape) -> impl IntoView {
     } = shape;
 
     view! {
-        <div class="console" class:inactive=move || is_direct.get()>
+        <div class="flex flex-col gap-4" class:opacity-55=move || is_direct.get()>
             <TileGroup title=t("console_generals")>
                 {(0..generals)
                     .map(|at| item_tile(Some("combination"), part(move |c| c.generals.get(at).cloned()), combination))
@@ -336,13 +337,13 @@ pub fn controls(shape: Shape) -> impl IntoView {
                 {has_combinations
                     .then(|| {
                         plain_tile(
-                            "tile small set",
+                            Look::Armed,
                             t("console_set"),
                             is_armed,
                             move || operate(vec![json!({ "action": "set_capture", "on": !is_armed.get_untracked() })]),
                         )
                     })}
-                {plain_tile("tile small", t("console_cancel"), false.into(), || operate(vec![json!({ "action": "cancel" })]))}
+                {plain_tile(Look::Small, t("console_cancel"), false.into(), || operate(vec![json!({ "action": "cancel" })]))}
                 {(0..switches)
                     .map(|at| {
                         item_tile(
@@ -354,13 +355,13 @@ pub fn controls(shape: Shape) -> impl IntoView {
                     .collect_view()}
             </TileGroup>
             <Show when=move || is_armed.get()>
-                <p class="muted">{t("console_set_hint")}</p>
+                <p class="text-muted-foreground">{t("console_set_hint")}</p>
             </Show>
-            <div class="manuals">
+            <div class="grid items-start gap-4 sm:grid-cols-[repeat(auto-fit,minmax(280px,1fr))]">
                 {manuals.into_iter().enumerate().map(|(place, counts)| manual_card(place, counts)).collect_view()}
             </div>
         </div>
-        <div class="console-extras">
+        <div class="mt-4 grid items-start gap-x-4 lg:grid-cols-[repeat(auto-fit,minmax(400px,1fr))]">
             {(!enclosures.is_empty())
                 .then(|| {
                     view! {
@@ -371,24 +372,23 @@ pub fn controls(shape: Shape) -> impl IntoView {
                 .then(|| {
                     view! {
                         <Card title=t("console_perspectives")>
-                            <p class="muted">{t("console_perspective_hint")}</p>
+                            <p class="mt-2 text-muted-foreground">{t("console_perspective_hint")}</p>
                             {(0..perspectives).map(perspective_row).collect_view()}
                             <Show when=move || needs_reload.get()>
-                                <div class="row">
-                                    <button
-                                        type="button"
-                                        class="button primary"
+                                <div class="mt-3 flex flex-wrap items-center gap-3">
+                                    <Button
+                                        variant=Variant::Primary
                                         on:click=|_| attempt_spawn(api::post_empty("/console/reload"), "console_err_fmt", None)
                                     >
                                         {t("console_reload")}
-                                    </button>
-                                    <p class="muted">{t("console_reload_hint")}</p>
+                                    </Button>
+                                    <p class="text-muted-foreground">{t("console_reload_hint")}</p>
                                 </div>
                             </Show>
                         </Card>
                     }
                 })}
         </div>
-        <p class="muted">{t("console_learn_hint")}</p>
+        <p class="text-muted-foreground">{t("console_learn_hint")}</p>
     }
 }

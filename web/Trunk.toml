@@ -10,6 +10,9 @@ dist = "dist"
 public_url = "/ui/"
 filehash = false
 
+[tools]
+tailwindcss = "4.3.5"
+
 [serve]
 port = 3000
 

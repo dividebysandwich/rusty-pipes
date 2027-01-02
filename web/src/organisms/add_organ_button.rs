@@ -1,3 +1,4 @@
+use crate::atoms::button::{Button, Variant};
 use crate::shared::api;
 use crate::shared::store::{Dialog, attempt_spawn, open_dialog, t, tf};
 use leptos::prelude::*;
@@ -25,8 +26,8 @@ pub fn AddOrganButton() -> impl IntoView {
         })
     };
     view! {
-        <button type="button" class="button outline" on:click=browse>
+        <Button variant=Variant::Outline on:click=browse>
             {t("config_btn_add_organ")}
-        </button>
+        </Button>
     }
 }

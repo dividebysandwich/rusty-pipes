@@ -4,9 +4,9 @@ use leptos::prelude::*;
 #[component]
 pub fn TileGroup(#[prop(into)] title: String, children: Children) -> impl IntoView {
     view! {
-        <div class="tile-group">
-            <h4>{title}</h4>
-            <div class="tiles">{children()}</div>
+        <div>
+            <h4 class="mb-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">{title}</h4>
+            <div class="flex flex-wrap gap-1.5">{children()}</div>
         </div>
     }
 }

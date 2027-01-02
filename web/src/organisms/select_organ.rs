@@ -1,3 +1,4 @@
+use crate::atoms::button::{Button, Size, Variant};
 use crate::molecules::entry_list::{Entry, entry_list};
 use crate::molecules::section_head::SectionHead;
 use crate::organisms::add_organ_button::AddOrganButton;
@@ -90,25 +91,24 @@ pub fn SelectOrganSection() -> impl IntoView {
         {move || {
             let entries = entries();
             if entries.is_empty() {
-                view! { <p class="muted">{t("config_organs_empty")}</p> }.into_any()
+                view! { <p class="text-muted-foreground">{t("config_organs_empty")}</p> }.into_any()
             } else {
                 entry_list(entries).into_any()
             }
         }}
-        <div class="start card">
-            <button
-                type="button"
-                class="button primary big"
+        <div class="mt-4 flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
+            <Button
+                variant=Variant::Primary size=Size::Large
                 disabled=move || !has_organ.get()
                 on:click=|_| attempt_spawn(api::post_empty("/config/start"), "err_start_fmt", None)
             >
                 {t("config_btn_start")}
-            </button>
-            <button type="button" class="button outline big" on:click=quit>
+            </Button>
+            <Button variant=Variant::Outline size=Size::Large on:click=quit>
                 {t("config_btn_quit")}
-            </button>
+            </Button>
             <Show when=move || !has_organ.get()>
-                <p class="muted small">{t("config_warn_no_organ")}</p>
+                <p class="text-sm text-muted-foreground">{t("config_warn_no_organ")}</p>
             </Show>
         </div>
     }

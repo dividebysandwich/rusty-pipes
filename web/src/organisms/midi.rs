@@ -1,3 +1,6 @@
+use crate::atoms::button::{Button, Variant};
+use crate::molecules::entry_list::{ENTRY_MAIN, entry_frame};
+use crate::molecules::entry_text::EntryText;
 use crate::molecules::section_head::SectionHead;
 use crate::shared::api;
 use crate::shared::format::mapping_changes;
@@ -55,37 +58,34 @@ pub fn MidiSection() -> impl IntoView {
             attempt_spawn(api::update_midi_device(body), "err_update_fmt", None);
         };
         view! {
-            <li class="entry midi" class:off=!is_enabled>
-                <label class="check entry-main">
+            <li class=entry_frame(false)>
+                <label class=format!("{ENTRY_MAIN} cursor-pointer")>
                     <input type="checkbox" prop:checked=is_enabled on:change=enable />
-                    <span class="entry-text">
-                        <span class="name">{name}</span>
-                        <span class="detail">{summary}</span>
-                    </span>
+                    <EntryText name=name detail=summary.unwrap_or_default() dimmed=!is_enabled />
                 </label>
-                <button
-                    type="button"
-                    class="button outline"
+                <Button
+                    variant=Variant::Outline
+                    class="mr-2"
                     disabled=device.is_none()
                     on:click=move |_| open_dialog(Dialog::Mapping(mapped_name.clone()))
                 >
                     {t("config_midi_map_button")}
-                </button>
+                </Button>
             </li>
         }
     };
     view! {
         <SectionHead title=t("config_midi_heading") hint=t("config_midi_hint")>
-            <button type="button" class="button outline" on:click=rescan>
+            <Button variant=Variant::Outline on:click=rescan>
                 {t("config_btn_rescan")}
-            </button>
+            </Button>
         </SectionHead>
         {move || {
             let ports = ports.get();
             if ports.is_empty() {
-                view! { <p class="muted">{t("config_midi_none")}</p> }.into_any()
+                view! { <p class="text-muted-foreground">{t("config_midi_none")}</p> }.into_any()
             } else {
-                view! { <ul class="entries">{ports.into_iter().map(row).collect_view()}</ul> }.into_any()
+                view! { <ul class="flex flex-col gap-2">{ports.into_iter().map(row).collect_view()}</ul> }.into_any()
             }
         }}
     }

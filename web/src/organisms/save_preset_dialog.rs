@@ -1,5 +1,8 @@
+use crate::atoms::FIELD;
+use crate::atoms::button::{Button, Variant};
 use crate::atoms::modal::Modal;
 use crate::molecules::cancel_button::{cancel_button, close};
+use crate::molecules::dialog_actions::DialogActions;
 use crate::shared::api;
 use crate::shared::api::Preset;
 use crate::shared::connection::{Resource, refresh};
@@ -38,12 +41,12 @@ pub fn SavePresetDialog(preset: Preset) -> impl IntoView {
         });
     };
     view! {
-        <Modal on_close=close()>
-            <h3>{t("modal_save_preset_title")}</h3>
-            <p class="muted">{format!("{} F{slot}", t("modal_save_preset_slot_label"))}</p>
-            <form on:submit=save>
+        <Modal title=t("modal_save_preset_title") on_close=close()>
+            <p class="text-muted-foreground">{format!("{} F{slot}", t("modal_save_preset_slot_label"))}</p>
+            <form class="contents" on:submit=save>
                 <input
                     type="text"
+                    class=format!("{FIELD} w-full")
                     node_ref=input
                     maxlength="60"
                     placeholder=t("modal_save_preset_placeholder")
@@ -51,12 +54,12 @@ pub fn SavePresetDialog(preset: Preset) -> impl IntoView {
                     prop:value=move || name.get()
                     on:input=move |event| name.set(event_target_value(&event))
                 />
-                <div class="modal-actions">
+                <DialogActions>
                     {cancel_button(t("modal_btn_cancel"))}
-                    <button type="submit" class="button primary" disabled=move || name.with(|name| name.trim().is_empty())>
+                    <Button variant=Variant::Primary submit=true disabled=move || name.with(|name| name.trim().is_empty())>
                         {t("modal_btn_save")}
-                    </button>
-                </div>
+                    </Button>
+                </DialogActions>
             </form>
         </Modal>
     }

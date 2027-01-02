@@ -26,7 +26,7 @@ pub fn AdvancedSection() -> impl IntoView {
     view! {
         <SectionHead title=t("config_advanced_heading") />
         <Card title=t("config_buffer_heading")>
-            <div class="row">
+            <div class="flex flex-wrap items-center gap-3">
                 <NumberField
                     label=t("config_buffer_heading")
                     value=setting(|c| c.settings.audio_buffer_frames as f64, 0.0)
@@ -38,7 +38,7 @@ pub fn AdvancedSection() -> impl IntoView {
                         change_setting(|s| s.audio_buffer_frames = frames, "audio_buffer_frames", json!(frames), "err_buffer_fmt")
                     })
                 />
-                <span class="muted small">{t("config_buffer_hint")}</span>
+                <span class="text-sm text-muted-foreground">{t("config_buffer_hint")}</span>
             </div>
         </Card>
         <Card title=t("config_max_ram_heading")>
@@ -52,14 +52,14 @@ pub fn AdvancedSection() -> impl IntoView {
                 disabled=precache
                 on_commit=Callback::new(|gb: f64| change_setting(|s| s.max_ram_gb = gb, "max_ram_gb", json!(gb), "err_ram_fmt"))
             />
-            <p class="muted small">{t("config_max_ram_hint")}</p>
+            <p class="mt-2 text-sm text-muted-foreground">{t("config_max_ram_hint")}</p>
         </Card>
         <Card title=t("config_options_heading")>
-            <div class="options">
+            <div class="flex flex-col gap-3">
                 {option(t("config_chk_precache"), precache, "precache", |s, on| s.precache = on)}
                 <Checkbox
                     label=t("config_chk_compress")
-                    class="indented"
+                    class="ml-7"
                     title=t("config_tooltip_compress")
                     checked=setting(|c| c.settings.compress_precache, false)
                     disabled=Signal::derive(move || !precache.get())
@@ -81,8 +81,7 @@ pub fn AdvancedSection() -> impl IntoView {
                 )}
                 // Without the original tuning the organ is tuned to a temperament.
                 <label
-                    class="field indented"
-                    class:disabled=move || original_tuning.get()
+                    class="ml-7 flex w-fit items-center gap-3 has-disabled:opacity-50"
                     title=t("config_tooltip_temperament")
                 >
                     <span>{t("config_temperament")}</span>

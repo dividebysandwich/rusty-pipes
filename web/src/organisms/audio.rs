@@ -102,17 +102,17 @@ pub fn AudioSection() -> impl IntoView {
                 />
             </Card>
             <Card title=t("audio_reverb_heading")>
-                <label class="field wide">
+                <label class="flex items-center gap-3">
                     <span>{t("audio_ir_label")}</span>
                     <SelectBox
                         label=t("audio_ir_label")
-                        class="grow"
+                        class="flex-1"
                         value=reverb
                         choices=reverb_choices
                         on_select=select_reverb
                     />
                 </label>
-                <div class="field wide">
+                <div class="mt-3 flex items-center gap-3">
                     <span>{t("audio_mix_label")}</span>
                     <Slider
                         label=t("audio_mix_label")

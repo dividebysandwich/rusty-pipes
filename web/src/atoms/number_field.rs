@@ -1,3 +1,4 @@
+use crate::atoms::FIELD;
 use leptos::prelude::*;
 
 /// A number that is taken over when the field is left or Enter is pressed.
@@ -25,6 +26,7 @@ pub fn NumberField(
     view! {
         <input
             type="number"
+            class=format!("{FIELD} w-32")
             aria-label=label
             min=min
             max=max
