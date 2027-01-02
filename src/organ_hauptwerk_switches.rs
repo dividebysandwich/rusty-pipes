@@ -1207,6 +1207,8 @@ pub(crate) fn build_switch_network(
             continue;
         }
         let is_fixed = field(row, "Clickable") == Some("N");
+        // The player has to find these
+        let is_perspective = organ.perspectives.iter().any(|p| p.id == *id);
         refs.enclosures.insert(id.to_string(), organ.enclosures.len());
         organ.enclosures.push(Enclosure {
             id: format!("control {}", id),
@@ -1214,8 +1216,9 @@ pub(crate) fn build_switch_network(
             min_level: 1.0,
             control: control_index.get(id).copied(),
             blown_ranks: BTreeSet::new(),
-            is_unlisted: is_fixed || !is_yes(row, "AccessibleForInput"),
-            setting: is_yes(row, "RememberStateFromLastLoad").then(|| to_setting(row)),
+            is_unlisted: is_fixed || !(is_yes(row, "AccessibleForInput") || is_perspective),
+            setting: (is_yes(row, "RememberStateFromLastLoad") || is_perspective)
+                .then(|| to_setting(row)),
             is_fixed,
             is_added: false,
         });
@@ -2084,7 +2087,7 @@ mod real_organ_tests {
                 std::env::var("RUSTY_PIPES_TEST_TEMPERED").is_err(),
                 48000,
                 &None,
-                &PerspectiveSelection::Primary,
+                &PerspectiveSelection::All,
             )
             .unwrap();
             if let Ok(temperament) = std::env::var("RUSTY_PIPES_TEST_TEMPERED") {

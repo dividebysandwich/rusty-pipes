@@ -863,11 +863,12 @@ impl AppState {
         });
     }
 
-    /// Sends the perspective levels and enclosure positions to the engine.
+    /// Sends the outputs of the perspectives and the enclosure positions to the engine.
     /// Needed once after the engine starts; later changes are sent as they happen.
     pub fn init_console_audio(&self, audio_tx: &Sender<AppMessage>) {
-        for (i, level) in self.console.perspective_levels.iter().enumerate() {
-            let _ = audio_tx.send(AppMessage::SetPerspectiveLevel(i, *level));
+        for i in 0..self.organ.perspectives.len() {
+            let pair = self.console.perspective_pair(i);
+            let _ = audio_tx.send(AppMessage::SetPerspectivePair(i, pair));
         }
         for i in 0..self.organ.enclosures.len() {
             self.send_enclosure(i, audio_tx);
@@ -1218,10 +1219,9 @@ impl AppState {
                     self.move_console_control(index, audio_tx);
                 }
             }
-            ConsoleAction::SetPerspectiveLevel { index, level } => {
-                if let Some(slot) = self.console.perspective_levels.get_mut(index) {
-                    *slot = level.clamp(0.0, 2.0);
-                    let _ = audio_tx.send(AppMessage::SetPerspectiveLevel(index, *slot));
+            ConsoleAction::SetPerspectivePair { index, pair } => {
+                if self.console.set_perspective_pair(index, pair) {
+                    let _ = audio_tx.send(AppMessage::SetPerspectivePair(index, pair));
                 }
             }
             ConsoleAction::SetPerspectiveEnabled { index, on } => {

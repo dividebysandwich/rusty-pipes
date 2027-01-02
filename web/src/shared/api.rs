@@ -332,7 +332,10 @@ pub struct Steps {
 pub struct Perspective {
     pub index: usize,
     pub name: String,
-    pub level: f64,
+    /// The one of the `enclosures` that sets its volume, by its `index`.
+    pub enclosure: Option<usize>,
+    /// The one of the `output_pairs` that plays it.
+    pub pair: usize,
     pub loaded: bool,
     pub enabled: bool,
 }
@@ -357,6 +360,9 @@ pub struct Console {
     pub generals: Vec<Item>,
     pub enclosures: Vec<Enclosure>,
     pub perspectives: Vec<Perspective>,
+    /// Names of the pairs of outputs, such as "1+2".
+    #[serde(default)]
+    pub output_pairs: Vec<String>,
     /// Indices of all switches that are on.
     #[serde(default)]
     pub engaged_switches: Vec<usize>,
@@ -583,6 +589,7 @@ pub struct Settings {
     pub organ_file: Option<String>,
     pub ir_file: Option<String>,
     pub sample_rate: u32,
+    pub output_channels: u16,
     #[serde(default)]
     pub midi_devices: Vec<MidiDevice>,
     pub gain: f64,
@@ -620,6 +627,7 @@ pub struct Config {
     pub available_audio_devices: Vec<String>,
     pub selected_audio_device_name: Option<String>,
     pub available_sample_rates: Vec<u32>,
+    pub available_output_counts: Vec<u16>,
     pub available_ir_files: Vec<Named>,
     pub system_midi_ports: Vec<Named>,
     pub organ_library: Vec<Named>,

@@ -473,6 +473,7 @@ pub fn run_config_ui(
                                                     .selected_audio_device_name
                                                     .clone(),
                                                 sample_rate: s.sample_rate,
+                                                output_channels: s.output_channels,
                                                 lcd_displays: s.lcd_displays.clone(),
                                             });
                                             break 'config_loop;
@@ -628,6 +629,7 @@ pub fn run_config_ui(
                                         }
                                     }
                                 }
+                                state.config_state.refresh_output_counts();
                             }
                             state.mode = ConfigMode::Main;
                         }
@@ -661,6 +663,7 @@ pub fn run_config_ui(
                             if let Some(&rate) = state.config_state.available_sample_rates.get(idx)
                             {
                                 state.config_state.settings.sample_rate = rate;
+                                state.config_state.refresh_output_counts();
                             }
                         }
                         state.mode = ConfigMode::Main;

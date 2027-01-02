@@ -42,7 +42,7 @@ enum Cell {
     Combination { index: usize, name: String, bound: bool },
     /// `scale` is that of a crescendo
     Enclosure { index: usize, name: String, position: f32, scale: Option<StepScale>, bound: bool },
-    Perspective { index: usize, name: String, level: f32, loaded: bool, enabled: bool },
+    Perspective { index: usize, name: String, loaded: bool, enabled: bool },
 }
 
 /// The console as columns of cells: one per manual, then one for generals,
@@ -101,7 +101,6 @@ fn columns(view: &ConsoleView) -> Vec<(String, Vec<Cell>)> {
     extras.extend(view.perspectives.iter().map(|p| Cell::Perspective {
         index: p.index,
         name: p.name.clone(),
-        level: p.level,
         loaded: p.loaded,
         enabled: p.enabled,
     }));
@@ -197,19 +196,18 @@ fn cell_line(cell: &Cell) -> Line<'static> {
                 value
             ))
         }
-        Cell::Perspective { name, level, loaded, enabled, .. } => {
+        Cell::Perspective {
+            name,
+            loaded,
+            enabled,
+            ..
+        } => {
             let note = if *loaded {
                 String::new()
             } else {
                 format!(" ({})", t!("console.not_loaded"))
             };
-            Line::from(format!(
-                "{}{} {:>3.0}%{}",
-                check(*enabled),
-                name,
-                level * 100.0,
-                note
-            ))
+            Line::from(format!("{}{}{}", check(*enabled), name, note))
         }
     }
 }
@@ -424,10 +422,6 @@ pub fn handle_key(
                     };
                     ConsoleAction::SetEnclosure { index: *index, position }
                 }
-                Cell::Perspective { index, level, .. } => ConsoleAction::SetPerspectiveLevel {
-                    index: *index,
-                    level: (level + step).clamp(0.0, 2.0),
-                },
                 _ => return None,
             };
             return Some(ConsoleCommand::Action(action));

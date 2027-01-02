@@ -59,8 +59,8 @@ pub struct Voice {
     pub fade_increment: f32,
 
     pub windchest_group_id: Option<String>,
-    /// Index into the engine's perspective gains.
-    pub perspective: usize,
+    /// Index into `Organ::perspectives`, for the outputs that play it.
+    pub perspective: Option<usize>,
     /// Indices into the engine's enclosure gains, empty if the rank isn't enclosed.
     pub enclosures: Arc<[usize]>,
     /// Set if closing these enclosures also dulls the tone.
@@ -142,7 +142,7 @@ impl Voice {
             is_attack_sample,
             fade_increment,
             windchest_group_id,
-            perspective: 0,
+            perspective: None,
             enclosures: Arc::default(),
             swell_tone: None,
             pitch: None,

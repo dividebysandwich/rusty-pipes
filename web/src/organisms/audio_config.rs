@@ -35,6 +35,13 @@ pub fn AudioConfigSection() -> impl IntoView {
         },
         Vec::new(),
     );
+    let output_counts = setting(
+        |c| {
+            let counts = c.available_output_counts.iter().map(u16::to_string);
+            counts.map(|count| (count.clone(), count)).collect()
+        },
+        Vec::new(),
+    );
     let reverbs = setting(
         |c| {
             let mut choices = vec![(String::new(), t("config_reverb_none"))];
@@ -69,6 +76,14 @@ pub fn AudioConfigSection() -> impl IntoView {
         attempt_spawn(
             api::post("/config/sample-rate", json!({ "rate": rate })),
             "err_sample_rate_fmt",
+            None,
+        );
+    });
+    let set_outputs = Callback::new(|count: String| {
+        let count = count.parse::<u16>().unwrap_or(0);
+        attempt_spawn(
+            api::post("/config/outputs", json!({ "count": count })),
+            "err_audio_device_fmt",
             None,
         );
     });
@@ -116,6 +131,17 @@ pub fn AudioConfigSection() -> impl IntoView {
                     on_select=set_rate
                 />
                 <span class="text-sm text-muted-foreground">{t("config_sample_rate_hint")}</span>
+            </div>
+        </Card>
+        <Card title=t("config_outputs_heading")>
+            <div class="flex flex-wrap items-center gap-3">
+                <SelectBox
+                    label=t("config_outputs_heading")
+                    value=setting(|c| c.settings.output_channels.to_string(), String::new())
+                    choices=output_counts
+                    on_select=set_outputs
+                />
+                <span class="text-sm text-muted-foreground">{t("config_outputs_hint")}</span>
             </div>
         </Card>
         <Card title=t("config_reverb_heading")>

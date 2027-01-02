@@ -422,21 +422,26 @@ pub fn draw_console(ui: &mut egui::Ui, view: &ConsoleView, keyboard_manual: usiz
                                                 },
                                             );
                                         }
-                                        let mut level = perspective.level;
-                                        if ui
-                                            .add_enabled(
-                                                perspective.loaded,
-                                                egui::Slider::new(&mut level, 0.0..=2.0)
-                                                    .show_value(true),
-                                            )
-                                            .changed()
-                                        {
-                                            response.actions.push(
-                                                ConsoleAction::SetPerspectiveLevel {
-                                                    index: perspective.index,
-                                                    level,
-                                                },
+                                        if view.output_pairs.len() > 1 {
+                                            let mut pair = perspective.pair;
+                                            egui::ComboBox::from_id_salt((
+                                                "perspective_pair",
+                                                perspective.index,
+                                            ))
+                                            .show_index(
+                                                ui,
+                                                &mut pair,
+                                                view.output_pairs.len(),
+                                                |pair| view.output_pairs[pair].as_str(),
                                             );
+                                            if pair != perspective.pair {
+                                                response.actions.push(
+                                                    ConsoleAction::SetPerspectivePair {
+                                                        index: perspective.index,
+                                                        pair,
+                                                    },
+                                                );
+                                            }
                                         }
                                     }
                                     if view.needs_reload {

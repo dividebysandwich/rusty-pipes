@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -349,11 +349,43 @@ pub fn fade_tremmed_pipes(
     }
 }
 
+/// Whether one of the boxes that a rank stands in lets nothing out.
+fn is_shut(rank: &Rank, enclosure_gain: &[f32]) -> bool {
+    rank.enclosures
+        .iter()
+        .any(|&e| enclosure_gain.get(e) == Some(&0.0))
+}
+
+/// The held keys and stops that have a rank of a perspective in this box.
+pub fn list_held_in(
+    enclosure: usize,
+    held_keys: &BTreeSet<(u8, usize)>,
+    organ: &Organ,
+    stop_links: &[Vec<StopRankLink>],
+) -> BTreeSet<(u8, usize)> {
+    let is_inside = |link: &StopRankLink| {
+        let alt = link.alt.as_ref().map(|alt| &alt.rank_id);
+        let mut ranks = alt.into_iter().chain([&link.rank_id]);
+        ranks.any(|id| {
+            let rank = organ.ranks.get(id);
+            rank.is_some_and(|r| r.perspective.is_some() && r.enclosures.contains(&enclosure))
+        })
+    };
+    let held = held_keys.iter().copied();
+    held.filter(|(_, stop)| {
+        let links = stop_links.get(*stop);
+        links.is_some_and(|links| links.iter().any(is_inside))
+    })
+    .collect()
+}
+
 /// Starts the voices for one key of one stop. `stop_links` holds, per stop
-/// index, the rank links to sound (see `Stop::effective_links`).
+/// index, the rank links to sound (see `Stop::effective_links`). If the key `is_joining`, it is
+/// already held, and only the pipes that don't sound yet are started.
 #[allow(clippy::too_many_arguments)]
 pub fn process_note_on(
     msg: AppMessage,
+    is_joining: bool,
     clock: EngineClock,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
     held_pipes: &mut HeldPipes,
@@ -363,6 +395,7 @@ pub fn process_note_on(
     stop_links: &[Vec<StopRankLink>],
     active_tremulants: &HashMap<String, bool>,
     delays_pipes: bool,
+    enclosure_gain: &[f32],
     sample_rate: u32,
     loader_pool: &LoaderPool,
 ) {
@@ -394,6 +427,22 @@ pub fn process_note_on(
                     _ => (&link.rank_id, false),
                 };
                 if let Some(rank) = organ.ranks.get(rank_id) {
+                    // A perspective that is turned off would only cost voices
+                    if rank.perspective.is_some() && is_shut(rank, enclosure_gain) {
+                        continue;
+                    }
+                    // The others already sound if one was turned up while the key is held, maybe
+                    // as they were before a tremulant was switched
+                    let alt_id = link.alt.as_ref().map(|alt| &alt.rank_id);
+                    let is_sounding = |held: &ActiveNote| {
+                        held.stop_index == stop_index
+                            && held.pipe_note == pipe_note
+                            && (held.rank_id == link.rank_id || Some(&held.rank_id) == alt_id)
+                    };
+                    let held = active_notes.get(&note).filter(|_| is_joining);
+                    if held.is_some_and(|notes| notes.iter().any(is_sounding)) {
+                        continue;
+                    }
                     if let Some(pipe) = rank.pipes.get(&pipe_note) {
                         let pipe_key = PipeKey {
                             rank_id: rank_id.clone(),
@@ -475,6 +524,7 @@ pub fn process_message(
     ir_request: &mut u64,
     sample_rate: u32,
     buffer_size_frames: usize,
+    pair_count: usize,
     active_notes: &mut HashMap<u8, Vec<ActiveNote>>,
     held_pipes: &mut HeldPipes,
     organ: &Arc<Organ>,
@@ -586,13 +636,12 @@ pub fn process_message(
             *ir_request += 1;
             let request = *ir_request;
             let Some(path) = file else {
-                let none = StereoConvolver::new(buffer_size_frames);
-                let _ = ir_loader_tx.send((request, Ok(none)));
+                let _ = ir_loader_tx.send((request, Ok(Vec::new())));
                 return;
             };
             let tx = ir_loader_tx.clone();
             thread::spawn(move || {
-                let convolver = StereoConvolver::from_file(&path, sample_rate, buffer_size_frames)
+                let convolver = StereoConvolver::from_file(&path, sample_rate, buffer_size_frames, pair_count)
                     .inspect_err(|e| log::error!("The reverb file can't be used: {:#}", e))
                     .map_err(|e| (path, format!("{:#}", e)));
                 let _ = tx.send((request, convolver));

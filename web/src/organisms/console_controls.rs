@@ -3,7 +3,6 @@
 use crate::atoms::button::{Button, Variant};
 use crate::atoms::card::Card;
 use crate::atoms::select_box::SelectBox;
-use crate::atoms::slider::Slider;
 use crate::atoms::tile::Look;
 use crate::molecules::tile_group::TileGroup;
 use crate::organisms::console_tiles::{
@@ -17,8 +16,6 @@ use crate::shared::connection::operate;
 use crate::shared::store::{attempt_spawn, channel_choices, store, t};
 use leptos::prelude::*;
 use serde_json::{Value, json};
-
-const MAX_LEVEL_PERCENT: f64 = 200.0;
 
 /// What the lists consist of. They are only built again when this changes,
 /// so that a tile stays the same element while it is being pressed.
@@ -208,13 +205,6 @@ fn perspective_row(place: usize) -> impl IntoView {
             ]);
         }
     });
-    let set_level = Callback::new(move |percent: f64| {
-        if let Some(index) = index() {
-            operate(vec![
-                json!({ "action": "set_perspective_level", "index": index, "level": percent / 100.0 }),
-            ]);
-        }
-    });
     view! {
         <div class="mt-2 text-sm">
             <label class="flex w-fit cursor-pointer items-center gap-2.5">
@@ -225,15 +215,6 @@ fn perspective_row(place: usize) -> impl IntoView {
                 />
                 <span>{move || label.get()}</span>
             </label>
-            <Slider
-                label=t("console_perspectives")
-                value=Signal::derive(move || perspective.with(|p| p.as_ref().map_or(0.0, |p| (p.level * 100.0).round())))
-                min=0.0
-                max=MAX_LEVEL_PERCENT
-                step=1.0
-                unit="%"
-                on_commit=set_level
-            />
         </div>
     }
 }

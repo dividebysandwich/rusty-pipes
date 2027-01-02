@@ -117,8 +117,10 @@ pub enum AppMessage {
     SetPolyphony(usize),
     /// Activate or Deactivate a specific Tremulant (ID, Active)
     SetTremulantActive(String, bool),
-    /// Mix level (linear gain) of a perspective (index into `Organ::perspectives`).
-    SetPerspectiveLevel(usize, f32),
+    /// The pair of outputs for a perspective (index into `Organ::perspectives`, index of the pair).
+    SetPerspectivePair(usize, usize),
+    /// Plays a short sound on a pair of outputs.
+    TestOutputPair(usize),
     /// Gain of an enclosure (index into `Organ::enclosures`), 1.0 = fully open.
     SetEnclosureLevel(usize, f32),
     /// How far an enclosure is open (0.0 to 1.0), for the tone of its pipes.

@@ -3,12 +3,13 @@
 
 use crate::atoms::button::{Button, Variant};
 use crate::atoms::card::Card;
+use crate::atoms::select_box::SelectBox;
 use crate::atoms::slider::Slider;
-use crate::shared::api::Enclosure;
+use crate::shared::api::{self, Enclosure, Perspective};
 use crate::shared::connection::operate;
-use crate::shared::store::{store, t};
+use crate::shared::store::{attempt_spawn, store, t};
 use leptos::prelude::*;
-use lucide_leptos::RotateCcw;
+use lucide_leptos::{RotateCcw, Volume2};
 use serde_json::json;
 
 fn to_percent(position: f64) -> f64 {
@@ -36,6 +37,64 @@ pub fn enclosure_slider(place: usize, label: String) -> impl IntoView {
     });
     let percent = Signal::derive(move || read(place, |e| to_percent(e.position)));
     view! { <Slider label=label value=percent min=0.0 max=100.0 step=1.0 unit="%" on_commit=set /> }
+}
+
+/// Chooses the outputs for the perspective whose volume is set at that place of the list, if it
+/// is for one and there are several.
+fn output_choice(place: usize, label: String) -> impl IntoView {
+    let perspective = Memo::new(move |_| {
+        store().console.with(|console| -> Option<Perspective> {
+            let console = console.as_ref()?;
+            let index = console.enclosures.get(place)?.index;
+            let mut perspectives = console.perspectives.iter();
+            let found = perspectives.find(|p| p.enclosure == Some(index))?;
+            (console.output_pairs.len() > 1).then(|| found.clone())
+        })
+    });
+    let pairs = Signal::derive(move || {
+        store().console.with(|console| {
+            let names = console.iter().flat_map(|c| &c.output_pairs).enumerate();
+            names
+                .map(|(pair, name)| (pair.to_string(), name.clone()))
+                .collect()
+        })
+    });
+    let pair = move || perspective.with(|p| p.as_ref().map_or(0, |p| p.pair));
+    let choose = Callback::new(move |pair: String| {
+        let index = perspective.with_untracked(|p| p.as_ref().map(|p| p.index));
+        if let (Some(index), Ok(pair)) = (index, pair.parse::<usize>()) {
+            operate(vec![
+                json!({ "action": "set_perspective_pair", "index": index, "pair": pair }),
+            ]);
+        }
+    });
+    let test = move |_| {
+        let path = format!("/audio/outputs/{}/test", untrack(pair));
+        let sound = async move { api::post_empty(&path).await };
+        attempt_spawn(sound, "err_audio_device_fmt", None);
+    };
+    let is_shown = Memo::new(move |_| perspective.with(Option::is_some));
+    view! {
+        <Show when=move || is_shown.get()>
+            <div class="flex gap-2">
+                <SelectBox
+                    label=format!("{}: {}", label, t("config_outputs_heading"))
+                    value=Signal::derive(move || pair().to_string())
+                    choices=pairs
+                    on_select=choose
+                />
+                <Button
+                    variant=Variant::Outline
+                    class="gap-1.5"
+                    attr:aria-label=format!("{}: {}", label, t("outputs_test"))
+                    on:click=test
+                >
+                    <Volume2 size=16 />
+                    {t("outputs_test")}
+                </Button>
+            </div>
+        </Show>
+    }
 }
 
 /// The name without the number that some organs put in front.
@@ -73,7 +132,8 @@ fn settings_card(title: String, rows: Vec<(usize, String)>) -> impl IntoView {
         view! {
             <div class="flex flex-wrap items-center gap-x-3">
                 <span class="w-60">{name.clone()}</span>
-                <div class="flex min-w-40 flex-1">{enclosure_slider(place, name)}</div>
+                <div class="flex min-w-40 flex-1">{enclosure_slider(place, name.clone())}</div>
+                {output_choice(place, name)}
             </div>
         }
     };

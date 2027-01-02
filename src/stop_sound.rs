@@ -175,11 +175,11 @@ pub fn measure(organ: &Organ, stop: &Stop) -> Option<StopSound> {
         .filter_map(|link| Some((organ.ranks.get(&link.rank_id)?, link.note_offset)));
     let ranks: Vec<(&Rank, i16)> = ranks.filter(|(rank, _)| !rank.probes.is_empty()).collect();
     // The other perspectives are recordings of the same pipes
-    let perspective = ranks.iter().map(|(rank, _)| rank.perspective).min()?;
+    let perspective = ranks.iter().filter_map(|(rank, _)| rank.perspective).min();
     let length = length_of(organ, stop);
     let sounds: Vec<(f32, f32)> = ranks
         .into_iter()
-        .filter(|(rank, _)| rank.perspective == perspective)
+        .filter(|(rank, _)| rank.perspective.is_none() || rank.perspective == perspective)
         .filter_map(|(rank, offset)| {
             let length = rank.length.unwrap_or(length * to_ratio(offset));
             measure_rank(rank, offset, length)

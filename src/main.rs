@@ -23,6 +23,7 @@ mod audio_convolver;
 mod audio_engine;
 mod audio_event;
 mod audio_loader;
+mod audio_outputs;
 mod audio_pipes;
 mod audio_recorder;
 mod audio_swell;
@@ -70,6 +71,7 @@ mod organ_knobs;
 mod organ_library;
 mod organ_manuals;
 mod organ_pallets;
+mod organ_perspectives;
 mod organ_state;
 mod organ_switches;
 mod stop_names;
@@ -413,6 +415,7 @@ fn main() -> Result<()> {
             max_new_voices_per_block: settings.max_new_voices_per_block,
             audio_device_name: settings.audio_device_name.clone(),
             sample_rate: settings.sample_rate,
+            output_channels: settings.output_channels,
             midi_file: args.midi_file.clone(),
             lcd_displays: settings.lcd_displays.clone(),
         }))
@@ -509,6 +512,7 @@ fn main() -> Result<()> {
         max_new_voices_per_block: config.max_new_voices_per_block,
         audio_device_name: config.audio_device_name.clone(),
         sample_rate: config.sample_rate,
+        output_channels: config.output_channels,
         tui_mode,
         keyboard_layout: active_layout,
         lcd_displays: config.lcd_displays.clone(),
@@ -754,7 +758,7 @@ fn main() -> Result<()> {
         if tui_mode {
             println!("{}", t!("main.starting_audio"));
         }
-        let _audio_handle = audio::start_audio_playback(
+        let audio_handle = audio::start_audio_playback(
             audio_rx,
             Arc::clone(&organ),
             config.audio_buffer_frames,
@@ -762,6 +766,7 @@ fn main() -> Result<()> {
             config.polyphony,
             config.max_new_voices_per_block,
             config.audio_device_name.clone(),
+            config.output_channels,
             config.sample_rate,
             tui_tx.clone(),
             shared_midi_recorder.clone(),
@@ -792,6 +797,7 @@ fn main() -> Result<()> {
 
         {
             let mut state = app_state.lock().unwrap();
+            state.console.output_pair_count = audio_handle.pair_count;
             state.set_held_keys_sender(Arc::clone(&held_keys_tx));
             state.reverb_mix = config.reverb_mix;
             state.recording_format = recording_format;
@@ -1016,7 +1022,7 @@ fn main() -> Result<()> {
                 let _ = ws_broadcaster.send(app::WsMessage::Refetch);
                 // Threads (audio, logic) and channels will be dropped here and recreated in next iteration
                 drop(_logic_thread_handle);
-                drop(_audio_handle);
+                drop(audio_handle);
             }
             app::MainLoopAction::Exit => {
                 *web_mode.lock().unwrap() = api_rest::Mode::Idle;
@@ -1027,7 +1033,7 @@ fn main() -> Result<()> {
                 *web_mode.lock().unwrap() = api_rest::Mode::Idle;
                 let _ = ws_broadcaster.send(app::WsMessage::Refetch);
                 drop(_logic_thread_handle);
-                drop(_audio_handle);
+                drop(audio_handle);
             }
         }
     }

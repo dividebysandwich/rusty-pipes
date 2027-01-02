@@ -18,10 +18,13 @@ use crate::midi_recorder::MidiRecorder;
 use crate::organ::Organ;
 
 use crate::audio_engine::AudioEngine;
+use crate::audio_outputs::choose_channels;
 
 // Handle struct that manages the lifecycle for the audio thread
 #[allow(dead_code)]
 pub struct AudioHandle {
+    /// How many pairs of outputs are used.
+    pub pair_count: usize,
     stream: Stream,
     stop_signal: Arc<AtomicBool>,
 }
@@ -208,6 +211,15 @@ pub fn get_supported_sample_rates(device_name: Option<String>) -> Result<Vec<u32
     Ok(available_rates)
 }
 
+/// Returns how many outputs of a device can be used with a sample rate.
+pub fn get_most_outputs(device_name: Option<String>, sample_rate: u32) -> Result<u16> {
+    let (device, _) = get_device_by_name(device_name)?;
+    let configs = device.supported_output_configs()?;
+    let usable =
+        configs.filter(|c| (c.min_sample_rate()..=c.max_sample_rate()).contains(&sample_rate));
+    Ok(usable.map(|c| c.channels()).max().unwrap_or(2))
+}
+
 /// Returns a list of all devices across all available hosts.
 /// Format: "[HostID] DeviceName/DeviceID"
 pub fn get_audio_device_names() -> Result<Vec<String>> {
@@ -273,6 +285,7 @@ fn spawn_audio_processing_thread<P>(
     organ: Arc<Organ>,
     sample_rate: u32,
     buffer_size_frames: usize,
+    pair_count: usize,
     system_gain: f32,
     polyphony: usize,
     max_new_voices_per_block: usize,
@@ -288,6 +301,7 @@ fn spawn_audio_processing_thread<P>(
             organ,
             sample_rate,
             buffer_size_frames,
+            pair_count,
             system_gain,
             polyphony,
             max_new_voices_per_block,
@@ -364,6 +378,7 @@ pub fn start_audio_playback(
     polyphony: usize,
     max_new_voices_per_block: usize,
     audio_device_name: Option<String>,
+    output_channels: u16,
     sample_rate: u32,
     tui_tx: mpsc::Sender<TuiMessage>,
     shared_midi_recorder: Arc<Mutex<Option<MidiRecorder>>>,
@@ -385,18 +400,28 @@ pub fn start_audio_playback(
         })
         .collect();
 
-    if valid_configs.is_empty() {
+    let available: Vec<u16> = valid_configs.iter().map(|c| c.channels()).collect();
+    let channels = choose_channels(output_channels, stream_config.channels, &available);
+    let Some((device_channels, used_channels)) = channels else {
         return Err(anyhow!(
             "No supported config found for {}Hz with 2+ channels",
             sample_rate
         ));
+    };
+    if used_channels < output_channels {
+        log::warn!(
+            "[Audio] The device has only {} outputs instead of {}",
+            used_channels,
+            output_channels
+        );
     }
+    stream_config.channels = device_channels;
 
     // Prefer the channel count the stream is opened with, as limits can differ between them
     valid_configs.sort_by_key(|c| {
         (
+            c.channels() != device_channels,
             c.sample_format() != SampleFormat::F32,
-            c.channels() != stream_config.channels,
         )
     });
 
@@ -405,7 +430,7 @@ pub fn start_audio_playback(
 
     stream_config.sample_rate = sample_rate;
 
-    let mix_channels = 2;
+    let mix_channels = used_channels as usize;
     let stop_signal = Arc::new(AtomicBool::new(false));
     let err_callback = |err: cpal::Error| log::error!("[Stream Error] {}", err);
     let device_channels = stream_config.channels as usize;
@@ -433,6 +458,7 @@ pub fn start_audio_playback(
                 stream_config,
                 consumer,
                 device_channels,
+                mix_channels,
                 tui_tx.clone(),
                 err_callback,
             ),
@@ -441,6 +467,7 @@ pub fn start_audio_playback(
                 stream_config,
                 consumer,
                 device_channels,
+                mix_channels,
                 tui_tx.clone(),
                 err_callback,
             ),
@@ -449,6 +476,7 @@ pub fn start_audio_playback(
                 stream_config,
                 consumer,
                 device_channels,
+                mix_channels,
                 tui_tx.clone(),
                 err_callback,
             ),
@@ -457,6 +485,7 @@ pub fn start_audio_playback(
                 stream_config,
                 consumer,
                 device_channels,
+                mix_channels,
                 tui_tx.clone(),
                 err_callback,
             ),
@@ -490,6 +519,7 @@ pub fn start_audio_playback(
         organ,
         stream_config.sample_rate,
         actual_buffer_frames,
+        mix_channels / 2,
         gain,
         polyphony,
         max_new_voices_per_block,
@@ -500,6 +530,7 @@ pub fn start_audio_playback(
 
     stream.play()?;
     Ok(AudioHandle {
+        pair_count: mix_channels / 2,
         stream,
         stop_signal,
     })
@@ -511,45 +542,36 @@ fn build_stream<T>(
     config: StreamConfig,
     mut consumer: impl Consumer<Item = f32> + Send + 'static,
     device_channels: usize,
+    in_channels: usize,
     tui_tx: mpsc::Sender<TuiMessage>,
     err_fn: impl Fn(cpal::Error) + Send + 'static,
 ) -> Result<Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32> + Send + 'static,
 {
-    let mut stereo_read_buffer: Vec<f32> = Vec::with_capacity(1024);
+    let mut read_buffer: Vec<f32> = Vec::with_capacity(512 * in_channels);
 
     let stream = device.build_output_stream(
-        config.clone(),
+        config,
         move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
             let out_channels = device_channels;
-            let in_channels = 2;
             let frames_to_write = output.len() / out_channels;
             let samples_to_read = frames_to_write * in_channels;
 
-            if stereo_read_buffer.len() < samples_to_read {
-                stereo_read_buffer.resize(samples_to_read, 0.0);
+            if read_buffer.len() < samples_to_read {
+                read_buffer.resize(samples_to_read, 0.0);
             }
 
-            let read_count = consumer.pop_slice(&mut stereo_read_buffer[..samples_to_read]);
+            let read_count = consumer.pop_slice(&mut read_buffer[..samples_to_read]);
             let frames_processed = read_count / in_channels;
 
-            let mut in_idx = 0;
-            let mut out_idx = 0;
-
-            for _ in 0..frames_processed {
-                let l_f32 = stereo_read_buffer[in_idx + 0];
-                let r_f32 = stereo_read_buffer[in_idx + 1];
-
-                output[out_idx + 0] = T::from_sample(l_f32);
-                output[out_idx + 1] = T::from_sample(r_f32);
-
-                for ch in 2..out_channels {
-                    output[out_idx + ch] = T::from_sample(0.0f32);
+            let frames = read_buffer[..read_count].chunks_exact(in_channels);
+            for (out_frame, in_frame) in output.chunks_exact_mut(out_channels).zip(frames) {
+                let (used, unused) = out_frame.split_at_mut(in_channels);
+                for (out, sample) in used.iter_mut().zip(in_frame) {
+                    *out = T::from_sample(*sample);
                 }
-
-                in_idx += in_channels;
-                out_idx += out_channels;
+                unused.fill(T::from_sample(0.0f32));
             }
 
             if frames_processed < frames_to_write {

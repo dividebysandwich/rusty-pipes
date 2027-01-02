@@ -101,6 +101,7 @@ impl ConfigApp {
                 }
             }
         }
+        state.refresh_output_counts();
     }
 
     fn draw_lcd_config_modal(&mut self, ctx: &egui::Context, state: &mut ConfigState) {
@@ -397,7 +398,7 @@ impl ConfigApp {
                             egui::ComboBox::from_id_salt("sample_rate_combo")
                                 .selected_text(format!("{} Hz", state.settings.sample_rate))
                                 .show_ui(ui, |ui| {
-                                    for &rate in &state.available_sample_rates {
+                                    for rate in state.available_sample_rates.clone() {
                                         if ui
                                             .selectable_label(
                                                 state.settings.sample_rate == rate,
@@ -406,7 +407,29 @@ impl ConfigApp {
                                             .clicked()
                                         {
                                             state.settings.sample_rate = rate;
+                                            state.refresh_output_counts();
                                         }
+                                    }
+                                });
+                        },
+                    );
+                });
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    theme::field(
+                        ui,
+                        &t!("config.group_outputs"),
+                        &t!("config.tooltip_outputs"),
+                        |ui| {
+                            egui::ComboBox::from_id_salt("outputs_combo")
+                                .selected_text(state.settings.output_channels.to_string())
+                                .show_ui(ui, |ui| {
+                                    for &count in &state.available_output_counts {
+                                        ui.selectable_value(
+                                            &mut state.settings.output_channels,
+                                            count,
+                                            count.to_string(),
+                                        );
                                     }
                                 });
                         },
@@ -836,6 +859,7 @@ pub fn build_runtime_config(state: &ConfigState) -> RuntimeConfig {
         max_new_voices_per_block: state.settings.max_new_voices_per_block,
         audio_device_name: state.selected_audio_device_name.clone(),
         sample_rate: state.settings.sample_rate,
+        output_channels: state.settings.output_channels,
         lcd_displays: state.settings.lcd_displays.clone(),
     }
 }

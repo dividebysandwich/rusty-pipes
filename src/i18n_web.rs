@@ -194,6 +194,15 @@ pub fn web_translations() -> Value {
         t!("web.manual_order_reset").into(),
     );
     s.insert("settings_reset".into(), t!("web.settings_reset").into());
+    s.insert("outputs_test".into(), t!("web.outputs_test").into());
+    s.insert(
+        "config_outputs_heading".into(),
+        t!("web.config_outputs_heading").into(),
+    );
+    s.insert(
+        "config_outputs_hint".into(),
+        t!("web.config_outputs_hint").into(),
+    );
     s.insert("button_count".into(), t!("web.button_count").into());
     s.insert(
         "keyboards_not_assigned".into(),

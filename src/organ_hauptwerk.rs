@@ -14,13 +14,14 @@ use std::sync::{Arc, mpsc};
 use crate::organ::{
     AltRank, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, Division,
     Enclosure, Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stepper, Stop,
-    StopRankLink, SwellFilter, Tremulant, WindchestGroup, parse_length, perspective_tag,
-    plan_perspectives_preferring, rank_base_name,
+    StopRankLink, SwellFilter, Tremulant, WindchestGroup, parse_length, rank_base_name,
+    rank_full_name, rank_words_without_tremulant,
 };
 use crate::organ_cache;
 use crate::organ_hauptwerk_display::{DisplayRefs, build_display};
 use crate::organ_hauptwerk_switches::{Outputs, PipeOutputs, build_switch_network};
 use crate::organ_pallets::{Link, Pallets, split_by_key};
+use crate::organ_perspectives::{PerspectivePlan, VolumeSliders};
 use crate::wind::Flutter;
 use crate::wav_converter;
 
@@ -651,7 +652,7 @@ fn explicit_links(rows: &[XmlStopRank]) -> Vec<StopRankLink> {
 fn sibling_links(
     rank_ids: &[String],
     ranks: &HashMap<String, Rank>,
-    plan: &crate::organ::PerspectivePlan,
+    plan: &PerspectivePlan,
     division_id: &str,
 ) -> Vec<StopRankLink> {
     let Some(primary) = rank_ids.first().and_then(|id| ranks.get(id)) else {
@@ -669,18 +670,10 @@ fn sibling_links(
 
     let mut links: Vec<StopRankLink> = Vec::new();
     for rank in siblings.iter().filter(|r| !plan.tremmed_ranks.contains(&r.id_str)) {
-        links.push(StopRankLink::simple(&rank.id_str));
-    }
-    for rank in siblings.iter().filter(|r| plan.tremmed_ranks.contains(&r.id_str)) {
-        let normal = links
-            .iter_mut()
-            .find(|l| ranks.get(&l.rank_id).map(|r| r.perspective) == Some(rank.perspective));
-        if let Some(link) = normal {
-            link.alt = Some(AltRank {
-                rank_id: rank.id_str.clone(),
-                tremulant_id: format!("division:{}", division_id),
-            });
-        }
+        links.push(StopRankLink {
+            alt: find_tremmed_rank(&rank.id_str, ranks, plan, division_id),
+            ..StopRankLink::simple(&rank.id_str)
+        });
     }
     if links.is_empty() {
         links.push(StopRankLink::simple(&primary.id_str));
@@ -697,16 +690,17 @@ fn is_noise_stop(name: &str) -> bool {
     name.contains("Key action") || name.contains("noise") || name.is_empty()
 }
 
+/// The ranks of each stop with their notes, as pairs of a key and a pipe.
+type PlayedRanks<'a> = HashMap<&'a str, HashMap<&'a str, Vec<(u8, u8)>>>;
+
 /// Finds the pipes of each stop through the switches that open them. Some sets
 /// have no stop-rank table, so their stops, keys and pipes are only connected
 /// by switches. Returns nothing if no pipe is reached that way.
-fn trace_links(
-    stops: &[XmlStop],
-    pipes: &[XmlPipe],
-    extras: &HashMap<String, Vec<Fields>>,
-    ranks: &HashMap<String, Rank>,
-    plan: &crate::organ::PerspectivePlan,
-) -> HashMap<String, Vec<StopRankLink>> {
+fn trace_ranks<'a>(
+    stops: &'a [XmlStop],
+    pipes: &'a [XmlPipe],
+    extras: &'a HashMap<String, Vec<Fields>>,
+) -> PlayedRanks<'a> {
     let list = |name: &str| extras.get(name).map(Vec::as_slice).unwrap_or_default();
     let is_off = |fields: &Fields, name: &str| field(fields, name) == Some("N");
 
@@ -759,9 +753,8 @@ fn trace_links(
     }
     pallets.always_on = always_on;
 
-    // (key, pipe) notes per stop and rank
     let mut search = pallets.search();
-    let mut played: HashMap<&str, HashMap<&str, Vec<(u8, u8)>>> = HashMap::new();
+    let mut played = PlayedRanks::new();
     for pipe in pipes {
         let Some(pallet) = pipe.pallet_switch.as_deref().filter(|s| !s.is_empty()) else {
             continue;
@@ -772,10 +765,16 @@ fn trace_links(
             notes.push((key, pipe.midi_note));
         }
     }
-    if played.is_empty() {
-        return HashMap::new();
-    }
+    played
+}
 
+/// Turns the ranks that the switches lead to into links.
+fn link_played_ranks(
+    played: &PlayedRanks,
+    stops: &[XmlStop],
+    ranks: &HashMap<String, Rank>,
+    plan: &PerspectivePlan,
+) -> HashMap<String, Vec<StopRankLink>> {
     // Stops can borrow pipes, so a rank belongs to the division that plays most of it
     let mut home_of_rank: HashMap<&str, (usize, &str)> = HashMap::new();
     for stop in stops {
@@ -802,10 +801,15 @@ fn trace_links(
         rank_ids.sort_by_key(|id| (*id != main_rank, numeric(id)));
         // Ranks of the same name and perspective are other recordings of the
         // same pipes, so they only fill in for keys that have none yet.
-        let mut covered: HashMap<(usize, String), HashSet<u8>> = HashMap::new();
+        let mut covered: HashMap<(Option<usize>, String), HashSet<u8>> = HashMap::new();
         let mut links = Vec::new();
         for id in rank_ids {
-            let recorded = (plan.perspective_of(id), rank_base_name(&ranks[id].name));
+            let (perspective, name) = (plan.perspective_of(id), &ranks[id].name);
+            let name = match perspective {
+                Some(_) => rank_base_name(name),
+                None => rank_full_name(name),
+            };
+            let recorded = (perspective, name);
             let covered = covered.entry(recorded).or_default();
             let mut notes = of_stop[id].clone();
             notes.retain(|(key, _)| !covered.contains(key));
@@ -850,7 +854,7 @@ fn links_to_rank(rank_id: &str, pipe_of_key: &BTreeMap<u8, u8>) -> Vec<StopRankL
 fn find_tremmed_rank(
     rank_id: &str,
     ranks: &HashMap<String, Rank>,
-    plan: &crate::organ::PerspectivePlan,
+    plan: &PerspectivePlan,
     division_id: &str,
 ) -> Option<AltRank> {
     let normal = ranks.get(rank_id)?;
@@ -861,9 +865,22 @@ fn find_tremmed_rank(
             && plan.perspective_of(&rank.id_str) == plan.perspective_of(rank_id)
             && rank_base_name(&rank.name) == base
     });
-    let best = same.min_by_key(|rank| {
+    let words = rank_words_without_tremulant(&normal.name);
+    // Another recording of the same pipes may have it for itself
+    let is_taken = |tremmed: &&Rank| {
+        let words_there = rank_words_without_tremulant(&tremmed.name);
+        words_there != words
+            && ranks.values().any(|rank| {
+                !plan.tremmed_ranks.contains(&rank.id_str)
+                    && rank.division_id == tremmed.division_id
+                    && rank_words_without_tremulant(&rank.name) == words_there
+            })
+    };
+    let best = same.filter(|rank| !is_taken(rank)).min_by_key(|rank| {
+        // Without perspectives the rest of the name tells which ones belong together
+        let other_name = rank_words_without_tremulant(&rank.name) != words;
         let other_division = rank.division_id != normal.division_id;
-        (other_division, numeric(&rank.id_str))
+        (other_name, other_division, numeric(&rank.id_str))
     })?;
     Some(AltRank {
         rank_id: best.id_str.clone(),
@@ -1923,7 +1940,7 @@ fn load_hauptwerk_with_cache(
                 tracker_delay_ms: 0,
                 windchest_group_id: None,
                 is_percussive: false,
-                perspective: 0,
+                perspective: None,
                 enclosures: Arc::default(),
                 length: None,
                 probes: Arc::default(),
@@ -1931,58 +1948,53 @@ fn load_hauptwerk_with_cache(
         );
     }
 
-    // Sort the ranks into perspectives, so that samples of perspectives the
-    // user has not enabled are neither converted nor loaded.
     // Ranks that have pipes in the definition, whether or not their samples
     // get loaded. Matching stops to ranks must not depend on what is loaded.
     let ranks_with_pipes: HashSet<&str> = xml_pipes.iter().map(|p| p.rank_id.as_str()).collect();
 
-    // Until now a stop played the rank its table entry (or, without one, its
-    // own id) points to. The perspective most stops get that way stays the
-    // default one.
-    let mut legacy_tags: HashMap<String, usize> = HashMap::new();
-    for xs in &xml_stops {
-        // Same preference as the choice among several ranks further down.
-        let legacy_score = |id: &&String| -> i32 {
-            let n = ranks_map
-                .get(*id)
-                .map(|r| r.name.to_lowercase())
-                .unwrap_or_default();
-            let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
-            let mut score = 0;
-            if has(&["front", "direct", "main", "dry"]) {
-                score += 100;
-            }
-            if has(&["rear", "diffuse", "surround", "wet"]) {
-                score -= 100;
-            }
-            if n.contains("trem") {
-                score -= 20;
-            }
-            score
-        };
-        let rank = stop_to_ranks_map
-            .get(&xs.id)
-            .and_then(|ids| {
-                // `max_by_key` keeps the last of equals; the old sort kept the first.
-                ids.iter().rev().max_by_key(legacy_score)
-            })
-            .or(Some(&xs.id))
-            .and_then(|id| ranks_map.get(id));
-        if let Some((Some(tag), _)) = rank.map(|r| perspective_tag(&r.name)) {
-            *legacy_tags.entry(tag).or_default() += 1;
+    // Sort the ranks into perspectives, so that samples of perspectives the
+    // user has not enabled are neither converted nor loaded.
+    let played_ranks = if stop_to_ranks_map.is_empty() {
+        trace_ranks(&xml_stops, &xml_pipes, &extras)
+    } else {
+        HashMap::new()
+    };
+    let ranks_of_stops: Vec<Vec<&str>> = if !stop_to_ranks_map.is_empty() {
+        let ranks = stop_to_ranks_map.values();
+        ranks
+            .map(|ids| ids.iter().map(String::as_str).collect())
+            .collect()
+    } else if !played_ranks.is_empty() {
+        played_ranks
+            .values()
+            .map(|ranks| ranks.keys().copied().collect())
+            .collect()
+    } else {
+        // See `sibling_links`
+        let mut same_name: HashMap<String, Vec<&str>> = HashMap::new();
+        for rank in ranks_map.values() {
+            same_name
+                .entry(rank_base_name(&rank.name))
+                .or_default()
+                .push(&rank.id_str);
         }
-    }
-    let legacy_primary = legacy_tags
+        same_name.into_values().collect()
+    };
+    let rank_of_pipe: HashMap<&str, &str> = xml_pipes
         .iter()
-        .max_by_key(|(tag, count)| (**count, std::cmp::Reverse(tag.to_string())))
-        .map(|(tag, _)| tag.clone());
-    let plan = plan_perspectives_preferring(
+        .map(|p| (p.id.as_str(), p.rank_id.as_str()))
+        .collect();
+    let levels = xml_layers.iter().filter_map(|layer| {
+        let control = layer.level_control.as_deref().filter(|c| !c.is_empty())?;
+        Some((*rank_of_pipe.get(layer.pipe_id.as_str())?, control))
+    });
+    let plan = PerspectivePlan::new(
         ranks_map
             .values()
             .map(|r| (r.id_str.as_str(), r.name.as_str())),
+        &VolumeSliders::new(&extras, levels),
+        &ranks_of_stops,
         perspectives,
-        legacy_primary.as_deref(),
     );
     for rank in ranks_map.values_mut() {
         rank.perspective = plan.perspective_of(&rank.id_str);
@@ -2350,11 +2362,7 @@ fn load_hauptwerk_with_cache(
     };
 
     // A stop can still be silent then, but nothing has to be guessed.
-    let traced_links = if stop_to_ranks_map.is_empty() {
-        trace_links(&xml_stops, &xml_pipes, &extras, &ranks_map, &plan)
-    } else {
-        HashMap::new()
-    };
+    let traced_links = link_played_ranks(&played_ranks, &xml_stops, &ranks_map, &plan);
     let is_traced = !traced_links.is_empty();
 
     // Per stop id: (division id, controlling switch id), for the console model.
@@ -2381,8 +2389,12 @@ fn load_hauptwerk_with_cache(
                 .get(&xs.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
+            // Each of its pipes once
+            let of_links = links.iter().filter_map(|l| plan.perspective_of(&l.rank_id));
+            let first = of_links.min();
+            let other = |id: &str| plan.perspective_of(id).filter(|p| Some(*p) != first);
             for link in links {
-                if plan.perspective_of(&link.rank_id) == 0 && !rank_ids.contains(&link.rank_id) {
+                if other(&link.rank_id).is_none() && !rank_ids.contains(&link.rank_id) {
                     rank_ids.push(link.rank_id.clone());
                 }
             }
@@ -2464,51 +2476,6 @@ fn load_hauptwerk_with_cache(
             if !best_id_match.is_empty() {
                 rank_ids = vec![best_id_match];
                 linkage_method = format!("Smart Score (Best: {})", best_score);
-            }
-        }
-
-        if !is_traced && rank_ids.len() > 1 {
-            rank_ids.sort_by(|a_id, b_id| {
-                let get_score = |id: &str| -> i32 {
-                    let Some(r) = ranks_map.get(id) else {
-                        return -9999;
-                    };
-                    let n = r.name.to_lowercase();
-                    let mut score = 0;
-
-                    if n.contains("front")
-                        || n.contains("direct")
-                        || n.contains("main")
-                        || n.contains("dry")
-                    {
-                        score += 100;
-                    }
-                    if n.contains("rear")
-                        || n.contains("diffuse")
-                        || n.contains("surround")
-                        || n.contains("wet")
-                    {
-                        score -= 100;
-                    }
-                    if n.contains("trem") {
-                        score -= 20;
-                    }
-                    // Among otherwise equal ranks, take the default perspective.
-                    if plan.perspective_of(id) != 0 {
-                        score -= 10;
-                    }
-
-                    score
-                };
-
-                let score_a = get_score(a_id);
-                let score_b = get_score(b_id);
-
-                score_b.cmp(&score_a)
-            });
-
-            if let Some(winner) = rank_ids.first().cloned() {
-                rank_ids = vec![winner];
             }
         }
 
@@ -2674,6 +2641,10 @@ fn load_hauptwerk_with_cache(
         &rank_levels,
         pipe_outputs,
     );
+    for perspective in &mut organ.perspectives {
+        let id = format!("control {}", perspective.id);
+        perspective.enclosure = organ.enclosures.iter().position(|e| e.id == id);
+    }
 
     log::debug!(
         "Final maps: {} stops, {} ranks.",
@@ -2794,7 +2765,7 @@ mod tests {
             false,
             48000,
             &None,
-            &PerspectiveSelection::Primary,
+            &PerspectiveSelection::All,
         )
         .unwrap();
         (dir, organ)
@@ -2809,8 +2780,8 @@ mod tests {
         assert_eq!(names, ["P Subbass 16'", "HW Principal 8'"]);
         assert_eq!(organ.stops[0].division_id, "P");
         assert_eq!(organ.stops[0].rank_ids, ["1"]);
-        // Of several perspectives the front rank is preferred.
-        assert_eq!(organ.stops[1].rank_ids, ["2"]);
+        // All that the table lists
+        assert_eq!(organ.stops[1].rank_ids, ["3", "2"]);
 
         let ped = &organ.ranks["1"];
         assert_eq!(ped.pipe_count, 2);
@@ -2977,9 +2948,53 @@ mod tests {
                 .collect()
         };
         assert_eq!(links(0), [("1", 37, 1, 0), ("2", 36, 1, 24)]);
-        // Both perspectives
+        // Both recordings of its pipes
         assert_eq!(links(1), [("2", 60, 1, 0), ("3", 60, 1, 0)]);
+        assert_eq!(organ.stops[1].rank_ids, ["2", "3"]);
+        // The file doesn't tell that they come from different places
+        assert!(organ.perspectives.is_empty());
+    }
+
+    #[test]
+    fn perspectives_are_what_sliders_of_the_file_set() {
+        let control = |id: &str, name: &str| {
+            format!(
+                "<ContinuousControl><ControlID>{id}</ControlID><Name>{name}</Name><Clickable>Y</Clickable>\
+                 <DefaultValue>127</DefaultValue><ImageSetInstanceID>1</ImageSetInstanceID></ContinuousControl>"
+            )
+        };
+        let controls = [control("7", "Level Loft"), control("8", "Level Nave")].concat();
+        let sliders = format!(
+            "<ObjectList ObjectType=\"ContinuousControl\">{controls}</ObjectList>\n\
+             <ObjectList ObjectType=\"Switch\"><Switch><SwitchID>s1</SwitchID>\
+             <Disp_ImageSetInstanceID>1</Disp_ImageSetInstanceID></Switch></ObjectList>\n\
+             </Hauptwerk>"
+        );
+        let mut xml = without_stop_ranks().replace("</Hauptwerk>", &sliders);
+        for (layer, slider) in [(201, 7), (301, 8)] {
+            let id = format!("<LayerID>{layer}</LayerID><PipeID>{layer}</PipeID>");
+            let level = format!(
+                "<AmpLvl_ScalingContinuousControlID>{slider}</AmpLvl_ScalingContinuousControlID>"
+            );
+            xml = xml.replacen(&id, &format!("{id}{level}"), 1);
+        }
+        let (_dir, organ) = setup(&xml);
+        let found = organ.perspectives.iter().map(|p| {
+            let enclosure = p
+                .enclosure
+                .map(|index| organ.enclosures[index].name.as_str());
+            (p.id.as_str(), p.name.as_str(), p.loaded, enclosure)
+        });
+        let expected = [
+            ("7", "Loft", true, Some("Level Loft")),
+            ("8", "Nave", true, Some("Level Nave")),
+        ];
+        assert_eq!(found.collect::<Vec<_>>(), expected);
+        let of_ranks = ["1", "2", "3"].map(|id| organ.ranks[id].perspective);
+        assert_eq!(of_ranks, [None, Some(0), Some(1)]);
+        // For looking at its pipes, each counts once
         assert_eq!(organ.stops[1].rank_ids, ["2"]);
+        assert_eq!(organ.stops[1].links.len(), 2);
     }
 
     #[test]

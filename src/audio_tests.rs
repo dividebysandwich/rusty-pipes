@@ -27,11 +27,16 @@ pub struct Harness {
 
 impl Harness {
     pub fn new(organ: Organ, sample_rate: u32, gain: f32) -> Self {
+        Self::with_pairs(organ, sample_rate, gain, 1)
+    }
+
+    pub fn with_pairs(organ: Organ, sample_rate: u32, gain: f32, pair_count: usize) -> Self {
         let (tui_tx, tui_rx) = mpsc::channel();
         let engine = AudioEngine::new(
             Arc::new(organ),
             sample_rate,
             BLOCK,
+            pair_count,
             gain,
             256,
             28,
@@ -350,7 +355,6 @@ fn real_organ_render() {
             true,
             rate,
             &None,
-            &crate::organ::PerspectiveSelection::Primary,
         )
             .unwrap();
     let stops: Vec<usize> = (0..organ.stops.len()).collect();
@@ -407,7 +411,6 @@ fn render_note(organ: Organ, setup: &[AppMessage], stop: &str, note: u8) -> Vec<
     let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
     for msg in setup {
         h.send(match msg {
-            AppMessage::SetPerspectiveLevel(i, l) => AppMessage::SetPerspectiveLevel(*i, *l),
             AppMessage::SetEnclosureLevel(i, l) => AppMessage::SetEnclosureLevel(*i, *l),
             AppMessage::SetEnclosurePosition(i, p) => AppMessage::SetEnclosurePosition(*i, *p),
             AppMessage::SetTremulantActive(id, on) => {
@@ -492,36 +495,151 @@ fn stop_links_apply_key_range_and_transposition() {
     assert_same(&render_note(make(), &[], "Stop A", 63), &plain("Stop B", 60));
 }
 
+/// Stop A has a pipe of both perspectives, each with a box for its level.
+fn organ_with_perspectives(dir: &TempDir) -> Organ {
+    let mut organ = build_fixture_organ(dir.path(), FixtureMode::Precached);
+    for (index, rank) in ["001", "002"].into_iter().enumerate() {
+        organ.perspectives.push(Perspective {
+            id: index.to_string(),
+            loaded: true,
+            ..Default::default()
+        });
+        organ.enclosures.push(Enclosure::default());
+        let rank = organ.ranks.get_mut(rank).unwrap();
+        rank.perspective = Some(index);
+        rank.enclosures = [index].into();
+    }
+    organ.stops[0].links = vec![StopRankLink::simple("001"), StopRankLink::simple("002")];
+    organ
+}
+
+#[test]
+fn a_perspective_joins_in_once_after_the_tremulant_was_switched() {
+    let dir = TempDir::new("persp-trem");
+    let mut organ = organ_with_perspectives(&dir);
+    let mut tremmed = organ_with_perspectives(&dir).ranks.remove("001").unwrap();
+    tremmed.id_str = "003".into();
+    organ.ranks.insert("003".into(), tremmed);
+    organ.stops[0].links[0].alt = Some(AltRank {
+        rank_id: "003".into(),
+        tremulant_id: "001".into(),
+    });
+    let mut h = Harness::new(organ, FIXTURE_RATE, 0.5);
+    h.send(AppMessage::SetEnclosureLevel(1, 0.0));
+    h.send(on(62, "Stop A"));
+    h.render(4);
+    h.send(AppMessage::SetTremulantActive("001".into(), true));
+    h.render(4);
+    let voice_count = h.engine.voice_count();
+    h.send(AppMessage::SetEnclosureLevel(1, 1.0));
+    h.render(4);
+    assert_eq!(h.engine.voice_count(), voice_count + 1);
+}
+
+/// What a pair of outputs plays.
+fn of_pair(out: &[f32], pair: usize, pair_count: usize) -> Vec<f32> {
+    let frames = out.chunks_exact(pair_count * 2);
+    frames
+        .flat_map(|frame| frame[pair * 2..pair * 2 + 2].to_vec())
+        .collect()
+}
+
 #[test]
 fn perspectives_mix_by_level() {
     let dir = TempDir::new("persp");
-    let make = || {
-        let mut o = build_fixture_organ(dir.path(), FixtureMode::Precached);
-        o.perspectives = vec![
-            Perspective {
-                name: "front".into(),
-                loaded: true,
-            },
-            Perspective {
-                name: "rear".into(),
-                loaded: true,
-            },
-        ];
-        o.ranks.get_mut("002").unwrap().perspective = 1;
-        o.stops[0].links = vec![StopRankLink::simple("001"), StopRankLink::simple("002")];
-        o
-    };
     let front = plain("Stop A", 62);
     let rear = plain("Stop B", 62);
-
-    // Rear muted: only the front rank is heard.
-    let out = render_note(make(), &[AppMessage::SetPerspectiveLevel(1, 0.0)], "Stop A", 62);
-    assert_same(&out, &front);
-
-    // Rear at half level: a plain linear mix.
-    let out = render_note(make(), &[AppMessage::SetPerspectiveLevel(1, 0.5)], "Stop A", 62);
+    let render = |level: f32| {
+        let level = [AppMessage::SetEnclosureLevel(1, level)];
+        render_note(organ_with_perspectives(&dir), &level, "Stop A", 62)
+    };
+    assert_same(&render(0.0), &front);
     let expected: Vec<f32> = front.iter().zip(&rear).map(|(f, r)| f + 0.5 * r).collect();
-    assert_same(&out, &expected);
+    assert_same(&render(0.5), &expected);
+}
+
+#[test]
+fn each_perspective_has_its_own_outputs() {
+    let dir = TempDir::new("persp-pairs");
+    let render = |pairs: [usize; 2]| {
+        let organ = organ_with_perspectives(&dir);
+        let mut h = Harness::with_pairs(organ, FIXTURE_RATE, 0.5, 3);
+        for (index, pair) in pairs.into_iter().enumerate() {
+            h.send(AppMessage::SetPerspectivePair(index, pair));
+        }
+        h.render(30); // until they have moved
+        h.out.clear();
+        h.send(on(62, "Stop A"));
+        h.render(30);
+        h.out
+    };
+    let alone = |stop: &str| {
+        let (_dir, mut h) = fixture(FixtureMode::Precached);
+        h.send(on(62, stop));
+        h.render(30);
+        h.out
+    };
+    let (front, rear) = (alone("Stop A"), alone("Stop B"));
+    let assert_pairs = |out: &[f32], expected: [Option<&[f32]>; 3]| {
+        for (pair, expected) in expected.into_iter().enumerate() {
+            let played = of_pair(out, pair, 3);
+            match expected {
+                Some(expected) => assert_same(&played, expected),
+                None => assert!(played.iter().all(|sample| *sample == 0.0)),
+            }
+        }
+    };
+    assert_pairs(&render([0, 1]), [Some(&front), Some(&rear), None]);
+    assert_pairs(&render([2, 0]), [Some(&rear), None, Some(&front)]);
+}
+
+#[test]
+fn a_perspective_joins_in_when_it_is_turned_up() {
+    let dir = TempDir::new("persp-join");
+    let mut h = Harness::new(organ_with_perspectives(&dir), FIXTURE_RATE, 0.5);
+    h.send(AppMessage::SetEnclosureLevel(1, 0.0));
+    h.send(on(62, "Stop A"));
+    h.send(on(64, "Stop A"));
+    h.render(4);
+    assert_eq!(
+        h.engine.voice_count(),
+        2,
+        "what is turned off costs nothing"
+    );
+
+    // Only the key that is still held gets the other pipe, and only once
+    h.send(AppMessage::SetEnclosureLevel(1, 0.5));
+    h.send(off(64, "Stop A"));
+    h.render(1);
+    h.send(AppMessage::AllNotesOff);
+    h.render(400);
+    assert_eq!(h.engine.voice_count(), 0, "nothing hangs");
+
+    // Also if nothing of the key was heard
+    let mut h = Harness::new(organ_with_perspectives(&dir), FIXTURE_RATE, 0.5);
+    for index in [0, 1] {
+        h.send(AppMessage::SetEnclosureLevel(index, 0.0));
+    }
+    h.send(on(62, "Stop A"));
+    h.send(on(64, "Stop A"));
+    h.render(4);
+    assert_eq!(h.engine.voice_count(), 0);
+    h.send(off(64, "Stop A"));
+    for index in [0, 1] {
+        h.send(AppMessage::SetEnclosureLevel(index, 1.0));
+    }
+    h.render(4);
+    assert_eq!(h.engine.voice_count(), 2);
+
+    let mut h = Harness::new(organ_with_perspectives(&dir), FIXTURE_RATE, 0.5);
+    h.send(AppMessage::SetEnclosureLevel(1, 0.0));
+    h.send(on(62, "Stop A"));
+    h.render(4);
+    for level in [0.5, 0.0, 1.0] {
+        h.send(AppMessage::SetEnclosureLevel(1, level));
+        h.render(4);
+        assert_eq!(h.engine.voice_count(), 2, "at level {level}");
+    }
 }
 
 #[test]

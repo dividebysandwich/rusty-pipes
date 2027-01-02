@@ -12,8 +12,8 @@ use std::time::SystemTime;
 use crate::organ::{
     ChainFilter, Combination, CombinationKind, ConsoleElement, ConversionTask, Coupler, CouplerKind,
     Division, Enclosure,
-    Manual, Organ, PerspectiveSelection, Pipe, Rank, ReleaseSample, Stop, StopRankLink, Tremulant,
-    WindchestGroup, parse_length, plan_perspectives,
+    Manual, Organ, Pipe, Rank, ReleaseSample, Stop, StopRankLink, Tremulant,
+    WindchestGroup, parse_length,
 };
 use crate::organ_cache::{self, NewFile};
 use crate::organ_grandorgue_panels::{ConsoleRefs, ManualRefs, build_panels};
@@ -235,7 +235,6 @@ pub fn load_grandorgue_dir(
     original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
-    perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
     let logical_path = Organ::normalize_path_preserve_symlinks(path)?;
 
@@ -270,7 +269,6 @@ pub fn load_grandorgue_dir(
         original_tuning,
         target_sample_rate,
         progress_tx,
-        perspectives,
         file_provisioner,
     )
 }
@@ -331,7 +329,6 @@ pub fn load_grandorgue_zip(
     original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
-    perspectives: &PerspectiveSelection,
 ) -> Result<Organ> {
     let opened = SystemTime::now();
     let zip_file = fs::File::open(zip_path)?;
@@ -467,7 +464,6 @@ pub fn load_grandorgue_zip(
         original_tuning,
         target_sample_rate,
         progress_tx,
-        perspectives,
         zip_provisioner,
     )
 }
@@ -483,7 +479,6 @@ fn load_grandorgue_common<F>(
     original_tuning: bool,
     target_sample_rate: u32,
     progress_tx: &Option<mpsc::Sender<(f32, String)>>,
-    perspectives: &PerspectiveSelection,
     provision_samples_fn: F,
 ) -> Result<Organ>
 where
@@ -506,23 +501,6 @@ where
         ..Default::default()
     };
 
-    // Sort ranks into perspectives first, so that samples of perspectives
-    // the user has not enabled are neither converted nor loaded.
-    let rank_names: Vec<(String, String)> = conf
-        .iter()
-        .filter_map(|(section_name, props)| {
-            let lower = section_name.to_lowercase();
-            let id = lower
-                .strip_prefix("rank")
-                .or_else(|| lower.strip_prefix("stop"))?;
-            Some((id.to_string(), prop(props, "Name").unwrap_or_default()))
-        })
-        .collect();
-    let plan = plan_perspectives(
-        rank_names.iter().map(|(id, name)| (id.as_str(), name.as_str())),
-        perspectives,
-    );
-
     // --- PHASE 1: Collect all required tasks ---
     let mut conversion_tasks: HashSet<ConversionTask> = HashSet::new();
 
@@ -530,15 +508,6 @@ where
         let section_lower = section_name.to_lowercase();
         let is_rank_def = section_lower.starts_with("rank");
         let is_stop_def = section_lower.starts_with("stop");
-        if let Some(id) = section_lower
-            .strip_prefix("rank")
-            .or_else(|| section_lower.strip_prefix("stop"))
-        {
-            if !plan.is_loaded(id) {
-                continue;
-            }
-        }
-
         let has_pipes = if is_stop_def {
             props
                 .get("Pipe001")
@@ -840,9 +809,8 @@ where
 
         let tracker_delay_ms: u32 = 0;
         let mut pipes = HashMap::new();
-        let loaded_pipe_count = if plan.is_loaded(&id_str) { pipe_count } else { 0 };
 
-        for i in 1..=loaded_pipe_count {
+        for i in 1..=pipe_count {
             let pipe_key_prefix_upper = format!("Pipe{:03}", i);
             let pipe_key_prefix_lower = format!("pipe{:03}", i);
             let midi_note = first_midi_note + (i as u8 - 1);
@@ -1023,7 +991,6 @@ where
             &harmonic_number,
         ));
         let division_id = String::new();
-        let perspective = plan.perspective_of(&id_str);
         ranks_map.insert(
             id_str.clone(),
             Rank {
@@ -1037,7 +1004,7 @@ where
                 windchest_group_id,
                 pipes,
                 is_percussive,
-                perspective,
+                perspective: None,
                 enclosures: Arc::default(),
                 length,
                 probes: Arc::default(),
@@ -1191,7 +1158,6 @@ where
     organ.ranks = ranks_map;
     organ.windchest_groups = windchest_groups_map;
     organ.tremulants = tremulants_map;
-    organ.perspectives = plan.perspectives;
 
     build_console(&conf, &mut organ);
 
@@ -1912,7 +1878,6 @@ Pipe001=samples\p1.wav
             false,
             48000,
             &None,
-            &PerspectiveSelection::Primary,
             |_| Ok(()),
         )
         .unwrap();

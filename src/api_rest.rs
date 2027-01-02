@@ -376,6 +376,7 @@ macro_rules! require_config {
         get_console,
         console_action,
         console_key,
+        test_outputs,
         get_console_panels,
         get_console_panel_image,
         reload_console
@@ -1607,7 +1608,7 @@ async fn get_console(data: web::Data<ApiData>) -> impl Responder {
 /// `{"action":"toggle_tremulant","id":"001"}`, `{"action":"combination","index":2}`,
 /// `{"action":"set_capture","on":true}`, `{"action":"cancel"}`,
 /// `{"action":"set_enclosure","index":0,"position":0.5}`,
-/// `{"action":"set_perspective_level","index":1,"level":0.8}`,
+/// `{"action":"set_perspective_pair","index":1,"pair":2}`,
 /// `{"action":"set_perspective_enabled","index":1,"on":true}` or
 /// `{"action":"set_manual_channel","index":0,"channel":2}`.
 #[utoipa::path(
@@ -1650,6 +1651,22 @@ async fn console_key(
     }
     let mut state = play.app_state.lock().unwrap();
     state.play_manual_key(body.manual, body.note, if body.on { 100 } else { 0 }, &play.audio_tx);
+    HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
+}
+
+/// Play a short sound on a pair of outputs, first left and then right.
+#[utoipa::path(
+    post, path = "/audio/outputs/{pair}/test", tag = "Audio",
+    params(("pair" = usize, Path, description = "Index in `output_pairs` of the console state")),
+    responses((status = 200), (status = 404))
+)]
+async fn test_outputs(path: web::Path<usize>, data: web::Data<ApiData>) -> impl Responder {
+    let play = require_play!(data);
+    let pair = path.into_inner();
+    if pair >= play.app_state.lock().unwrap().console.output_pair_count {
+        return HttpResponse::NotFound().body("Outputs not found");
+    }
+    let _ = play.audio_tx.send(AppMessage::TestOutputPair(pair));
     HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
 }
 
@@ -1965,6 +1982,7 @@ struct ConfigStateResponse {
     available_audio_devices: Vec<String>,
     selected_audio_device_name: Option<String>,
     available_sample_rates: Vec<u32>,
+    available_output_counts: Vec<u16>,
     available_ir_files: Vec<ConfigIrFileEntry>,
     system_midi_ports: Vec<ConfigMidiPortEntry>,
     organ_library: Vec<ConfigOrganLibraryEntry>,
@@ -2000,6 +2018,11 @@ struct ConfigOrganLibraryEntry {
 #[derive(Deserialize)]
 struct ConfigAudioDeviceRequest {
     name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ConfigOutputsRequest {
+    count: u16,
 }
 
 #[derive(Deserialize)]
@@ -2190,6 +2213,7 @@ async fn get_config_state(data: web::Data<ApiData>) -> impl Responder {
         available_audio_devices: st.available_audio_devices.clone(),
         selected_audio_device_name: st.selected_audio_device_name.clone(),
         available_sample_rates: st.available_sample_rates.clone(),
+        available_output_counts: st.available_output_counts.clone(),
         available_ir_files: st
             .available_ir_files
             .iter()
@@ -2239,6 +2263,7 @@ async fn config_set_audio_device(
             }
         }
     }
+    st.refresh_output_counts();
     s.revision = s.revision.wrapping_add(1);
     drop(s);
     broadcast(&data, WsMessage::Refetch);
@@ -2255,6 +2280,23 @@ async fn config_set_sample_rate(
         return HttpResponse::BadRequest().body("Unsupported sample rate for selected device");
     }
     s.state.settings.sample_rate = body.rate;
+    s.state.refresh_output_counts();
+    s.revision = s.revision.wrapping_add(1);
+    drop(s);
+    broadcast(&data, WsMessage::Refetch);
+    HttpResponse::Ok().json(serde_json::json!({"status": "ok"}))
+}
+
+async fn config_set_outputs(
+    body: web::Json<ConfigOutputsRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let cfg = require_config!(data);
+    let mut s = cfg.lock().unwrap();
+    if !s.state.available_output_counts.contains(&body.count) {
+        return HttpResponse::BadRequest().body("The selected device has fewer outputs");
+    }
+    s.state.settings.output_channels = body.count;
     s.revision = s.revision.wrapping_add(1);
     drop(s);
     broadcast(&data, WsMessage::Refetch);
@@ -3048,6 +3090,7 @@ pub fn start_api_server(
                 .route("/console/pedals/{id}/reset", web::post().to(reset_steps))
                 .route("/console/action", web::post().to(console_action))
                 .route("/console/key", web::post().to(console_key))
+                .route("/audio/outputs/{pair}/test", web::post().to(test_outputs))
                 .route("/console/panels", web::get().to(get_console_panels))
                 .route(
                     "/console/panels/image/{number}",
@@ -3068,6 +3111,7 @@ pub fn start_api_server(
                 .route("/config", web::get().to(get_config_state))
                 .route("/config/audio-device", web::post().to(config_set_audio_device))
                 .route("/config/sample-rate", web::post().to(config_set_sample_rate))
+                .route("/config/outputs", web::post().to(config_set_outputs))
                 .route("/config/ir-file", web::post().to(config_set_ir_file))
                 .route("/config/organ", web::post().to(config_set_organ))
                 .route(

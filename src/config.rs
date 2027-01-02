@@ -10,14 +10,19 @@ use tokio::sync::broadcast;
 
 use crate::app::WsMessage;
 use crate::audio::{
-    get_audio_device_names, get_default_audio_device_name, get_supported_sample_rates,
-    is_same_device,
+    get_audio_device_names, get_default_audio_device_name, get_most_outputs,
+    get_supported_sample_rates, is_same_device,
 };
+use crate::audio_outputs::list_output_counts;
 use crate::gui_theme::WindowTheme;
 use crate::input::KeyboardLayout;
 use crate::midi_devices::{MIDI_SCAN_INTERVAL, list_midi_ports};
 use crate::recordings::RecordingFormat;
 use crate::voice::MAX_NEW_VOICES_PER_BLOCK;
+
+fn default_output_channels() -> u16 {
+    2
+}
 
 fn default_max_new_voices_per_block() -> usize {
     MAX_NEW_VOICES_PER_BLOCK
@@ -213,6 +218,9 @@ pub struct AppSettings {
     pub max_new_voices_per_block: usize,
     pub audio_device_name: Option<String>,
     pub sample_rate: u32,
+    /// How many outputs of the device are used, as stereo pairs.
+    #[serde(default = "default_output_channels")]
+    pub output_channels: u16,
     #[serde(default)]
     pub recording_format: RecordingFormat,
     pub keyboard_layout: KeyboardLayout,
@@ -337,6 +345,7 @@ impl Default for AppSettings {
             max_new_voices_per_block: default_max_new_voices_per_block(),
             audio_device_name: None,
             sample_rate: 48000,
+            output_channels: default_output_channels(),
             recording_format: RecordingFormat::default(),
             keyboard_layout: KeyboardLayout::Qwerty,
             midi_devices: Vec::new(),
@@ -370,6 +379,7 @@ pub struct RuntimeConfig {
     pub midi_file: Option<PathBuf>,
     pub audio_device_name: Option<String>,
     pub sample_rate: u32,
+    pub output_channels: u16,
     /// All known devices, connected or not. The enabled ones are used.
     pub midi_devices: Vec<MidiDeviceConfig>,
     pub lcd_displays: Vec<LcdDisplayConfig>,
@@ -551,6 +561,7 @@ pub struct ConfigState {
     pub available_audio_devices: Vec<String>,
     pub selected_audio_device_name: Option<String>,
     pub available_sample_rates: Vec<u32>,
+    pub available_output_counts: Vec<u16>,
     pub available_ir_files: Vec<(String, PathBuf)>,
 }
 
@@ -644,6 +655,7 @@ impl ConfigState {
             available_audio_devices: self.available_audio_devices.clone(),
             selected_audio_device_name: self.selected_audio_device_name.clone(),
             available_sample_rates: self.available_sample_rates.clone(),
+            available_output_counts: self.available_output_counts.clone(),
             available_ir_files: self.available_ir_files.clone(),
         }
     }
@@ -719,7 +731,7 @@ impl ConfigState {
 
         let available_ir_files = get_available_ir_files();
 
-        Ok(Self {
+        let mut state = Self {
             settings,
             midi_file: None,
             system_midi_ports,
@@ -727,8 +739,21 @@ impl ConfigState {
             available_audio_devices,
             selected_audio_device_name,
             available_sample_rates,
+            available_output_counts: Vec::new(),
             available_ir_files,
-        })
+        };
+        state.refresh_output_counts();
+        Ok(state)
+    }
+
+    /// Has to be called after every change of the audio device or the sample rate.
+    pub fn refresh_output_counts(&mut self) {
+        let device = self.selected_audio_device_name.clone();
+        let most = get_most_outputs(device, self.settings.sample_rate).unwrap_or_else(|e| {
+            log::warn!("Can't tell how many outputs the audio device has: {:#}", e);
+            default_output_channels()
+        });
+        self.available_output_counts = list_output_counts(most, self.settings.output_channels);
     }
 }
 

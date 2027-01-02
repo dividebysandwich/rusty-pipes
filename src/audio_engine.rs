@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
@@ -6,9 +6,11 @@ use crate::TuiMessage;
 use crate::app::{ActiveNote, AppMessage};
 use crate::audio_convolver::{LoadedReverb, StereoConvolver};
 use crate::audio_event::{
-    EngineClock, enforce_voice_limit, fade_tremmed_pipes, process_message, process_note_on,
+    EngineClock, enforce_voice_limit, fade_tremmed_pipes, list_held_in, process_message,
+    process_note_on,
 };
 use crate::audio_loader::LoaderPool;
+use crate::audio_outputs::OutputMixer;
 use crate::audio_pipes::HeldPipes;
 use crate::audio_recorder::AudioRecorder;
 use crate::midi_recorder::MidiRecorder;
@@ -20,8 +22,14 @@ use crate::wind::WindState;
 /// take off them.
 const MAX_TONE_DB: f32 = 24.0;
 
+/// How long a perspective fades out and in again when it moves to other outputs.
+const MOVE_FADE_SECS: f32 = 0.05;
+
+/// How hard a key counts as pressed whose perspective is turned up later.
+const JOIN_VELOCITY: u8 = 100;
+
 /// The sample-mixing engine. Owns all voices and renders one block of
-/// interleaved stereo audio per `process_block` call. It has no knowledge of
+/// interleaved audio, in stereo for each pair of outputs, per `process_block` call. It has no knowledge of
 /// the audio device, so it can be driven by the real-time thread or offline.
 pub struct AudioEngine {
     organ: Arc<Organ>,
@@ -43,8 +51,14 @@ pub struct AudioEngine {
 
     /// Rank links per stop index, resolved once so note-ons don't allocate.
     stop_links: Vec<Vec<StopRankLink>>,
-    /// Per-perspective and per-enclosure gains. `*_prev` is the value the
-    /// previous block ended on, so changes ramp over one block.
+    /// Keys and stops that are held while a perspective is turned up.
+    joining: BTreeSet<(u8, usize)>,
+    /// All keys that are held, with their stops, even if nothing of them sounds.
+    held_keys: BTreeSet<(u8, usize)>,
+    /// Mixes the perspectives for the outputs that play them.
+    outputs: OutputMixer,
+    /// How far each perspective is faded in. It is only silent for a moment, while it moves to
+    /// other outputs. `*_prev` is the value the previous block ended on, here and below.
     perspective_gain: Vec<f32>,
     perspective_gain_prev: Vec<f32>,
     enclosure_gain: Vec<f32>,
@@ -69,12 +83,14 @@ pub struct AudioEngine {
     voices: HashMap<u64, Voice>,
     voice_counter: u64,
 
-    mix_buffer: Vec<f32>,
+    stereo_buffer: Vec<f32>,
+    output_buffer: Vec<f32>,
     reverb_dry_l: Vec<f32>,
     reverb_dry_r: Vec<f32>,
     wet_buffer_l: Vec<f32>,
     wet_buffer_r: Vec<f32>,
-    convolver: StereoConvolver,
+    /// One for each pair of outputs, or none without reverb.
+    convolvers: Vec<StereoConvolver>,
     wet_dry_ratio: f32,
 
     voices_to_remove: Vec<u64>,
@@ -97,6 +113,7 @@ impl AudioEngine {
         organ: Arc<Organ>,
         sample_rate: u32,
         buffer_size_frames: usize,
+        pair_count: usize,
         system_gain: f32,
         polyphony: usize,
         max_new_voices_per_block: usize,
@@ -112,7 +129,7 @@ impl AudioEngine {
 
         let stop_links: Vec<Vec<StopRankLink>> =
             organ.stops.iter().map(|s| s.effective_links()).collect();
-        let perspective_count = organ.perspectives.len().max(1);
+        let perspective_count = organ.perspectives.len();
         let enclosure_count = organ.enclosures.len();
         let pitch_count = organ.voicing.pitches.len();
         let tone_count = organ.voicing.tones.len();
@@ -134,6 +151,14 @@ impl AudioEngine {
             loader_pool,
             finished_voice_tx,
             stop_links,
+            joining: BTreeSet::new(),
+            held_keys: BTreeSet::new(),
+            outputs: OutputMixer::new(
+                pair_count,
+                perspective_count,
+                buffer_size_frames,
+                sample_rate,
+            ),
             perspective_gain: vec![1.0; perspective_count],
             perspective_gain_prev: vec![1.0; perspective_count],
             enclosure_gain: vec![1.0; enclosure_count],
@@ -152,12 +177,13 @@ impl AudioEngine {
             held_pipes: HeldPipes::default(),
             voices: HashMap::with_capacity(128),
             voice_counter: 0,
-            mix_buffer: vec![0.0; buffer_size_frames * CHANNEL_COUNT],
+            stereo_buffer: vec![0.0; buffer_size_frames * CHANNEL_COUNT],
+            output_buffer: vec![0.0; buffer_size_frames * pair_count.max(1) * CHANNEL_COUNT],
             reverb_dry_l: vec![0.0; buffer_size_frames],
             reverb_dry_r: vec![0.0; buffer_size_frames],
             wet_buffer_l: vec![0.0; buffer_size_frames],
             wet_buffer_r: vec![0.0; buffer_size_frames],
-            convolver: StereoConvolver::new(buffer_size_frames),
+            convolvers: Vec::new(),
             wet_dry_ratio: 0.0,
             voices_to_remove: Vec::with_capacity(32),
             pending_note_queue: VecDeque::with_capacity(64),
@@ -192,16 +218,28 @@ impl AudioEngine {
     /// started (throttled) by the next `process_block` calls.
     pub fn handle_message(&mut self, msg: AppMessage) {
         let clock = self.clock();
+        match &msg {
+            AppMessage::NoteOff(note, stop) => {
+                self.held_keys.remove(&(*note, *stop));
+            }
+            AppMessage::AllNotesOff => self.held_keys.clear(),
+            _ => {}
+        }
         match msg {
             AppMessage::NoteOn(..) => self.pending_note_queue.push_back(msg),
-            AppMessage::SetPerspectiveLevel(index, level) => {
-                if let Some(g) = self.perspective_gain.get_mut(index) {
-                    *g = level.clamp(0.0, 4.0);
-                }
-            }
+            AppMessage::SetPerspectivePair(index, pair) => self.outputs.set_pair(index, pair),
+            AppMessage::TestOutputPair(pair) => self.outputs.start_test_tone(pair),
             AppMessage::SetEnclosureLevel(index, level) => {
                 if let Some(g) = self.enclosure_gain.get_mut(index) {
-                    *g = level.clamp(0.0, 1.0);
+                    let was_shut = std::mem::replace(g, level.clamp(0.0, 1.0)) == 0.0;
+                    if was_shut && *g > 0.0 {
+                        self.joining.extend(list_held_in(
+                            index,
+                            &self.held_keys,
+                            &self.organ,
+                            &self.stop_links,
+                        ));
+                    }
                 }
             }
             AppMessage::SetEnclosurePosition(index, position) => {
@@ -253,6 +291,7 @@ impl AudioEngine {
                 &mut self.ir_request,
                 self.sample_rate,
                 self.buffer_size_frames,
+                self.outputs.pair_count(),
                 &mut self.active_notes,
                 &mut self.held_pipes,
                 &self.organ,
@@ -284,15 +323,32 @@ impl AudioEngine {
             loader_pool,
             pending_note_queue,
             delays_pipes,
+            enclosure_gain,
+            joining,
+            held_keys,
             ..
         } = self;
 
         // Throttle Note Ons
         let mut new_voice_count = 0;
         while new_voice_count < max_new_voices_per_block {
-            if let Some(msg) = pending_note_queue.pop_front() {
+            let new_note = pending_note_queue.pop_front().map(|msg| (msg, false));
+            let next = new_note.or_else(|| {
+                let (note, stop) = joining.pop_first()?;
+                Some((AppMessage::NoteOn(note, JOIN_VELOCITY, stop), true))
+            });
+            if let Some((msg, is_joining)) = next {
+                if let AppMessage::NoteOn(note, _, stop) = &msg {
+                    let key = (*note, *stop);
+                    if !is_joining {
+                        held_keys.insert(key);
+                    } else if !held_keys.contains(&key) {
+                        continue;
+                    }
+                }
                 process_note_on(
                     msg,
+                    is_joining,
                     clock,
                     active_notes,
                     held_pipes,
@@ -302,6 +358,7 @@ impl AudioEngine {
                     stop_links,
                     active_tremulants_ids,
                     *delays_pipes,
+                    enclosure_gain,
                     sample_rate,
                     loader_pool,
                 );
@@ -330,16 +387,18 @@ impl AudioEngine {
     /// background thread and picks it up a few blocks later).
     #[cfg(test)]
     pub fn load_ir_blocking(&mut self, path: &std::path::Path) {
-        self.convolver =
-            StereoConvolver::from_file(path, self.sample_rate, self.buffer_size_frames).unwrap();
+        let pair_count = self.outputs.pair_count();
+        self.convolvers =
+            StereoConvolver::from_file(path, self.sample_rate, self.buffer_size_frames, pair_count)
+                .unwrap();
     }
 
     #[cfg(test)]
     pub fn has_reverb(&self) -> bool {
-        self.convolver.is_loaded
+        !self.convolvers.is_empty()
     }
 
-    /// Renders one block and returns it as interleaved stereo.
+    /// Renders one block and returns it for all outputs, interleaved.
     pub fn process_block(&mut self) -> &[f32] {
         let sample_rate = self.sample_rate;
         let buffer_size_frames = self.buffer_size_frames;
@@ -352,9 +411,11 @@ impl AudioEngine {
             ir_loader_rx,
             ir_request,
             tui_tx,
-            convolver,
+            convolvers,
             wet_dry_ratio,
-            mix_buffer,
+            outputs,
+            stereo_buffer,
+            output_buffer,
             reverb_dry_l,
             reverb_dry_r,
             wet_buffer_l,
@@ -385,13 +446,22 @@ impl AudioEngine {
         if let Ok((request, loaded)) = ir_loader_rx.try_recv()
             && request == *ir_request
         {
-            *convolver = loaded.unwrap_or_else(|(path, reason)| {
+            *convolvers = loaded.unwrap_or_else(|(path, reason)| {
                 let _ = tui_tx.send(TuiMessage::ReverbFailed(path, reason));
-                StereoConvolver::new(buffer_size_frames)
+                Vec::new()
             });
         }
 
-        mix_buffer.fill(0.0);
+        outputs.clear();
+        let fade_step = buffer_size_frames as f32 / sample_rate as f32 / MOVE_FADE_SECS;
+        for (index, gain) in perspective_gain.iter_mut().enumerate() {
+            let target = if outputs.is_settled(index, *gain) {
+                1.0
+            } else {
+                0.0
+            };
+            *gain += (target - *gain).clamp(-fade_step, fade_step);
+        }
         enforce_voice_limit(voices, sample_rate, polyphony);
 
         // Update Tremulants
@@ -614,15 +684,11 @@ impl AudioEngine {
             }
             voice.fade_level = env_end;
 
-            // Perspective mix level and swell-box position, ramped like the
-            // tremulant so that changes never click.
-            let (mut dyn_start, mut dyn_end) = (
-                perspective_gain_prev
-                    .get(voice.perspective)
-                    .copied()
-                    .unwrap_or(1.0),
-                perspective_gain.get(voice.perspective).copied().unwrap_or(1.0),
-            );
+            // Swell-box position and the fade of the perspective, ramped like
+            // the tremulant so that changes never click.
+            let fade_in = |gains: &[f32]| voice.perspective.map_or(1.0, |p| gains[p]);
+            let mut dyn_start = fade_in(perspective_gain_prev);
+            let mut dyn_end = fade_in(perspective_gain);
             for &e in voice.enclosures.iter() {
                 dyn_start *= enclosure_gain_prev.get(e).copied().unwrap_or(1.0);
                 dyn_end *= enclosure_gain.get(e).copied().unwrap_or(1.0);
@@ -654,6 +720,7 @@ impl AudioEngine {
                 / buffer_size_frames as f32;
             let mut current_gain_scalar = trem_start_am * env_start * dyn_start * voice.gain;
 
+            let mix_buffer = outputs.buffer_of(voice.perspective);
             let mix_chunks = mix_buffer.chunks_exact_mut(CHANNEL_COUNT);
             let is_fast_path = (avg_pitch - 1.0).abs() < 0.00001;
 
@@ -768,34 +835,35 @@ impl AudioEngine {
 
         // Apply Reverb & Global Gain
         let wet_dry_ratio = *wet_dry_ratio;
-        let apply_reverb = wet_dry_ratio > 0.0 && convolver.is_loaded;
-        if apply_reverb {
-            for i in 0..buffer_size_frames {
-                reverb_dry_l[i] = mix_buffer[i * 2];
-                reverb_dry_r[i] = mix_buffer[i * 2 + 1];
-            }
-            convolver.process(
-                reverb_dry_l,
-                reverb_dry_r,
-                wet_buffer_l,
-                wet_buffer_r,
-            );
+        if wet_dry_ratio > 0.0 && !convolvers.is_empty() {
             let dl = (1.0 - wet_dry_ratio) * system_gain;
             let wl = wet_dry_ratio * system_gain;
-            for i in 0..buffer_size_frames {
-                mix_buffer[i * 2] = (mix_buffer[i * 2] * dl) + (wet_buffer_l[i] * wl);
-                mix_buffer[i * 2 + 1] = (mix_buffer[i * 2 + 1] * dl) + (wet_buffer_r[i] * wl);
+            for (mix_buffer, convolver) in outputs.buffers().zip(convolvers) {
+                for i in 0..buffer_size_frames {
+                    reverb_dry_l[i] = mix_buffer[i * 2];
+                    reverb_dry_r[i] = mix_buffer[i * 2 + 1];
+                }
+                convolver.process(reverb_dry_l, reverb_dry_r, wet_buffer_l, wet_buffer_r);
+                for i in 0..buffer_size_frames {
+                    mix_buffer[i * 2] = (mix_buffer[i * 2] * dl) + (wet_buffer_l[i] * wl);
+                    mix_buffer[i * 2 + 1] = (mix_buffer[i * 2 + 1] * dl) + (wet_buffer_r[i] * wl);
+                }
             }
         } else {
-            for s in mix_buffer.iter_mut() {
+            for s in outputs.buffers().flatten() {
                 *s *= system_gain;
             }
         }
 
         // Recording & Monitoring
-        audio_recorder.take_if(|recorder| !recorder.push(mix_buffer));
+        if audio_recorder.is_some() {
+            outputs.write_stereo(stereo_buffer);
+        }
+        audio_recorder.take_if(|recorder| !recorder.push(stereo_buffer));
+        outputs.add_test_tone();
+        outputs.interleave(output_buffer);
 
         self.frames_rendered += buffer_size_frames as u64;
-        &self.mix_buffer
+        &self.output_buffer
     }
 }

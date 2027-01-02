@@ -361,14 +361,18 @@ pub struct VoicedLevel {
     pub enclosure: usize,
 }
 
-/// A recording position (e.g. close, front, rear) that a sample set offers
-/// as separate ranks.
+/// The place that some ranks were recorded from, e.g. close to the pipes or in the back of the
+/// church. A stop sounds from all of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Perspective {
+    /// ID of the slider for the volume of these ranks.
+    pub id: String,
     pub name: String,
     /// False when the user has not enabled this perspective: its samples
     /// are not loaded and it cannot sound until the organ is reloaded.
     pub loaded: bool,
+    /// Index into `Organ::enclosures` of the slider.
+    pub enclosure: Option<usize>,
 }
 
 impl Manual {
@@ -422,31 +426,25 @@ pub struct Combination {
 /// Which perspectives to load.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum PerspectiveSelection {
-    /// Only the primary perspective (the pre-2.0 behaviour).
     #[default]
-    Primary,
-    /// The named perspectives; unknown names are ignored, and if none
-    /// match the primary perspective is used.
-    Named(Vec<String>),
+    All,
+    /// All but these, by their IDs.
+    Without(Vec<String>),
 }
 
 impl PerspectiveSelection {
-    /// Resolves the selection against the perspectives an organ offers,
-    /// returning one flag per perspective. `primary` is always a valid index
-    /// unless `names` is empty.
-    pub fn resolve(&self, names: &[String], primary: usize) -> Vec<bool> {
-        let mut enabled = vec![false; names.len()];
-        if let PerspectiveSelection::Named(wanted) = self {
-            for (i, name) in names.iter().enumerate() {
-                enabled[i] = wanted.iter().any(|w| w.eq_ignore_ascii_case(name));
-            }
+    /// One flag for each ID. Without any of them the organ would be silent, so then it is all.
+    pub fn resolve(&self, ids: &[&str]) -> Vec<bool> {
+        let is_wanted = |id: &&str| match self {
+            Self::All => true,
+            Self::Without(others) => !others.iter().any(|other| other == id),
+        };
+        let wanted: Vec<bool> = ids.iter().map(is_wanted).collect();
+        if wanted.contains(&true) {
+            wanted
+        } else {
+            vec![true; ids.len()]
         }
-        if !enabled.iter().any(|e| *e) {
-            if let Some(slot) = enabled.get_mut(primary) {
-                *slot = true;
-            }
-        }
-        enabled
     }
 }
 
@@ -465,8 +463,8 @@ pub struct Rank {
     /// Keyed by MIDI note number (e.g., 36)
     pub pipes: HashMap<u8, Pipe>,
     pub is_percussive: bool,
-    /// Index into `Organ::perspectives` (0 when the organ has only one).
-    pub perspective: usize,
+    /// Index into `Organ::perspectives`, unless the organ has only one.
+    pub perspective: Option<usize>,
     /// Indices into `Organ::enclosures` of the swell boxes this rank sits in.
     /// Each of them makes it softer.
     pub enclosures: Arc<[usize]>,
@@ -917,7 +915,6 @@ impl Organ {
                 original_tuning,
                 target_sample_rate,
                 &loader_tx,
-                perspectives,
             )?
         } else if extension == "orgue" {
             organ_grandorgue::load_grandorgue_zip(
@@ -926,7 +923,6 @@ impl Organ {
                 original_tuning,
                 target_sample_rate,
                 &loader_tx,
-                perspectives,
             )?
         } else if extension == "Organ_Hauptwerk_xml" || extension == "xml" {
             organ_hauptwerk::load_hauptwerk(
@@ -1602,7 +1598,6 @@ mod real_parse_tests {
                     true,
                     48000,
                     &None,
-                    &PerspectiveSelection::Primary,
                 )
             } else {
                 crate::organ_hauptwerk::load_hauptwerk(
@@ -1612,7 +1607,7 @@ mod real_parse_tests {
                     true,
                     48000,
                     &None,
-                    &PerspectiveSelection::Primary,
+                    &PerspectiveSelection::All,
                 )
             }
             .unwrap();
@@ -1686,156 +1681,52 @@ mod real_parse_tests {
     }
 }
 
-/// Result of sorting an organ's ranks into perspectives.
-#[derive(Debug, Default)]
-pub struct PerspectivePlan {
-    pub perspectives: Vec<Perspective>,
-    /// Perspective index per rank id. Ranks that carry no perspective tag
-    /// belong to every perspective and are mapped to the primary one.
-    pub rank_perspective: HashMap<String, usize>,
-    /// Rank ids recorded with the tremulant running ("tremmed" ranks).
-    pub tremmed_ranks: HashSet<String>,
+/// Whether a rank was recorded while the tremulant was running.
+pub fn is_tremmed(rank_name: &str) -> bool {
+    let name = rank_name.to_lowercase();
+    name.contains("tremmed") || name.contains("tremulated")
 }
 
-impl PerspectivePlan {
-    /// True when the rank's samples should be loaded.
-    pub fn is_loaded(&self, rank_id: &str) -> bool {
-        match self.rank_perspective.get(rank_id) {
-            Some(&p) => self.perspectives.get(p).is_none_or(|p| p.loaded),
-            None => true,
+/// A rank name without the number in front of it, like "012.".
+fn strip_rank_number(rank_name: &str) -> &str {
+    let name = rank_name.trim();
+    match name.split_once('.') {
+        Some((number, rest)) if number.len() <= 4 && number.chars().all(|c| c.is_ascii_digit()) => {
+            rest.trim()
         }
-    }
-
-    pub fn perspective_of(&self, rank_id: &str) -> usize {
-        self.rank_perspective.get(rank_id).copied().unwrap_or(0)
+        _ => name,
     }
 }
 
-/// Words that sample-set authors use to label recording positions.
-const PERSPECTIVE_WORDS: &[&str] = &[
-    "front", "rear", "close", "direct", "diffuse", "surround", "distant", "far", "near", "wet",
-    "dry", "main", "ambient",
-];
-
-/// Extracts (perspective tag, is recorded-tremulant rank) from a rank name
-/// such as "012. SW Oboe 8' (rear, tremmed)" or "Principal 8 Rear".
-pub fn perspective_tag(rank_name: &str) -> (Option<String>, bool) {
-    let lower = rank_name.to_lowercase();
-    let tremmed = lower.contains("tremmed") || lower.contains("tremulated");
-    // Prefer an explicit "(tag, ...)" suffix.
-    if let (Some(open), Some(close)) = (lower.rfind('('), lower.rfind(')')) {
-        if open < close {
-            for part in lower[open + 1..close].split(',') {
-                let part = part.trim();
-                if PERSPECTIVE_WORDS.contains(&part) {
-                    return (Some(part.to_string()), tremmed);
-                }
-            }
-        }
-    }
-    for word in lower.split(|c: char| !c.is_alphanumeric()) {
-        if PERSPECTIVE_WORDS.contains(&word) {
-            return (Some(word.to_string()), tremmed);
-        }
-    }
-    (None, tremmed)
+fn normalize_rank_name(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
-/// A rank name with its numbering, perspective tag and tremulant marker
-/// removed, for matching the same stop across perspectives.
+/// A rank name that only differs for other pipes or other recordings of them.
+pub fn rank_full_name(rank_name: &str) -> String {
+    normalize_rank_name(strip_rank_number(rank_name))
+}
+
+/// A rank name without its number and what follows in brackets, like the place of the recording,
+/// for finding other recordings of the same pipes.
 pub fn rank_base_name(rank_name: &str) -> String {
-    let mut name = rank_name.trim();
-    // Leading "012." style numbering.
-    if let Some(dot) = name.find('.') {
-        if dot <= 4 && name[..dot].chars().all(|c| c.is_ascii_digit()) {
-            name = name[dot + 1..].trim();
-        }
-    }
-    let mut out = name.to_string();
-    if let (Some(open), Some(close)) = (out.rfind('('), out.rfind(')')) {
-        if open < close && close == out.trim_end().len() - 1 {
-            out.truncate(open);
-        }
-    }
-    out.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
-fn perspective_priority(tag: &str) -> i32 {
-    match tag {
-        "front" | "direct" | "main" | "dry" => 100,
-        "rear" | "diffuse" | "surround" | "wet" | "distant" | "far" | "ambient" => -100,
-        _ => 0,
-    }
-}
-
-/// Groups ranks into perspectives by their names and applies the user's
-/// selection. Organs whose ranks carry fewer than two distinct tags get an
-/// empty plan (a single implicit perspective).
-pub fn plan_perspectives<'a>(
-    ranks: impl Iterator<Item = (&'a str, &'a str)>,
-    selection: &PerspectiveSelection,
-) -> PerspectivePlan {
-    plan_perspectives_preferring(ranks, selection, None)
-}
-
-/// Like [`plan_perspectives`], but `preferred_primary` (a perspective tag)
-/// becomes the primary perspective when the organ has it. Loaders use this
-/// to keep the perspective an organ has always been played with.
-pub fn plan_perspectives_preferring<'a>(
-    ranks: impl Iterator<Item = (&'a str, &'a str)>,
-    selection: &PerspectiveSelection,
-    preferred_primary: Option<&str>,
-) -> PerspectivePlan {
-    let mut tags: Vec<String> = Vec::new();
-    let mut tagged: Vec<(String, Option<String>)> = Vec::new();
-    let mut tremmed_ranks = HashSet::new();
-    for (id, name) in ranks {
-        let (tag, tremmed) = perspective_tag(name);
-        if tremmed {
-            tremmed_ranks.insert(id.to_string());
-        }
-        if let Some(t) = &tag {
-            if !tags.contains(t) {
-                tags.push(t.clone());
-            }
-        }
-        tagged.push((id.to_string(), tag));
-    }
-    if tags.len() < 2 {
-        return PerspectivePlan {
-            tremmed_ranks,
-            ..Default::default()
-        };
-    }
-    // Primary first, then by name for a stable order.
-    let priority = |tag: &str| {
-        if preferred_primary == Some(tag) {
-            i32::MAX
-        } else {
-            perspective_priority(tag)
-        }
+    let name = strip_rank_number(rank_name);
+    let base = match (name.rfind('('), name.rfind(')')) {
+        (Some(open), Some(close)) if open < close && close == name.len() - 1 => &name[..open],
+        _ => name,
     };
-    tags.sort_by(|a, b| priority(b).cmp(&priority(a)).then(a.cmp(b)));
-    let enabled = selection.resolve(&tags, 0);
-    let mut rank_perspective = HashMap::new();
-    for (id, tag) in tagged {
-        if let Some(tag) = tag {
-            let index = tags.iter().position(|t| *t == tag).unwrap_or(0);
-            rank_perspective.insert(id, index);
-        }
-    }
-    PerspectivePlan {
-        perspectives: tags
-            .into_iter()
-            .zip(enabled)
-            .map(|(name, loaded)| Perspective { name, loaded })
-            .collect(),
-        rank_perspective,
-        tremmed_ranks,
-    }
+    normalize_rank_name(base)
+}
+
+/// The words of a rank name apart from those that say that it has a tremulant.
+pub fn rank_words_without_tremulant(rank_name: &str) -> Vec<String> {
+    let name = rank_full_name(rank_name);
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    words
+        .filter(|word| !word.is_empty() && !is_tremmed(word))
+        .map(str::to_string)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1949,69 +1840,28 @@ mod console_model_tests {
     }
 
     #[test]
-    fn perspective_tags_and_base_names() {
-        assert_eq!(
-            perspective_tag("001. P  Principal 16' (close)"),
-            (Some("close".into()), false)
+    fn rank_names_tell_other_recordings() {
+        let (normal, tremmed) = (
+            "083. PO Scharff 5f. (rear)",
+            "275. PO  Scharff 5f. (rear, tremmed)",
         );
-        assert_eq!(
-            perspective_tag("275. PO  Scharff 5f. (rear, tremmed)"),
-            (Some("rear".into()), true)
-        );
-        assert_eq!(perspective_tag("Principal 8 Front"), (Some("front".into()), false));
-        assert_eq!(perspective_tag("01.  P  Principalbass 16'"), (None, false));
-        assert_eq!(
-            rank_base_name("275. PO  Scharff 5f. (rear, tremmed)"),
-            rank_base_name("083. PO Scharff 5f. (close)")
-        );
+        assert!(is_tremmed(tremmed) && !is_tremmed(normal));
+        assert_eq!(rank_base_name(tremmed), rank_base_name(normal));
         assert_eq!(rank_base_name("01.  P  Principalbass 16'"), "p principalbass 16'");
+        assert_eq!(rank_full_name(normal), "po scharff 5f. (rear)");
+        let words = rank_words_without_tremulant;
+        assert_eq!(words(tremmed), words(normal));
+        assert_ne!(words(tremmed), words("083. PO Scharff 5f. (close)"));
     }
 
     #[test]
-    fn perspective_planning() {
-        let ranks = [
-            ("1", "Principal (close)"),
-            ("2", "Principal (front)"),
-            ("3", "Principal (rear)"),
-            ("4", "Oboe (rear, tremmed)"),
-            ("5", "Blower noise"),
-        ];
-        let plan = plan_perspectives(ranks.iter().copied(), &PerspectiveSelection::Primary);
-        let names: Vec<&str> = plan.perspectives.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["front", "close", "rear"]);
-        let loaded: Vec<bool> = plan.perspectives.iter().map(|p| p.loaded).collect();
-        assert_eq!(loaded, [true, false, false]);
-        assert!(plan.is_loaded("2"));
-        assert!(!plan.is_loaded("1"));
-        assert!(plan.is_loaded("5"), "untagged ranks always load");
-        assert!(plan.tremmed_ranks.contains("4"));
-
-        let sel = PerspectiveSelection::Named(vec!["Rear".into(), "close".into()]);
-        let plan = plan_perspectives(ranks.iter().copied(), &sel);
-        let loaded: Vec<bool> = plan.perspectives.iter().map(|p| p.loaded).collect();
-        assert_eq!(loaded, [false, true, true]);
-
-        // A selection that matches nothing falls back to the primary.
-        let sel = PerspectiveSelection::Named(vec!["nowhere".into()]);
-        let plan = plan_perspectives(ranks.iter().copied(), &sel);
-        assert!(plan.perspectives[0].loaded);
-
-        // A loader can name the perspective that must stay the default.
-        let plan = plan_perspectives_preferring(
-            ranks.iter().copied(),
-            &PerspectiveSelection::Primary,
-            Some("close"),
-        );
-        let names: Vec<&str> = plan.perspectives.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["close", "front", "rear"]);
-        assert!(plan.is_loaded("1") && !plan.is_loaded("2"));
-
-        // One tag only: no perspectives at all.
-        let plan = plan_perspectives(
-            [("1", "A (front)"), ("2", "B")].into_iter(),
-            &PerspectiveSelection::Primary,
-        );
-        assert!(plan.perspectives.is_empty());
-        assert!(plan.is_loaded("1"));
+    fn an_organ_always_has_a_perspective() {
+        let without = |ids: &[&str]| {
+            let ids = ids.iter().map(|id| id.to_string()).collect();
+            PerspectiveSelection::Without(ids).resolve(&["1", "2"])
+        };
+        assert_eq!(PerspectiveSelection::All.resolve(&["1", "2"]), [true, true]);
+        assert_eq!(without(&["2", "3"]), [true, false]);
+        assert_eq!(without(&["1", "2"]), [true, true]);
     }
 }

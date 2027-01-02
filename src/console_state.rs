@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
+use crate::audio_outputs::{default_pair, pair_name};
 use crate::midi_control::ConsoleTargetKind;
 use crate::midi_keyboards::{AssignedInputs, KeyboardInput, MidiSource, PedalInput};
 use crate::console_layout::ConsoleLayout;
@@ -63,7 +64,11 @@ pub enum ConsoleAction {
     /// Switches all stops, couplers and tremulants off.
     Cancel,
     SetEnclosure { index: usize, position: f32 },
-    SetPerspectiveLevel { index: usize, level: f32 },
+    /// Plays a perspective on another pair of outputs, by the index of the pair.
+    SetPerspectivePair {
+        index: usize,
+        pair: usize,
+    },
     /// Takes effect the next time the organ is loaded.
     SetPerspectiveEnabled { index: usize, on: bool },
     /// `channel` is 0-15, or absent for "not assigned".
@@ -147,9 +152,10 @@ pub struct ConsoleSettings {
     pub keyboards: HashMap<String, KeyboardInput>,
     /// Enclosure id -> the real pedal that moves it.
     pub pedals: HashMap<String, PedalInput>,
-    /// Names of the perspectives to load; empty means the default one.
-    pub perspectives_enabled: Vec<String>,
-    pub perspective_levels: HashMap<String, f32>,
+    /// IDs of the perspectives that aren't loaded.
+    pub perspectives_left_out: Vec<String>,
+    /// Perspective id -> index of the pair of outputs that the player has chosen.
+    pub perspective_pairs: BTreeMap<String, usize>,
     pub engaged_stops: Vec<String>,
     pub engaged_couplers: Vec<String>,
     /// Switch id -> on. Missing if the organ has none or the file is from an older
@@ -186,8 +192,8 @@ impl Default for ConsoleSettings {
             manual_channels: HashMap::new(),
             keyboards: HashMap::new(),
             pedals: HashMap::new(),
-            perspectives_enabled: Vec::new(),
-            perspective_levels: HashMap::new(),
+            perspectives_left_out: Vec::new(),
+            perspective_pairs: BTreeMap::new(),
             engaged_stops: Vec::new(),
             engaged_couplers: Vec::new(),
             switches: None,
@@ -249,11 +255,7 @@ impl ConsoleSettings {
 
     /// The perspectives to load for this organ.
     pub fn perspective_selection(&self) -> PerspectiveSelection {
-        if self.perspectives_enabled.is_empty() {
-            PerspectiveSelection::Primary
-        } else {
-            PerspectiveSelection::Named(self.perspectives_enabled.clone())
-        }
+        PerspectiveSelection::Without(self.perspectives_left_out.clone())
     }
 }
 
@@ -288,7 +290,10 @@ pub struct ConsoleState {
     columns: Vec<Option<u16>>,
     /// The real pedals assigned to the enclosures.
     pub pedals: Vec<Option<PedalInput>>,
-    pub perspective_levels: Vec<f32>,
+    /// The pairs of outputs that the player has chosen for the perspectives.
+    perspective_pairs: Vec<Option<usize>>,
+    /// How many pairs of outputs there are.
+    pub output_pair_count: usize,
     /// Perspectives wanted at the next load (may differ from what is loaded).
     pub perspectives_enabled: Vec<bool>,
     /// MIDI channel per manual.
@@ -351,7 +356,8 @@ impl ConsoleState {
             boxes: list_boxes(organ),
             columns: list_stop_columns(organ),
             pedals: vec![None; organ.enclosures.len()],
-            perspective_levels: vec![1.0; organ.perspectives.len()],
+            perspective_pairs: vec![None; organ.perspectives.len()],
+            output_pair_count: 1,
             perspectives_enabled: organ.perspectives.iter().map(|p| p.loaded).collect(),
             manual_channels: vec![None; organ.manuals.len()],
             held: vec![BTreeMap::new(); organ.manuals.len()],
@@ -458,15 +464,10 @@ impl ConsoleState {
         state.follow_controls(organ);
         state.follow_switches(organ);
         for (i, perspective) in organ.perspectives.iter().enumerate() {
-            if let Some(level) = settings.perspective_levels.get(&perspective.name) {
-                state.perspective_levels[i] = level.clamp(0.0, 2.0);
-            }
+            state.perspective_pairs[i] = settings.perspective_pairs.get(&perspective.id).copied();
         }
-        if !settings.perspectives_enabled.is_empty() {
-            let selection = settings.perspective_selection();
-            let names: Vec<String> = organ.perspectives.iter().map(|p| p.name.clone()).collect();
-            state.perspectives_enabled = selection.resolve(&names, 0);
-        }
+        let ids: Vec<&str> = organ.perspectives.iter().map(|p| p.id.as_str()).collect();
+        state.perspectives_enabled = settings.perspective_selection().resolve(&ids);
         state.midi_files = settings.midi_files.clone();
         state.layout = settings.layout.clone();
         for (id, saved) in &settings.captured {
@@ -651,18 +652,18 @@ impl ConsoleState {
             .filter(|(e, _)| !organ.is_crescendo(e))
             .map(|(e, p)| (e.id.clone(), *p))
             .collect();
-        settings.perspective_levels = organ
+        settings.perspective_pairs = organ
             .perspectives
             .iter()
-            .zip(&self.perspective_levels)
-            .map(|(p, l)| (p.name.clone(), *l))
+            .zip(&self.perspective_pairs)
+            .filter_map(|(p, pair)| Some((p.id.clone(), (*pair)?)))
             .collect();
-        settings.perspectives_enabled = organ
+        settings.perspectives_left_out = organ
             .perspectives
             .iter()
             .zip(&self.perspectives_enabled)
-            .filter(|(_, on)| **on)
-            .map(|(p, _)| p.name.clone())
+            .filter(|(_, on)| !**on)
+            .map(|(p, _)| p.id.clone())
             .collect();
         settings.captured = self
             .captured
@@ -1288,6 +1289,27 @@ impl ConsoleState {
         min + (1.0 - min) * position.clamp(0.0, 1.0)
     }
 
+    /// The pair of outputs that plays a perspective. A choice stays saved while the sound card
+    /// has fewer outputs.
+    pub fn perspective_pair(&self, index: usize) -> usize {
+        let chosen = self.perspective_pairs.get(index).copied().flatten();
+        chosen
+            .filter(|pair| *pair < self.output_pair_count)
+            .unwrap_or_else(|| default_pair(index, self.output_pair_count))
+    }
+
+    /// Returns whether there is such a perspective and pair.
+    pub fn set_perspective_pair(&mut self, index: usize, pair: usize) -> bool {
+        let Some(chosen) = self.perspective_pairs.get_mut(index) else {
+            return false;
+        };
+        if pair >= self.output_pair_count {
+            return false;
+        }
+        *chosen = Some(pair);
+        true
+    }
+
     /// True when the perspectives wanted differ from the ones loaded.
     pub fn needs_reload(&self, organ: &Organ) -> bool {
         organ
@@ -1782,7 +1804,10 @@ pub struct StepsView {
 pub struct PerspectiveView {
     pub index: usize,
     pub name: String,
-    pub level: f32,
+    /// The one of the `enclosures` that sets its volume, by its `index`.
+    pub enclosure: Option<usize>,
+    /// The one of the `output_pairs` that plays it.
+    pub pair: usize,
     /// Its samples are in memory.
     pub loaded: bool,
     /// Wanted at the next load.
@@ -1803,6 +1828,8 @@ pub struct ConsoleView {
     pub generals: Vec<ItemView>,
     pub enclosures: Vec<EnclosureView>,
     pub perspectives: Vec<PerspectiveView>,
+    /// Names of the pairs of outputs, such as "1+2".
+    pub output_pairs: Vec<String>,
     /// Indices of all switches that are on.
     pub engaged_switches: Vec<usize>,
     /// Switches apart from the knobs of stops, couplers and tremulants.
@@ -1977,11 +2004,13 @@ impl ConsoleState {
                 .map(|(index, p)| PerspectiveView {
                     index,
                     name: p.name.clone(),
-                    level: self.perspective_levels.get(index).copied().unwrap_or(1.0),
+                    enclosure: p.enclosure,
+                    pair: self.perspective_pair(index),
                     loaded: p.loaded,
                     enabled: self.perspectives_enabled.get(index).copied().unwrap_or(p.loaded),
                 })
                 .collect(),
+            output_pairs: (0..self.output_pair_count).map(pair_name).collect(),
             capture_armed: self.capture_armed,
             needs_reload: self.needs_reload(organ),
             learning: None,
@@ -1999,7 +2028,7 @@ pub mod tests {
         let dir = crate::test_support::TempDir::new("console-settings");
         let paths = ["a", "b"].map(|id| dir.path().join(format!("{id}.console.json")));
         let with_level = |level: usize| ConsoleSettings {
-            perspectives_enabled: vec![level.to_string()],
+            perspectives_left_out: vec![level.to_string()],
             ..Default::default()
         };
         for level in 0..=300 {
@@ -2009,8 +2038,8 @@ pub mod tests {
         }
         for path in &paths {
             let is_saved = || {
-                ConsoleSettings::load(path).perspectives_enabled
-                    == with_level(300).perspectives_enabled
+                ConsoleSettings::load(path).perspectives_left_out
+                    == with_level(300).perspectives_left_out
             };
             let saved = (0..500).any(|_| {
                 thread::sleep(std::time::Duration::from_millis(10));
@@ -2093,12 +2122,16 @@ pub mod tests {
             }],
             perspectives: vec![
                 Perspective {
+                    id: "10".into(),
                     name: "front".into(),
                     loaded: true,
+                    enclosure: None,
                 },
                 Perspective {
+                    id: "11".into(),
                     name: "rear".into(),
-                    loaded: false,
+                    loaded: true,
+                    enclosure: None,
                 },
             ],
             combinations: vec![
@@ -2530,16 +2563,39 @@ pub mod tests {
         assert!((s.enclosure_gain(&organ, 0) - 0.6).abs() < 1e-6);
 
         assert!(!s.needs_reload(&organ));
-        s.perspectives_enabled[1] = true;
+        s.perspectives_enabled[1] = false;
         assert!(s.needs_reload(&organ));
 
         let mut settings = ConsoleSettings::default();
         s.store(&organ, &mut settings);
-        assert_eq!(settings.perspectives_enabled, ["front", "rear"]);
+        assert_eq!(settings.perspectives_left_out, ["11"]);
+        let without = PerspectiveSelection::Without(vec!["11".into()]);
+        assert_eq!(settings.perspective_selection(), without);
+    }
+
+    #[test]
+    fn perspectives_have_their_own_outputs() {
+        let organ = test_organ();
+        let mut s = state(&organ);
+        let pairs = |s: &ConsoleState| [0, 1].map(|index| s.perspective_pair(index));
+        assert_eq!(pairs(&s), [0, 0]);
+        s.output_pair_count = 3;
+        assert_eq!(pairs(&s), [0, 1]);
+        assert!(s.set_perspective_pair(1, 2));
+        assert!(!s.set_perspective_pair(1, 3) && !s.set_perspective_pair(2, 0));
+        assert_eq!(pairs(&s), [0, 2]);
         assert_eq!(
-            settings.perspective_selection(),
-            PerspectiveSelection::Named(vec!["front".into(), "rear".into()])
+            s.view(&organ, &BTreeSet::new()).output_pairs,
+            ["1+2", "3+4", "5+6"]
         );
+
+        // Another sound card for a while
+        let mut settings = ConsoleSettings::default();
+        s.store(&organ, &mut settings);
+        let mut later = ConsoleState::new(&organ, &settings);
+        assert_eq!(pairs(&later), [0, 0]);
+        later.output_pair_count = 3;
+        assert_eq!(pairs(&later), [0, 2]);
     }
 
     #[test]

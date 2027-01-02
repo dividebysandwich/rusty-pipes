@@ -715,13 +715,13 @@ mod real_render_tests {
         };
         for path in list.split(':') {
             let p = Path::new(path);
-            let selection = PerspectiveSelection::Primary;
+            let selection = PerspectiveSelection::All;
             let organ = match p.extension().and_then(|s| s.to_str()) {
                 Some("organ") => crate::organ_grandorgue::load_grandorgue_dir(
-                    p, false, true, 48000, &None, &selection,
+                    p, false, true, 48000, &None,
                 ),
                 Some("orgue") => crate::organ_grandorgue::load_grandorgue_zip(
-                    p, false, true, 48000, &None, &selection,
+                    p, false, true, 48000, &None,
                 ),
                 _ => crate::organ_hauptwerk::load_hauptwerk(
                     p, false, false, true, 48000, &None, &selection,
