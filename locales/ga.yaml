@@ -506,6 +506,7 @@ console:
   view_both_hint: "Coinníonn sé na rialtáin anseo agus taispeánann sé consól an orgáin ina fhuinneog féin."
   window_title: "%{name} – Consól"
   unavailable: "Níl aon fhaisnéis chonsóil i sainmhíniú an orgáin seo, mar sin níl ach an mód díreach ar fáil."
+  manual_default: "Lámhchlár"
   channel: "Cainéal MIDI"
   channel_none: "Ceann ar bith"
   keyboard_assign: "Sann méarchlár"

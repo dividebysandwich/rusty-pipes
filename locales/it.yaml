@@ -506,6 +506,7 @@ console:
   view_both_hint: "Tiene qui i controlli e mostra la consolle dell'organo in una finestra propria."
   window_title: "%{name} – Consolle"
   unavailable: "La definizione di questo organo non contiene informazioni sulla consolle; è disponibile solo la modalità diretta."
+  manual_default: "Manuale"
   channel: "Canale MIDI"
   channel_none: "Nessuno"
   keyboard_assign: "Assegna tastiera"

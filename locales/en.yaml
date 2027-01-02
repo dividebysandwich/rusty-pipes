@@ -543,6 +543,7 @@ console:
   view_both_hint: "Keeps the controls here and shows the organ's console in a window of its own."
   window_title: "%{name} – Console"
   unavailable: "This organ's definition has no console information, so only direct mode is available."
+  manual_default: "Manual"
   channel: "MIDI channel"
   channel_none: "None"
   keyboard_assign: "Assign keyboard"

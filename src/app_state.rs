@@ -19,7 +19,8 @@ use crate::{
     organ::ConsoleElement,
     organ_state::{OrganState, SavedStop, start_organ_state_writer},
     recordings::{RecordingFormat, RecordingKind},
-    organ_switches::set_member,
+    organ_manuals,
+    organ_switches::{set_member, turn_on},
 };
 
 use tokio::sync::broadcast;
@@ -285,7 +286,15 @@ impl AppState {
         let console_settings_path = ConsoleSettings::file_path(organ_id);
         let console_settings = ConsoleSettings::load(&console_settings_path);
         let console = ConsoleState::new(&organ, &console_settings);
-        let organ_mode = console_settings.organ_mode && organ.has_console();
+        // Organs that had no manuals before keep sounding as they were set up
+        let is_set_up_by_channel = || {
+            let state = OrganState::load(&OrganState::get_file_path(organ_id));
+            !state.stops.is_empty() || !midi_control_map.stops.is_empty()
+        };
+        let stays_direct = organ_manuals::were_missing(&organ)
+            && !console_settings_path.exists()
+            && is_set_up_by_channel();
+        let organ_mode = console_settings.organ_mode && organ.has_console() && !stays_direct;
         let keyboard_manual = organ.manuals.iter().position(|m| !m.is_pedal).unwrap_or(0);
         let mut midi_log = VecDeque::with_capacity(MIDI_LOG_CAPACITY);
         // Initialize with empty lines
@@ -356,6 +365,10 @@ impl AppState {
             organ_state_tx,
         };
         state.update_assigned_inputs();
+        if stays_direct {
+            // Also for the next start, when all stops may be off
+            state.save_console_settings();
+        }
         Ok(state)
     }
 
@@ -2455,7 +2468,8 @@ impl AppState {
         let new_preset = Preset {
             name: name.clone(),
             stop_channels: self.stop_channels.clone(),
-            console: self.organ.has_console().then(|| self.console_saved_registration()),
+            // Without it the channels tell which stops are meant
+            console: self.organ_mode.then(|| self.console_saved_registration()),
         };
         self.presets[slot] = Some(new_preset);
 
@@ -2467,6 +2481,54 @@ impl AppState {
         }
         self.refresh_lcds();
         self.ws_broadcast(WsMessage::PresetsChanged);
+    }
+
+    /// What a preset means in organ mode, and whether it holds the states of all switches. One
+    /// that was made for the channels of direct mode turns on the stops that any channel played,
+    /// and leaves couplers and tremulants alone.
+    fn preset_registration(&self, preset: &Preset) -> Result<(Registration, bool)> {
+        if let Some(saved) = &preset.console {
+            // One from an older version only tells which knobs were drawn
+            let is_saved_state = saved.switches.is_some();
+            return Ok((self.registration_from_saved(saved), is_saved_state));
+        }
+        let organ = &self.organ;
+        let channels = preset.stop_channels.iter();
+        let played = channels.filter(|(_, channels)| !channels.is_empty());
+        let mut stops: BTreeSet<usize> = played.map(|(&index, _)| index).collect();
+        ensure!(!stops.is_empty(), "it has no stops");
+        let fits = preset.stop_channels.keys().all(|&i| i < organ.stops.len());
+        ensure!(fits, "it was made for another version of this organ");
+
+        let mut switches = self.console.engaged_switches.clone();
+        // Not those that do more than that, e.g. the blower
+        let others = organ.couplers.iter().filter_map(|c| c.knob);
+        let others = others.chain(organ.tremulants.values().filter_map(|t| t.knob));
+        let others: BTreeSet<usize> = others.collect();
+        for knob in organ.stops.iter().filter_map(|stop| stop.knob) {
+            let switch = &organ.switches[knob];
+            let is_only_its = !switch.default_engaged && !others.contains(&knob);
+            if switch.cancel_state == Some(false) && is_only_its {
+                switches.remove(&knob);
+            }
+        }
+        for stop in stops.iter().map(|&index| &organ.stops[index]) {
+            switches.extend(stop.knob);
+            if let Some(logic) = &stop.follows
+                && organ.switch_network.is_none()
+            {
+                turn_on(&organ.switches, logic, &mut switches);
+            }
+        }
+        let all = organ.stops.iter().enumerate();
+        stops.extend(all.filter(|(_, s)| s.default_engaged).map(|(i, _)| i));
+        let registration = Registration {
+            stops,
+            couplers: self.console.engaged_couplers.clone(),
+            tremulants: self.active_tremulants.clone(),
+            switches,
+        };
+        Ok((registration, false))
     }
 
     /// Recalls a preset from a slot into `stop_channels`.
@@ -2482,16 +2544,14 @@ impl AppState {
                 self.add_midi_log(format!("No preset found in slot F{}", slot + 1));
                 return Ok(());
             };
-            let Some(saved) = preset.console else {
-                self.add_midi_log(format!(
-                    "Preset F{} has no organ-mode registration",
-                    slot + 1
-                ));
-                return Ok(());
+            let (registration, is_saved_state) = match self.preset_registration(&preset) {
+                Ok(found) => found,
+                Err(e) => {
+                    self.add_midi_log(format!("Preset F{} can't be used: {}", slot + 1, e));
+                    return Ok(());
+                }
             };
-            let registration = self.registration_from_saved(&saved);
-            // One from an older version only tells which knobs were drawn
-            self.apply_registration(&registration, saved.switches.is_some(), audio_tx);
+            self.apply_registration(&registration, is_saved_state, audio_tx);
             self.last_recalled_preset_name = format!("F{}: {}", slot + 1, preset.name);
             self.last_recalled_preset_slot = Some(slot + 1);
             self.add_midi_log(format!("Recalled preset F{}", slot + 1));
@@ -3007,7 +3067,36 @@ mod tests {
         assert_eq!(drain(&rx), ["on 67 Stop B"]);
         assert_eq!(state.console.engaged_couplers, BTreeSet::from([0]));
 
-        // A preset from before 2.0 has no registration and changes nothing.
+        // A preset for the channels of direct mode turns on the stops that were played
+        state.presets[2] = Some(Preset {
+            name: "Channels".into(),
+            stop_channels: [(0, [3].into()), (1, BTreeSet::new())].into(),
+            console: None,
+        });
+        state.recall_preset(2, &tx).unwrap();
+        assert_eq!(state.console.engaged_stops, BTreeSet::from([0]));
+        assert_eq!(state.console.engaged_couplers, BTreeSet::from([0]));
+        drain(&rx);
+
+        // One for stops that the organ doesn't have changes nothing, like one without any
+        state.presets[3] = Some(Preset {
+            name: "Other organ".into(),
+            stop_channels: [(25, [3].into())].into(),
+            console: None,
+        });
+        state.recall_preset(3, &tx).unwrap();
+        assert_eq!(state.console.engaged_stops, BTreeSet::from([0]));
+
+        // One that was saved with everything off turns everything off, whatever the channels
+        state.presets[4] = Some(Preset {
+            name: "Silence".into(),
+            stop_channels: [(0, [3].into())].into(),
+            console: Some(SavedRegistration::default()),
+        });
+        state.recall_preset(4, &tx).unwrap();
+        assert!(state.console.engaged_stops.is_empty());
+        drain(&rx);
+
         state.presets[1] = Some(Preset {
             name: "Old".into(),
             stop_channels: HashMap::new(),
@@ -3124,6 +3213,57 @@ mod tests {
         organ.tremulants.get_mut("001").unwrap().follows = logic(SwitchFunction::And, &[0, 1]);
         organ.assign_knobs();
         organ
+    }
+
+    #[test]
+    fn a_preset_for_channels_turns_the_switches_of_its_stops() {
+        use crate::organ::{Coupler, Division, Manual};
+        let mut organ = organ_with_switches();
+        organ.manuals.push(Manual::default());
+        organ.divisions.push(Division {
+            stop_indices: vec![0],
+            ..Default::default()
+        });
+        organ.switches.push(Switch::default());
+        organ.couplers.push(Coupler {
+            follows: Some(SwitchLogic {
+                function: SwitchFunction::And,
+                switches: vec![0, 2],
+            }),
+            knob: Some(2),
+            ..Default::default()
+        });
+        let (_d, mut state, _rx, tx) = setup();
+        state.organ = Arc::new(organ);
+        state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
+        state.organ_mode = true;
+        // The coupler is drawn, but silent without the blower
+        state.console.engaged_switches = [2].into();
+        state.console.engaged_couplers.clear();
+
+        state.presets[0] = Some(Preset {
+            name: "Channels".into(),
+            stop_channels: [(0, [3].into())].into(),
+            console: None,
+        });
+        state.recall_preset(0, &tx).unwrap();
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0, 1, 2]));
+        assert!(state.console.engaged_stops.contains(&0));
+        assert!(state.console.engaged_couplers.contains(&0));
+
+        // Another one turns the stop off again, but not the blower, even if a stop has it as knob
+        let organ = Arc::get_mut(&mut state.organ).unwrap();
+        organ.stops[1].follows = None;
+        organ.stops[1].knob = Some(0);
+        organ.tremulants.get_mut("001").unwrap().knob = None;
+        let preset = state.presets[0].as_mut().unwrap();
+        preset.stop_channels = [(1, [3].into())].into();
+        state.recall_preset(0, &tx).unwrap();
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0, 2]));
+        let preset = state.presets[0].as_mut().unwrap();
+        preset.stop_channels = [(0, [3].into())].into();
+        state.recall_preset(0, &tx).unwrap();
+        assert_eq!(state.console.engaged_switches, BTreeSet::from([0, 1, 2]));
     }
 
     #[test]

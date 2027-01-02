@@ -58,6 +58,7 @@ mod organ_hauptwerk;
 mod organ_hauptwerk_display;
 mod organ_hauptwerk_switches;
 mod organ_library;
+mod organ_manuals;
 mod organ_pallets;
 mod organ_state;
 mod organ_switches;

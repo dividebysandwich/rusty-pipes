@@ -506,6 +506,7 @@ console:
   view_both_hint: "コントロールはここに残し、オルガンのコンソールを別のウィンドウに表示します。"
   window_title: "%{name} – コンソール"
   unavailable: "このオルガンの定義にはコンソール情報がないため、ダイレクトモードのみ使用できます。"
+  manual_default: "鍵盤"
   channel: "MIDI チャンネル"
   channel_none: "なし"
   keyboard_assign: "鍵盤を割り当て"

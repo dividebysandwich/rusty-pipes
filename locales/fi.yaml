@@ -506,6 +506,7 @@ console:
   view_both_hint: "Pitää säätimet tässä ja näyttää urkujen soittopöydän omassa ikkunassaan."
   window_title: "%{name} – Soittopöytä"
   unavailable: "Näiden urkujen määrittely ei sisällä soittopöydän tietoja, joten vain suora tila on käytettävissä."
+  manual_default: "Sormio"
   channel: "MIDI-kanava"
   channel_none: "Ei mitään"
   keyboard_assign: "Määritä koskettimisto"

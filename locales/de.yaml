@@ -506,6 +506,7 @@ console:
   view_both_hint: "Behält die Bedienelemente hier und zeigt den Spieltisch der Orgel in einem eigenen Fenster."
   window_title: "%{name} – Spieltisch"
   unavailable: "Die Definition dieser Orgel enthält keine Spieltisch-Informationen, daher ist nur der Direktmodus verfügbar."
+  manual_default: "Manual"
   channel: "MIDI-Kanal"
   channel_none: "Keiner"
   keyboard_assign: "Klaviatur zuweisen"

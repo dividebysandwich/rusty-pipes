@@ -750,7 +750,8 @@ where
                 )
                 .non_empty_or(None)
                 {
-                    tremulant_ids.push(trem_id);
+                    // They are found by the number in their section, which has zeros in front
+                    tremulant_ids.push(object_ref(&trem_id).map_or(trem_id, |r| r.0));
                 }
             }
 
@@ -1792,7 +1793,8 @@ fn build_console(conf: &Ini, organ: &mut Organ) {
     organ.console_graphics = build_panels(conf, organ, &refs);
 }
 
-fn windchest<'a>(organ: &'a Organ, id: &str) -> Option<&'a WindchestGroup> {
+/// The windchest group that a rank names, with or without zeros in front.
+pub(crate) fn windchest<'a>(organ: &'a Organ, id: &str) -> Option<&'a WindchestGroup> {
     organ.windchest_groups.get(id).or_else(|| {
         let normalized = object_ref(id)?.0;
         organ.windchest_groups.get(&normalized)
@@ -1978,6 +1980,8 @@ Pipe001=samples\p1.wav
         let wc = &organ.windchest_groups["001"];
         assert_eq!(wc.name, "Main chest");
         assert_eq!(wc.tremulant_ids, ["001"]);
+        let (_dir, organ) = load_definition(&ODF.replace("Tremulant001=001", "Tremulant001=1"));
+        assert_eq!(organ.windchest_groups["001"].tremulant_ids, ["001"]);
     }
 
     #[test]

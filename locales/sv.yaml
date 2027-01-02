@@ -506,6 +506,7 @@ console:
   view_both_hint: "Behåller reglagen här och visar orgelns spelbord i ett eget fönster."
   window_title: "%{name} – Spelbord"
   unavailable: "Definitionen av denna orgel saknar spelbordsinformation, så endast direktläget är tillgängligt."
+  manual_default: "Manual"
   channel: "MIDI-kanal"
   channel_none: "Ingen"
   keyboard_assign: "Tilldela klaviatur"

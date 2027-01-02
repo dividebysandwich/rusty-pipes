@@ -499,6 +499,7 @@ console:
   view_both_hint: "Mantiene los controles aquí y muestra la consola del órgano en una ventana propia."
   window_title: "%{name} – Consola"
   unavailable: "La definición de este órgano no contiene información de consola, por lo que solo está disponible el modo directo."
+  manual_default: "Teclado"
   channel: "Canal MIDI"
   channel_none: "Ninguno"
   keyboard_assign: "Asignar teclado"

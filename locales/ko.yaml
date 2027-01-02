@@ -506,6 +506,7 @@ console:
   view_both_hint: "컨트롤은 여기에 두고 오르간의 콘솔을 별도의 창에 표시합니다."
   window_title: "%{name} – 콘솔"
   unavailable: "이 오르간의 정의에는 콘솔 정보가 없어 다이렉트 모드만 사용할 수 있습니다."
+  manual_default: "건반"
   channel: "MIDI 채널"
   channel_none: "없음"
   keyboard_assign: "건반 할당"

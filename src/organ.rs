@@ -20,6 +20,7 @@ use crate::organ_flac::{self, FlacSample};
 use crate::organ_grandorgue;
 use crate::organ_hauptwerk;
 use crate::organ_library;
+use crate::organ_manuals;
 use crate::organ_switches::{Switch, SwitchLogic, find_knobs, find_shared_switches};
 use crate::switch_network::SwitchNetwork;
 
@@ -771,6 +772,8 @@ impl Organ {
             return Err(anyhow!("Unsupported organ file format: {:?}", path));
         };
 
+        organ_manuals::add_missing_manuals(&mut organ);
+
         let organ_id = &organ_library::register_organ(path);
         if compress_precache && !pre_cache {
             log::info!("[Organ] Compression is ignored, as pre-caching is off.");
@@ -1454,6 +1457,15 @@ mod real_parse_tests {
             w.sort();
             println!("SUMMARY wc {:?}", w);
             println!("CONSOLE has_console {}", organ.has_console());
+            let played = organ.manuals.iter().flat_map(|m| &m.division_indices);
+            let played: std::collections::HashSet<usize> = played
+                .flat_map(|&d| organ.divisions[d].stop_indices.clone())
+                .collect();
+            let unplayed = (0..organ.stops.len()).filter(|i| !played.contains(i));
+            println!(
+                "CONSOLE stops without a manual {:?}",
+                unplayed.map(|i| &organ.stops[i].name).collect::<Vec<_>>()
+            );
             for (i, m) in organ.manuals.iter().enumerate() {
                 println!("CONSOLE manual {} {:?}", i, m);
             }

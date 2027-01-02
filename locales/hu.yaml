@@ -506,6 +506,7 @@ console:
   view_both_hint: "A kezelőszervek itt maradnak, az orgona játszóasztala pedig saját ablakban jelenik meg."
   window_title: "%{name} – Játszóasztal"
   unavailable: "Ennek az orgonának a leírása nem tartalmaz játszóasztal-adatokat, ezért csak a közvetlen mód érhető el."
+  manual_default: "Manuál"
   channel: "MIDI-csatorna"
   channel_none: "Nincs"
   keyboard_assign: "Billentyűzet hozzárendelése"

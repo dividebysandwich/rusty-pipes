@@ -506,6 +506,7 @@ console:
   view_both_hint: "naDev SeHlaw pol; latlh QorwaghDaq SeHlaw'a' 'ang."
   window_title: "%{name} – SeHlaw'a'"
   unavailable: "Organvam QIjmeH De' tu'lu'be'; Dup mIw neH lo'laH."
+  manual_default: "SeHlaw"
   channel: "MIDI He"
   channel_none: "pagh"
   keyboard_assign: "SeHlaw yIwIv"

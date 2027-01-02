@@ -506,6 +506,7 @@ console:
   view_both_hint: "Kontrol tetap di sini dan konsol organ ditampilkan di jendela tersendiri."
   window_title: "%{name} – Konsol"
   unavailable: "Definisi organ ini tidak memuat informasi konsol, sehingga hanya mode langsung yang tersedia."
+  manual_default: "Manual"
   channel: "Kanal MIDI"
   channel_none: "Tidak ada"
   keyboard_assign: "Tetapkan kibor"

@@ -103,8 +103,8 @@ impl TuiState {
         let mut preset_list_state = ListState::default();
         preset_list_state.select(Some(0)); // Presets are always 12 slots
 
-        // Start on the console when the organ has one, else on the stop list.
-        let main_view_mode = if app_state_locked.organ.has_console() {
+        // Start on the console when it is what plays, else on the stop list.
+        let main_view_mode = if app_state_locked.organ_mode {
             MainViewMode::Organ
         } else {
             MainViewMode::Stops

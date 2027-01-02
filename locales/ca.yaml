@@ -506,6 +506,7 @@ console:
   view_both_hint: "Manté els controls aquí i mostra la consola de l'orgue en una finestra pròpia."
   window_title: "%{name} – Consola"
   unavailable: "La definició d'aquest orgue no conté informació de consola; només hi ha disponible el mode directe."
+  manual_default: "Teclat"
   channel: "Canal MIDI"
   channel_none: "Cap"
   keyboard_assign: "Assigna un teclat"

@@ -506,6 +506,7 @@ console:
   view_both_hint: "Zostawia elementy sterujące tutaj i pokazuje kontuar organów we własnym oknie."
   window_title: "%{name} – Kontuar"
   unavailable: "Definicja tych organów nie zawiera informacji o kontuarze, dlatego dostępny jest tylko tryb bezpośredni."
+  manual_default: "Manuał"
   channel: "Kanał MIDI"
   channel_none: "Brak"
   keyboard_assign: "Przypisz klawiaturę"

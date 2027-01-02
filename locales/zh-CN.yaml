@@ -506,6 +506,7 @@ console:
   view_both_hint: "控件保留在此处，并在单独的窗口中显示管风琴的演奏台。"
   window_title: "%{name} – 演奏台"
   unavailable: "此管风琴的定义不包含演奏台信息，因此只能使用直接模式。"
+  manual_default: "键盘"
   channel: "MIDI 通道"
   channel_none: "无"
   keyboard_assign: "分配键盘"

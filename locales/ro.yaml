@@ -506,6 +506,7 @@ console:
   view_both_hint: "Păstrează comenzile aici și afișează consola orgii într-o fereastră proprie."
   window_title: "%{name} – Consolă"
   unavailable: "Definiția acestei orgi nu conține informații despre consolă, deci este disponibil doar modul direct."
+  manual_default: "Manual"
   channel: "Canal MIDI"
   channel_none: "Niciunul"
   keyboard_assign: "Atribuie o claviatură"

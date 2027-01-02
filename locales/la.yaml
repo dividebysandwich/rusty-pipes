@@ -506,6 +506,7 @@ console:
   view_both_hint: "Moderamina hic servat et mensam lusoriam organi in fenestra propria ostendit."
   window_title: "%{name} – Mensa lusoria"
   unavailable: "Definitio huius organi nullam mensae lusoriae notitiam continet; solus modus directus praesto est."
+  manual_default: "Manuale"
   channel: "Canalis MIDI"
   channel_none: "Nullus"
   keyboard_assign: "Claviaturam assignare"

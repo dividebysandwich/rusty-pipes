@@ -506,6 +506,7 @@ console:
   view_both_hint: "Garde les commandes ici et affiche la console de l'orgue dans sa propre fenêtre."
   window_title: "%{name} – Console"
   unavailable: "La définition de cet orgue ne contient pas d'informations de console ; seul le mode direct est disponible."
+  manual_default: "Clavier"
   channel: "Canal MIDI"
   channel_none: "Aucun"
   keyboard_assign: "Attribuer un clavier"

@@ -506,6 +506,7 @@ console:
   view_both_hint: "Ponechá ovládací prvky zde a hrací stůl varhan zobrazí ve vlastním okně."
   window_title: "%{name} – Hrací stůl"
   unavailable: "Definice těchto varhan neobsahuje informace o hracím stole, proto je dostupný jen přímý režim."
+  manual_default: "Manuál"
   channel: "MIDI kanál"
   channel_none: "Žádný"
   keyboard_assign: "Přiřadit klaviaturu"

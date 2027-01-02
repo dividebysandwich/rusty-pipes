@@ -506,6 +506,7 @@ console:
   view_both_hint: "Tenas la regilojn ĉi tie kaj montras la ludtablon de la orgeno en propra fenestro."
   window_title: "%{name} – Ludtablo"
   unavailable: "La difino de ĉi tiu orgeno ne enhavas informojn pri la ludtablo, do nur la rekta reĝimo disponeblas."
+  manual_default: "Manualo"
   channel: "MIDI-kanalo"
   channel_none: "Neniu"
   keyboard_assign: "Asigni klavaron"
