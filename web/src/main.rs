@@ -9,7 +9,6 @@ mod shared;
 mod templates;
 
 use crate::organisms::dialogs::Dialogs;
-use crate::organisms::learn_dialog::LearnDialog;
 use crate::organisms::loading_dialog::LoadingDialog;
 use crate::organisms::toaster::Toaster;
 use crate::pages::config::ConfigPage;
@@ -54,7 +53,6 @@ fn App() -> impl IntoView {
                             Mode::Idle | Mode::Unknown => ().into_any(),
                         }}
                         <Dialogs />
-                        <LearnDialog />
                         <LoadingDialog />
                     }
                 })

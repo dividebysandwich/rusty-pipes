@@ -2,8 +2,9 @@
 //! every part of the page uses: texts, toasts and dialogs.
 
 use crate::shared::api::{
-    AudioSettings, CombinationItem, Combinations, Config, Console, MidiFile, Mode, OrganEntry,
-    Panels, Recording, Reverb, Stop, Translations, Tremulant,
+    AudioSettings, CombinationItem, Combinations, Config, Console, Control, LearnedControl,
+    LearningState, MidiFile, Mode, OrganEntry, Panels, Recording, Reverb, Stop, Translations,
+    Tremulant,
 };
 use crate::shared::format::file_title;
 use crate::shared::media;
@@ -22,19 +23,15 @@ pub enum Status {
     Reconnecting,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LearnPhase {
-    Waiting,
-    Captured,
-    TimedOut,
-}
-
-/// A MIDI-learn request of this page.
+/// What this page lets the server wait for.
 #[derive(Clone, PartialEq)]
-pub struct Learn {
-    pub target: String,
-    pub phase: LearnPhase,
-    pub event: String,
+pub struct Learning {
+    pub control: Control,
+    pub state: LearningState,
+    /// The MIDI event or key that was pressed last.
+    pub input: String,
+    /// What the input is used for already, or why it can't be used.
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -74,10 +71,12 @@ impl Action {
 }
 
 /// The dialog that is open. There is only one at a time, apart from those
-/// for loading and MIDI learn, which the server opens.
+/// for loading, which the server opens.
 #[derive(Clone)]
 pub enum Dialog {
-    Actions {
+    /// What presses a control, and what else can be done with it.
+    Control {
+        control: Control,
         title: String,
         description: Option<String>,
         actions: Vec<Action>,
@@ -136,7 +135,9 @@ pub struct Store {
     pub config: RwSignal<Option<Config>>,
     /// Progress from 0 to 1 and what is being done, while an organ loads.
     pub loading: RwSignal<Option<(f64, String)>>,
-    pub learning: RwSignal<Option<Learn>>,
+    /// Everything that a MIDI event or a key was learned for.
+    pub controls: RwSignal<Vec<LearnedControl>>,
+    pub learning: RwSignal<Option<Learning>>,
     pub dialog: RwSignal<Option<Dialog>>,
     pub toasts: RwSignal<Vec<Toast>>,
 }
@@ -204,6 +205,7 @@ impl Store {
             organs: RwSignal::new(None),
             config: RwSignal::new(None),
             loading: RwSignal::new(None),
+            controls: RwSignal::new(Vec::new()),
             learning: RwSignal::new(None),
             dialog: RwSignal::new(None),
             toasts: RwSignal::new(Vec::new()),
@@ -217,6 +219,7 @@ impl Store {
         self.organ_name.set(String::new());
         self.stops.set(Vec::new());
         self.combinations.set(None);
+        self.controls.set(Vec::new());
         self.tremulants.set(None);
         self.console.set(None);
         self.panels.set(None);
@@ -350,4 +353,14 @@ mod tests {
         );
         assert_eq!(fill("%{other} stays", &[("num", &3)]), "%{other} stays");
     }
+}
+
+/// Shows what presses a control, without anything else to do with it.
+pub fn open_control_dialog((control, title): (Control, String)) {
+    open_dialog(Dialog::Control {
+        control,
+        title,
+        description: None,
+        actions: Vec::new(),
+    });
 }

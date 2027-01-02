@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Stämma"
   stop_actions_channel_fmt: "Kanal %{num}"
-  stop_action_learn_enable: "MIDI Lär — Aktivera"
-  stop_action_learn_disable: "MIDI Lär — Inaktivera"
-  stop_action_clear: "Rensa MIDI-bindningar"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "MIDI Lär — Aktivera"
-  trem_action_learn_disable: "MIDI Lär — Inaktivera"
-  trem_action_clear: "Rensa MIDI-bindningar"
 
-  modal_learn_title: "MIDI Lär"
-  learn_waiting: "Väntar på MIDI-händelse…"
-  learn_done: "Inlärd ✓"
+  binding_key: "Tangent"
+  learn_control_waiting: "Tryck på en MIDI-knapp eller en tangent…"
+  learn_conflict_fmt: "%{input} används redan: %{name}. Använda här i stället?"
+  learn_use_here: "Använd här"
+  learn_refused_note_fmt: "%{key} spelar en ton i huvudfönstret. Välj en annan."
+  learn_refused_fixed_fmt: "%{key} har en fast funktion. Välj en annan."
+  learn_refused_unknown: "Den här tangenten kan inte användas. Välj en annan."
+  learn_refused_organ_fmt: "%{event} laddar redan orgeln %{name}. Välj något annat."
   learn_timed_out: "Tidsfrist överskreds — ingen MIDI-händelse mottagen."
 
   toast_panic: "Panik — alla toner av"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI-inspelning sparad"
   toast_rec_audio_started: "Ljudinspelning startad"
   toast_rec_audio_saved: "Ljudinspelning sparad"
-  toast_cleared_stop_fmt: "Bindningar rensade för %{name} kn %{num}"
-  toast_cleared_tremulant_fmt: "Bindningar rensade för %{name}"
   toast_learned_fmt: "Inlärd: %{event}"
 
   err_stop_toggle_fmt: "Stämmaväxling misslyckades: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Spelbordsåtgärden misslyckades: %{err}"
   learn_on: "MIDI-inlärning: slå på"
   learn_off: "MIDI-inlärning: slå av"
-  learn_trigger: "MIDI-inlärning"
   learn_clear: "Rensa MIDI-koppling"
   learn_waiting: "Väntar på en MIDI-händelse för %{name}…"
   learn_cancel: "Avbryt"

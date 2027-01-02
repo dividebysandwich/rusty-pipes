@@ -1,6 +1,6 @@
 //! What the graphical console does, apart from drawing it.
 
-use crate::shared::api::{Console, Item, PanelSwitch, PanelTarget, Tremulant};
+use crate::shared::api::{Console, Control, Item, PanelSwitch, PanelTarget, Tremulant};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -112,8 +112,17 @@ impl PanelState {
     }
 }
 
-/// What a MIDI event can be learned for, with the name that the server has for its kind.
-pub type Learnable = (&'static str, Item);
+/// What a MIDI event or key can be learned for, with its name.
+pub type Learnable = (Control, String);
+
+/// `target` is the name that the server has for this kind of item.
+pub fn to_learnable(target: &str, item: &Item) -> Learnable {
+    let control = Control::Console {
+        target: target.to_string(),
+        id: item.id.clone(),
+    };
+    (control, item.name.clone())
+}
 
 /// The stop, coupler or combination of a button, if it stands for a single one.
 pub fn find_learnable(console: &Console, target: &PanelTarget) -> Option<Learnable> {
@@ -121,7 +130,7 @@ pub fn find_learnable(console: &Console, target: &PanelTarget) -> Option<Learnab
     let find = |kind, mut items: Box<dyn Iterator<Item = &Item> + '_>, index: usize| {
         items
             .find(|item| item.index == index)
-            .map(|item| (kind, item.clone()))
+            .map(|item| to_learnable(kind, item))
     };
     match target {
         PanelTarget::Combination { index } => {
@@ -202,6 +211,7 @@ mod tests {
     fn item(index: usize, active: bool) -> Item {
         Item {
             index,
+            id: format!("id {index}"),
             name: format!("item {index}"),
             active,
             binding: None,
@@ -289,20 +299,24 @@ mod tests {
     }
 
     #[test]
-    fn midi_can_be_learned_for_combinations_and_buttons_with_one_stop_or_coupler() {
+    fn something_can_be_learned_for_combinations_and_buttons_with_one_stop_or_coupler() {
         let organ = organ();
         let learnable = |target: &PanelTarget| find_learnable(&organ, target);
+        let console = |target: &str, id: &str| Control::Console {
+            target: target.to_string(),
+            id: id.to_string(),
+        };
         assert_eq!(
-            learnable(&PanelTarget::Combination { index: 7 }).map(|(_, item)| item.index),
-            Some(7)
+            learnable(&PanelTarget::Combination { index: 7 }).map(|(_, name)| name),
+            Some("item 7".to_string())
         );
         assert_eq!(
-            learnable(&PanelTarget::Combination { index: 3 }).map(|(kind, _)| kind),
-            Some("combination")
+            learnable(&PanelTarget::Combination { index: 3 }).map(|(control, _)| control),
+            Some(console("combination", "id 3"))
         );
         assert_eq!(
-            learnable(&elements(&[PanelSwitch::Coupler(1)])).map(|(kind, _)| kind),
-            Some("coupler")
+            learnable(&elements(&[PanelSwitch::Coupler(1)])).map(|(control, _)| control),
+            Some(console("coupler", "id 1"))
         );
         assert_eq!(
             learnable(&elements(&[PanelSwitch::Stop(1), PanelSwitch::Stop(2)])),

@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Registru"
   stop_actions_channel_fmt: "Canal %{num}"
-  stop_action_learn_enable: "Învață MIDI — Activare"
-  stop_action_learn_disable: "Învață MIDI — Dezactivare"
-  stop_action_clear: "Șterge legăturile MIDI"
 
   modal_tremulant_title: "Tremol"
-  trem_action_learn_enable: "Învață MIDI — Activare"
-  trem_action_learn_disable: "Învață MIDI — Dezactivare"
-  trem_action_clear: "Șterge legăturile MIDI"
 
-  modal_learn_title: "Învățare MIDI"
-  learn_waiting: "Așteaptă un eveniment MIDI…"
-  learn_done: "Învățat ✓"
+  binding_key: "Tastă"
+  learn_control_waiting: "Apăsați un buton MIDI sau o tastă…"
+  learn_conflict_fmt: "%{input} este deja folosit: %{name}. Îl folosiți aici în schimb?"
+  learn_use_here: "Folosește aici"
+  learn_refused_note_fmt: "%{key} cântă o notă în fereastra principală. Alegeți alta."
+  learn_refused_fixed_fmt: "%{key} are o funcție fixă. Alegeți alta."
+  learn_refused_unknown: "Această tastă nu poate fi folosită. Alegeți alta."
+  learn_refused_organ_fmt: "%{event} încarcă deja orga %{name}. Alegeți altceva."
   learn_timed_out: "Timp expirat — niciun eveniment MIDI primit."
 
   toast_panic: "Panică — toate notele oprite"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Înregistrare MIDI salvată"
   toast_rec_audio_started: "Înregistrare audio pornită"
   toast_rec_audio_saved: "Înregistrare audio salvată"
-  toast_cleared_stop_fmt: "Legături șterse pentru %{name} ch %{num}"
-  toast_cleared_tremulant_fmt: "Legături șterse pentru %{name}"
   toast_learned_fmt: "Învățat: %{event}"
 
   err_stop_toggle_fmt: "Comutarea registrului a eșuat: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Acțiunea de consolă a eșuat: %{err}"
   learn_on: "Învățare MIDI: pornire"
   learn_off: "Învățare MIDI: oprire"
-  learn_trigger: "Învățare MIDI"
   learn_clear: "Șterge asocierea MIDI"
   learn_waiting: "Se așteaptă un eveniment MIDI pentru %{name}…"
   learn_cancel: "Anulează"

@@ -1,5 +1,5 @@
-use crate::organisms::action_dialog::action_dialog;
 use crate::organisms::confirm_dialog::confirm_dialog;
+use crate::organisms::control_dialog::ControlDialog;
 use crate::organisms::file_browser::FileBrowser;
 use crate::organisms::mapping_dialog::MappingDialog;
 use crate::organisms::rename_combination_dialog::RenameCombinationDialog;
@@ -13,11 +13,13 @@ pub fn Dialogs() -> impl IntoView {
     let dialog = store().dialog;
     move || {
         dialog.get().map(|dialog| match dialog {
-            Dialog::Actions {
+            Dialog::Control {
+                control,
                 title,
                 description,
                 actions,
-            } => action_dialog(title, description, actions).into_any(),
+            } => view! { <ControlDialog control=control title=title description=description actions=actions /> }
+                .into_any(),
             Dialog::Confirm {
                 question,
                 confirm,

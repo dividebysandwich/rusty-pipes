@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Stop"
   stop_actions_channel_fmt: "Saluran %{num}"
-  stop_action_learn_enable: "Pelajari MIDI — Aktifkan"
-  stop_action_learn_disable: "Pelajari MIDI — Nonaktifkan"
-  stop_action_clear: "Hapus Pengikatan MIDI"
 
   modal_tremulant_title: "Tremulan"
-  trem_action_learn_enable: "Pelajari MIDI — Aktifkan"
-  trem_action_learn_disable: "Pelajari MIDI — Nonaktifkan"
-  trem_action_clear: "Hapus Pengikatan MIDI"
 
-  modal_learn_title: "Pelajari MIDI"
-  learn_waiting: "Menunggu peristiwa MIDI…"
-  learn_done: "Dipelajari ✓"
+  binding_key: "Tombol"
+  learn_control_waiting: "Tekan tombol MIDI atau tombol keyboard…"
+  learn_conflict_fmt: "%{input} sudah dipakai: %{name}. Pakai di sini saja?"
+  learn_use_here: "Pakai di sini"
+  learn_refused_note_fmt: "%{key} memainkan nada di jendela utama. Pilih yang lain."
+  learn_refused_fixed_fmt: "%{key} punya fungsi tetap. Pilih yang lain."
+  learn_refused_unknown: "Tombol ini tidak bisa dipakai. Pilih yang lain."
+  learn_refused_organ_fmt: "%{event} sudah memuat organ %{name}. Pilih yang lain."
   learn_timed_out: "Waktu habis — tidak ada peristiwa MIDI yang diterima."
 
   toast_panic: "Panik — semua nada mati"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Rekaman MIDI disimpan"
   toast_rec_audio_started: "Rekaman audio dimulai"
   toast_rec_audio_saved: "Rekaman audio disimpan"
-  toast_cleared_stop_fmt: "Pengikatan dihapus untuk %{name} ch %{num}"
-  toast_cleared_tremulant_fmt: "Pengikatan dihapus untuk %{name}"
   toast_learned_fmt: "Dipelajari: %{event}"
 
   err_stop_toggle_fmt: "Pengalihan stop gagal: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Tindakan konsol gagal: %{err}"
   learn_on: "Belajar MIDI: nyalakan"
   learn_off: "Belajar MIDI: matikan"
-  learn_trigger: "Belajar MIDI"
   learn_clear: "Hapus pengikatan MIDI"
   learn_waiting: "Menunggu peristiwa MIDI untuk %{name}…"
   learn_cancel: "Batal"

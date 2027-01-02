@@ -9,6 +9,7 @@ use crate::organisms::recording_bar::RecordingBar;
 use crate::organisms::stops::StopsSection;
 use crate::organisms::tremulants::TremulantsSection;
 use crate::shared::api;
+use crate::shared::learned_keys::listen_to_learned_keys;
 use crate::shared::store::{attempt_spawn, store, t};
 use crate::templates::shell::Shell;
 use leptos::prelude::*;
@@ -16,21 +17,34 @@ use leptos::prelude::*;
 #[component]
 pub fn PlayPage() -> impl IntoView {
     let s = store();
-    let tabs = vec![
-        ("console", t("console_tab")),
-        ("stops", t("tab_stops")),
-        ("tremulants", t("tab_tremulants")),
-        ("audio", t("tab_audio")),
-        ("recording", t("tab_recording")),
-        ("organs", t("tab_organs")),
-    ];
+    // Its channels do nothing in organ mode
+    let has_stops = Memo::new(move |_| {
+        s.console
+            .with(|console| console.as_ref().is_some_and(|console| !console.organ_mode))
+    });
+    let tabs = Signal::derive(move || {
+        let mut tabs = vec![
+            ("console", t("console_tab")),
+            ("stops", t("tab_stops")),
+            ("tremulants", t("tab_tremulants")),
+            ("audio", t("tab_audio")),
+            ("recording", t("tab_recording")),
+            ("organs", t("tab_organs")),
+        ];
+        tabs.retain(|(id, _)| *id != "stops" || has_stops.get());
+        tabs
+    });
     // The address may name a tab that doesn't exist.
-    if !tabs
-        .iter()
-        .any(|(id, _)| s.play_tab.with_untracked(|tab| tab == id))
-    {
-        s.play_tab.set("console".to_string());
-    }
+    Effect::new(move |_| {
+        let is_known =
+            tabs.with(|tabs| tabs.iter().any(|(id, _)| s.play_tab.with(|tab| tab == id)));
+        // Whether there are stops is only known with the console
+        let is_early = s.console.with(Option::is_none) && s.play_tab.with(|tab| tab == "stops");
+        if !is_known && !is_early {
+            s.play_tab.set("console".to_string());
+        }
+    });
+    listen_to_learned_keys();
     let title = Signal::derive(move || {
         let name = s.organ_name.get();
         if name.is_empty() {

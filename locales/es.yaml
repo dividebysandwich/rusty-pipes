@@ -407,18 +407,17 @@ web:
 
   modal_stop_title: "Registro"
   stop_actions_channel_fmt: "Canal %{num}"
-  stop_action_learn_enable: "Aprender MIDI — Activar"
-  stop_action_learn_disable: "Aprender MIDI — Desactivar"
-  stop_action_clear: "Borrar asignaciones MIDI"
 
   modal_tremulant_title: "Trémolo"
-  trem_action_learn_enable: "Aprender MIDI — Activar"
-  trem_action_learn_disable: "Aprender MIDI — Desactivar"
-  trem_action_clear: "Borrar asignaciones MIDI"
 
-  modal_learn_title: "Aprendizaje MIDI"
-  learn_waiting: "Esperando evento MIDI…"
-  learn_done: "Aprendido ✓"
+  binding_key: "Tecla"
+  learn_control_waiting: "Pulse un botón MIDI o una tecla…"
+  learn_conflict_fmt: "%{input} ya se usa: %{name}. ¿Usarlo aquí en su lugar?"
+  learn_use_here: "Usar aquí"
+  learn_refused_note_fmt: "%{key} toca una nota en la ventana principal. Elija otra."
+  learn_refused_fixed_fmt: "%{key} tiene una función fija. Elija otra."
+  learn_refused_unknown: "Esta tecla no se puede usar. Elija otra."
+  learn_refused_organ_fmt: "%{event} ya carga el órgano %{name}. Elija otro."
   learn_timed_out: "Tiempo agotado — no se recibió ningún evento MIDI."
 
   toast_panic: "Pánico — todas las notas apagadas"
@@ -428,8 +427,6 @@ web:
   toast_rec_midi_saved: "Grabación MIDI guardada"
   toast_rec_audio_started: "Grabación de audio iniciada"
   toast_rec_audio_saved: "Grabación de audio guardada"
-  toast_cleared_stop_fmt: "Asignaciones borradas para %{name} ch %{num}"
-  toast_cleared_tremulant_fmt: "Asignaciones borradas para %{name}"
   toast_learned_fmt: "Aprendido: %{event}"
 
   err_stop_toggle_fmt: "Error al alternar el registro: %{err}"
@@ -513,7 +510,6 @@ console:
   err_fmt: "Falló la acción de consola: %{err}"
   learn_on: "Aprender MIDI: encender"
   learn_off: "Aprender MIDI: apagar"
-  learn_trigger: "Aprender MIDI"
   learn_clear: "Borrar asignación MIDI"
   learn_waiting: "Esperando un evento MIDI para %{name}…"
   learn_cancel: "Cancelar"

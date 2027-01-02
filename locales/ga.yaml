@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Stad"
   stop_actions_channel_fmt: "Cainéal %{num}"
-  stop_action_learn_enable: "Foghlaim MIDI — Cumasaigh"
-  stop_action_learn_disable: "Foghlaim MIDI — Díchumasaigh"
-  stop_action_clear: "Glan ceangail MIDI"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "Foghlaim MIDI — Cumasaigh"
-  trem_action_learn_disable: "Foghlaim MIDI — Díchumasaigh"
-  trem_action_clear: "Glan ceangail MIDI"
 
-  modal_learn_title: "Foghlaim MIDI"
-  learn_waiting: "Ag fanacht le himeacht MIDI…"
-  learn_done: "Foghlamtha ✓"
+  binding_key: "Eochair"
+  learn_control_waiting: "Brúigh cnaipe MIDI nó eochair…"
+  learn_conflict_fmt: "Tá %{input} in úsáid cheana: %{name}. É a úsáid anseo ina ionad?"
+  learn_use_here: "Úsáid anseo"
+  learn_refused_note_fmt: "Seinneann %{key} nóta sa phríomhfhuinneog. Roghnaigh ceann eile."
+  learn_refused_fixed_fmt: "Tá feidhm sheasta ag %{key}. Roghnaigh ceann eile."
+  learn_refused_unknown: "Ní féidir an eochair seo a úsáid. Roghnaigh ceann eile."
+  learn_refused_organ_fmt: "Lódálann %{event} an t-orgán %{name} cheana. Roghnaigh ceann eile."
   learn_timed_out: "Imithe in am — níor faightear imeacht MIDI."
 
   toast_panic: "Scaoll — gach nóta as"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Sábháladh taifead MIDI"
   toast_rec_audio_started: "Tosaíodh taifead fuaime"
   toast_rec_audio_saved: "Sábháladh taifead fuaime"
-  toast_cleared_stop_fmt: "Glanadh ceangail do %{name} cn %{num}"
-  toast_cleared_tremulant_fmt: "Glanadh ceangail do %{name}"
   toast_learned_fmt: "Foghlamtha: %{event}"
 
   err_stop_toggle_fmt: "Theip ar scoránú stad: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Theip ar ghníomh an chonsóil: %{err}"
   learn_on: "Foghlaim MIDI: cuir air"
   learn_off: "Foghlaim MIDI: cuir as"
-  learn_trigger: "Foghlaim MIDI"
   learn_clear: "Glan ceangal MIDI"
   learn_waiting: "Ag fanacht le teagmhas MIDI do %{name}…"
   learn_cancel: "Cealaigh"

@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "ストップ"
   stop_actions_channel_fmt: "チャンネル %{num}"
-  stop_action_learn_enable: "MIDI学習 — 有効化"
-  stop_action_learn_disable: "MIDI学習 — 無効化"
-  stop_action_clear: "MIDIバインドをクリア"
 
   modal_tremulant_title: "トレモロ"
-  trem_action_learn_enable: "MIDI学習 — 有効化"
-  trem_action_learn_disable: "MIDI学習 — 無効化"
-  trem_action_clear: "MIDIバインドをクリア"
 
-  modal_learn_title: "MIDI学習"
-  learn_waiting: "MIDIイベントを待機中…"
-  learn_done: "学習済み ✓"
+  binding_key: "キー"
+  learn_control_waiting: "MIDIボタンまたはキーを押してください…"
+  learn_conflict_fmt: "%{input} はすでに使われています: %{name}。代わりにここで使いますか？"
+  learn_use_here: "ここで使う"
+  learn_refused_note_fmt: "%{key} はメインウィンドウで音を鳴らします。別のキーを選んでください。"
+  learn_refused_fixed_fmt: "%{key} には固定の機能があります。別のキーを選んでください。"
+  learn_refused_unknown: "このキーは使えません。別のキーを選んでください。"
+  learn_refused_organ_fmt: "%{event} はすでにオルガン %{name} を読み込みます。別のものを選んでください。"
   learn_timed_out: "タイムアウト — MIDIイベントを受信しませんでした。"
 
   toast_panic: "パニック — すべての音をオフ"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI録音を保存しました"
   toast_rec_audio_started: "オーディオ録音を開始しました"
   toast_rec_audio_saved: "オーディオ録音を保存しました"
-  toast_cleared_stop_fmt: "%{name} ch%{num} のバインドをクリアしました"
-  toast_cleared_tremulant_fmt: "%{name} のバインドをクリアしました"
   toast_learned_fmt: "学習: %{event}"
 
   err_stop_toggle_fmt: "ストップ切替に失敗しました: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "コンソール操作に失敗しました: %{err}"
   learn_on: "MIDI 学習: オン"
   learn_off: "MIDI 学習: オフ"
-  learn_trigger: "MIDI 学習"
   learn_clear: "MIDI 割り当てを消去"
   learn_waiting: "%{name} の MIDI イベントを待っています…"
   learn_cancel: "キャンセル"

@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Registrum"
   stop_actions_channel_fmt: "Canalis %{num}"
-  stop_action_learn_enable: "Discere MIDI — Activare"
-  stop_action_learn_disable: "Discere MIDI — Deactivare"
-  stop_action_clear: "Delere ligamina MIDI"
 
   modal_tremulant_title: "Tremulans"
-  trem_action_learn_enable: "Discere MIDI — Activare"
-  trem_action_learn_disable: "Discere MIDI — Deactivare"
-  trem_action_clear: "Delere ligamina MIDI"
 
-  modal_learn_title: "Disciplina MIDI"
-  learn_waiting: "Exspectans eventum MIDI…"
-  learn_done: "Discitum ✓"
+  binding_key: "Clavis"
+  learn_control_waiting: "Preme bullam MIDI vel clavem…"
+  learn_conflict_fmt: "%{input} iam adhibetur: %{name}. Hic potius adhibere?"
+  learn_use_here: "Hic adhibere"
+  learn_refused_note_fmt: "%{key} notam in fenestra principali canit. Elige aliam."
+  learn_refused_fixed_fmt: "%{key} munus fixum habet. Elige aliam."
+  learn_refused_unknown: "Haec clavis adhiberi non potest. Elige aliam."
+  learn_refused_organ_fmt: "%{event} iam organum %{name} aperit. Elige aliud."
   learn_timed_out: "Tempus exhaustum — nullus eventus MIDI receptus."
 
   toast_panic: "Pavor — omnes notae extinctae"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Inscriptio MIDI servata"
   toast_rec_audio_started: "Inscriptio soni incepta"
   toast_rec_audio_saved: "Inscriptio soni servata"
-  toast_cleared_stop_fmt: "Ligamina deleta pro %{name} cn %{num}"
-  toast_cleared_tremulant_fmt: "Ligamina deleta pro %{name}"
   toast_learned_fmt: "Discitum: %{event}"
 
   err_stop_toggle_fmt: "Permutatio registri defecit: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Actio mensae lusoriae defecit: %{err}"
   learn_on: "MIDI discere: accendere"
   learn_off: "MIDI discere: exstinguere"
-  learn_trigger: "MIDI discere"
   learn_clear: "Nexum MIDI delere"
   learn_waiting: "Eventus MIDI pro %{name} exspectatur…"
   learn_cancel: "Abrogare"

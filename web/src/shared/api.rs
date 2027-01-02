@@ -79,11 +79,47 @@ impl CombinationItem {
     }
 }
 
-/// The MIDI event that presses a button, as text.
+/// Something that a MIDI event or a key of the computer can press.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Control {
+    /// `target` is a stop, coupler, combination or switch.
+    Console {
+        target: String,
+        id: String,
+    },
+    StopChannel {
+        index: usize,
+        channel: u8,
+    },
+    Tremulant {
+        id: String,
+    },
+    Button {
+        button: CombinationButton,
+    },
+}
+
+/// What presses a control.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct ButtonBinding {
-    pub button: CombinationButton,
-    pub event: String,
+pub struct LearnedControl {
+    pub control: Control,
+    /// Two if one switches it on and the other one off.
+    pub events: Vec<String>,
+    pub key: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LearningState {
+    Waiting,
+    Learned,
+    /// The input is used already, and is only taken after a confirmation.
+    Conflict,
+    /// The input can't be used, another one is still waited for.
+    Refused,
+    TimedOut,
+    Cancelled,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -97,17 +133,11 @@ pub struct Combinations {
     /// The registration is not that of the current number any more.
     pub is_changed: bool,
     pub numbered: Vec<CombinationItem>,
-    pub bindings: Vec<ButtonBinding>,
 }
 
 impl Combinations {
     pub fn find_saved(&self, number: u16) -> Option<CombinationItem> {
         self.numbered.iter().find(|c| c.number == number).cloned()
-    }
-
-    pub fn find_event(&self, button: CombinationButton) -> Option<String> {
-        let binding = self.bindings.iter().find(|b| b.button == button)?;
-        Some(binding.event.clone())
     }
 }
 
@@ -122,9 +152,11 @@ pub struct Tremulant {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Item {
     pub index: usize,
+    /// In the definition of the organ.
+    pub id: String,
     pub name: String,
     pub active: bool,
-    /// The MIDI events that operate it, as text.
+    /// The MIDI events and the key that operate it, as text.
     pub binding: Option<String>,
 }
 
@@ -465,11 +497,6 @@ pub struct Folder {
     pub is_drives_view: bool,
 }
 
-#[derive(Deserialize)]
-pub struct LearnStarted {
-    pub target_name: Option<String>,
-}
-
 // ---------- Requests ----------
 
 async fn request(
@@ -535,6 +562,12 @@ pub async fn post_for<T: DeserializeOwned>(
 
 pub async fn delete(path: impl AsRef<str>) -> Result<(), String> {
     request(Method::DELETE, path.as_ref(), None)
+        .await
+        .map(|_| ())
+}
+
+pub async fn delete_with(path: impl AsRef<str>, body: Value) -> Result<(), String> {
+    request(Method::DELETE, path.as_ref(), Some(&body))
         .await
         .map(|_| ())
 }

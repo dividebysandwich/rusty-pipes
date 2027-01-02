@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "ghu'"
   stop_actions_channel_fmt: "Hap %{num}"
-  stop_action_learn_enable: "MIDI ghoj — vum"
-  stop_action_learn_disable: "MIDI ghoj — qul"
-  stop_action_clear: "MIDI rar Qaw'"
 
   modal_tremulant_title: "tremulant"
-  trem_action_learn_enable: "MIDI ghoj — vum"
-  trem_action_learn_disable: "MIDI ghoj — qul"
-  trem_action_clear: "MIDI rar Qaw'"
 
-  modal_learn_title: "MIDI ghoj"
-  learn_waiting: "MIDI tIqDaq loS…"
-  learn_done: "ghojlu'pu' ✓"
+  binding_key: "leQ"
+  learn_control_waiting: "MIDI leQ leQ ghap yI'uy…"
+  learn_conflict_fmt: "%{input} lo'lu'taH: %{name}. naDev lo'lu''a'?"
+  learn_use_here: "naDev yIlo'"
+  learn_refused_note_fmt: "QoQ chu' %{key}. latlh yIwIv."
+  learn_refused_fixed_fmt: "Qu' motlh ghaj %{key}. latlh yIwIv."
+  learn_refused_unknown: "leQvam lo'laHbe'lu'. latlh yIwIv."
+  learn_refused_organ_fmt: "%{name} chu' %{event}. latlh yIwIv."
   learn_timed_out: "poH Hutlh — MIDI tIqDaq Hev Suvbe'."
 
   toast_panic: "QIHchu' — Hoch wabmey choH"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI ghItlh pollu'pu'"
   toast_rec_audio_started: "wab ghItlh taghlu'pu'"
   toast_rec_audio_saved: "wab ghItlh pollu'pu'"
-  toast_cleared_stop_fmt: "%{name} h%{num} rar Qaw'lu'pu'"
-  toast_cleared_tremulant_fmt: "%{name} rar Qaw'lu'pu'"
   toast_learned_fmt: "ghojlu'pu': %{event}"
 
   err_stop_toggle_fmt: "ghu' choHmoH Qapbe': %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "SeHlaw'a' ta' luj: %{err}"
   learn_on: "MIDI ghoj: chu'"
   learn_off: "MIDI ghoj: chu'Ha'"
-  learn_trigger: "MIDI ghoj"
   learn_clear: "MIDI rarghach yIteq"
   learn_waiting: "%{name} MIDI wanI' loS…"
   learn_cancel: "qIl"

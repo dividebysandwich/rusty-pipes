@@ -36,6 +36,49 @@ pub enum MidiEventSpec {
         is_note_off: bool,
     },
     SysEx(Vec<u8>),
+    /// A button that sends a control change, when it is pressed
+    Controller {
+        channel: u8, // 0-15
+        controller: u8,
+    },
+    Program {
+        channel: u8, // 0-15
+        program: u8,
+    },
+}
+
+impl MidiEventSpec {
+    /// A button was let go, which only counts where that was learned on purpose.
+    pub fn is_release(&self) -> bool {
+        matches!(
+            self,
+            Self::Note {
+                is_note_off: true,
+                ..
+            }
+        )
+    }
+
+    /// Pressing and letting go of a key are events of the same button.
+    pub fn is_same_button(&self, other: &Self) -> bool {
+        let key_of = |event: &Self| match event {
+            Self::Note { channel, note, .. } => Some((*channel, *note)),
+            _ => None,
+        };
+        self == other || (key_of(self).is_some() && key_of(self) == key_of(other))
+    }
+
+    /// As `to_string`, but without the state of a note that is pressed.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Note {
+                channel,
+                note,
+                is_note_off: false,
+            } => format!("Ch{} Note {}", channel + 1, note),
+            other => other.to_string(),
+        }
+    }
 }
 
 impl fmt::Display for MidiEventSpec {
@@ -57,6 +100,13 @@ impl fmt::Display for MidiEventSpec {
                 } else {
                     write!(f, "SysEx: {}", hex.join(" "))
                 }
+            }
+            MidiEventSpec::Controller {
+                channel,
+                controller,
+            } => write!(f, "Ch{} CC {}", channel + 1, controller),
+            MidiEventSpec::Program { channel, program } => {
+                write!(f, "Ch{} Program {}", channel + 1, program)
             }
         }
     }

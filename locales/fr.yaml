@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Jeu"
   stop_actions_channel_fmt: "Canal %{num}"
-  stop_action_learn_enable: "Apprentissage MIDI — Activer"
-  stop_action_learn_disable: "Apprentissage MIDI — Désactiver"
-  stop_action_clear: "Effacer les liaisons MIDI"
 
   modal_tremulant_title: "Tremblant"
-  trem_action_learn_enable: "Apprentissage MIDI — Activer"
-  trem_action_learn_disable: "Apprentissage MIDI — Désactiver"
-  trem_action_clear: "Effacer les liaisons MIDI"
 
-  modal_learn_title: "Apprentissage MIDI"
-  learn_waiting: "En attente d'un événement MIDI…"
-  learn_done: "Appris ✓"
+  binding_key: "Touche"
+  learn_control_waiting: "Appuyez sur un bouton MIDI ou une touche…"
+  learn_conflict_fmt: "%{input} est déjà utilisé : %{name}. L'utiliser ici à la place ?"
+  learn_use_here: "Utiliser ici"
+  learn_refused_note_fmt: "%{key} joue une note dans la fenêtre principale. Choisissez-en une autre."
+  learn_refused_fixed_fmt: "%{key} a une fonction fixe. Choisissez-en une autre."
+  learn_refused_unknown: "Cette touche ne peut pas être utilisée. Choisissez-en une autre."
+  learn_refused_organ_fmt: "%{event} charge déjà l'orgue %{name}. Choisissez autre chose."
   learn_timed_out: "Délai dépassé — aucun événement MIDI reçu."
 
   toast_panic: "Panique — toutes notes coupées"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Enregistrement MIDI sauvegardé"
   toast_rec_audio_started: "Enregistrement audio démarré"
   toast_rec_audio_saved: "Enregistrement audio sauvegardé"
-  toast_cleared_stop_fmt: "Liaisons effacées pour %{name} canal %{num}"
-  toast_cleared_tremulant_fmt: "Liaisons effacées pour %{name}"
   toast_learned_fmt: "Appris : %{event}"
 
   err_stop_toggle_fmt: "Échec du changement de jeu : %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Échec de l'action de console : %{err}"
   learn_on: "Apprentissage MIDI : activer"
   learn_off: "Apprentissage MIDI : désactiver"
-  learn_trigger: "Apprentissage MIDI"
   learn_clear: "Effacer l'affectation MIDI"
   learn_waiting: "En attente d'un événement MIDI pour %{name}…"
   learn_cancel: "Annuler"

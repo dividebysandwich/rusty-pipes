@@ -94,11 +94,13 @@ fn process_live_midi_message(
     held_notes: &HeldNotes,
     assigned_inputs: &SharedAssignedInputs,
 ) {
-    if message.len() < 3 {
+    let Some(&status) = message.first() else {
+        return;
+    };
+    let is_program = status & 0xF0 == 0xC0;
+    if message.len() < if is_program { 2 } else { 3 } {
         return;
     }
-
-    let status = message[0];
     // Ignore system real-time messages (0xF8-0xFF)
     if status >= 0xF8 {
         return;
@@ -126,6 +128,14 @@ fn process_live_midi_message(
     };
 
     let keyboard = KeyboardInput::new(device_name, raw_channel);
+    if is_program {
+        let source = MidiSource {
+            keyboard: Some(keyboard),
+            ..channel.into()
+        };
+        let _ = tui_tx.send(TuiMessage::MidiProgram(message[1], source));
+        return;
+    }
     let assigned = assigned_inputs.lock().ok().and_then(|inputs| {
         if msg_type == 0xB0 && is_pedal_controller(message[1]) {
             let is_pedal = |p: &PedalInput| p.keyboard == keyboard && p.controller == message[1];

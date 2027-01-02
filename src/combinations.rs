@@ -94,20 +94,12 @@ pub struct CombinationsView {
     /// The registration is not the one of the current number any more
     pub is_changed: bool,
     pub numbered: Vec<CombinationItem>,
-    pub bindings: Vec<ButtonBinding>,
 }
 
 #[derive(Serialize, ToSchema, Clone, Debug, PartialEq)]
 pub struct CombinationItem {
     pub number: u16,
     pub name: String,
-}
-
-/// The MIDI event that presses a button.
-#[derive(Serialize, ToSchema, Clone, Debug, PartialEq)]
-pub struct ButtonBinding {
-    pub button: CombinationButton,
-    pub event: String,
 }
 
 fn get_settings_path(file_name: &str) -> PathBuf {

@@ -19,7 +19,32 @@ pub enum MusicCommand {
     None,
 }
 
+/// Why nothing can be learned for a key
+#[derive(Debug, PartialEq)]
+pub enum KeyRefusal {
+    PlaysNote,
+    IsFixed,
+}
+
 impl KeyboardLayout {
+    /// Only keys that have nothing to do in the main window and on the web page. The
+    /// function keys call combinations there, but that can be changed.
+    pub fn check_learnable(&self, key: Key) -> Result<(), KeyRefusal> {
+        if matches!(self.map_egui(key), MusicCommand::PlayNote(_)) {
+            return Err(KeyRefusal::PlaysNote);
+        }
+        let name = key.name();
+        let is_letter = name.len() == 1 && name.chars().all(|c| c.is_ascii_alphabetic());
+        let is_function_key =
+            name.len() > 1 && name.starts_with('F') && name[1..].parse::<u8>().is_ok();
+        let is_free = match key {
+            Key::E | Key::R | Key::P => false, // Octave and panic
+            Key::Insert | Key::Home | Key::End | Key::PageUp | Key::PageDown => true,
+            _ => is_letter || is_function_key,
+        };
+        is_free.then_some(()).ok_or(KeyRefusal::IsFixed)
+    }
+
     /// Detects the layout based on the system locale/language.
     pub fn detect() -> Self {
         let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
@@ -143,5 +168,33 @@ impl KeyboardLayout {
             Some(n) => MusicCommand::PlayNote(n),
             None => MusicCommand::None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_free_keys_can_be_learned() {
+        let layout = KeyboardLayout::Qwerty;
+        for key in [Key::F1, Key::F12, Key::A, Key::Q, Key::Home, Key::PageDown] {
+            assert_eq!(layout.check_learnable(key), Ok(()), "{:?}", key);
+        }
+        assert_eq!(layout.check_learnable(Key::Z), Err(KeyRefusal::PlaysNote));
+        for key in [
+            Key::E,
+            Key::P,
+            Key::Num1,
+            Key::Plus,
+            Key::Delete,
+            Key::Escape,
+        ] {
+            assert_eq!(layout.check_learnable(key), Err(KeyRefusal::IsFixed));
+        }
+        // The bottom left key is another one on other keyboards
+        let layout = KeyboardLayout::Qwertz;
+        assert_eq!(layout.check_learnable(Key::Z), Ok(()));
+        assert_eq!(layout.check_learnable(Key::Y), Err(KeyRefusal::PlaysNote));
     }
 }

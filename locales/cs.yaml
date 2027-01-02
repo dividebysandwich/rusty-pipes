@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Rejstřík"
   stop_actions_channel_fmt: "Kanál %{num}"
-  stop_action_learn_enable: "Naučit MIDI — Zapnout"
-  stop_action_learn_disable: "Naučit MIDI — Vypnout"
-  stop_action_clear: "Smazat MIDI vazby"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "Naučit MIDI — Zapnout"
-  trem_action_learn_disable: "Naučit MIDI — Vypnout"
-  trem_action_clear: "Smazat MIDI vazby"
 
-  modal_learn_title: "Učení MIDI"
-  learn_waiting: "Čekání na MIDI událost…"
-  learn_done: "Naučeno ✓"
+  binding_key: "Klávesa"
+  learn_control_waiting: "Stiskněte tlačítko MIDI nebo klávesu…"
+  learn_conflict_fmt: "%{input} se už používá: %{name}. Použít raději zde?"
+  learn_use_here: "Použít zde"
+  learn_refused_note_fmt: "%{key} hraje v hlavním okně tón. Zvolte jinou."
+  learn_refused_fixed_fmt: "%{key} má pevnou funkci. Zvolte jinou."
+  learn_refused_unknown: "Tuto klávesu nelze použít. Zvolte jinou."
+  learn_refused_organ_fmt: "%{event} už načítá varhany %{name}. Zvolte něco jiného."
   learn_timed_out: "Vypršel časový limit — nebyla přijata žádná MIDI událost."
 
   toast_panic: "Panika — všechny noty vypnuty"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Nahrávání MIDI uloženo"
   toast_rec_audio_started: "Nahrávání zvuku spuštěno"
   toast_rec_audio_saved: "Nahrávání zvuku uloženo"
-  toast_cleared_stop_fmt: "Vazby smazány pro %{name} kn %{num}"
-  toast_cleared_tremulant_fmt: "Vazby smazány pro %{name}"
   toast_learned_fmt: "Naučeno: %{event}"
 
   err_stop_toggle_fmt: "Přepnutí rejstříku selhalo: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Akce hracího stolu selhala: %{err}"
   learn_on: "Učení MIDI: zapnout"
   learn_off: "Učení MIDI: vypnout"
-  learn_trigger: "Učení MIDI"
   learn_clear: "Smazat přiřazení MIDI"
   learn_waiting: "Čeká se na MIDI událost pro %{name}…"
   learn_cancel: "Zrušit"

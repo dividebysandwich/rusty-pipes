@@ -15,6 +15,7 @@ use crate::{
     app::{AppMessage, TuiMessage},
     app_state::AppState,
     combinations::{CombinationButton, FUNCTION_KEY_COUNT, function_key_button},
+    control_learning::find_function_key,
     config::{MidiEventSpec, get_available_ir_files, get_reverb_directory},
     gui_console_graphic::GraphicalConsole,
     gui_midi_learn::{LearnTarget, MidiLearnState, draw_midi_learn_modal},
@@ -132,6 +133,7 @@ fn handle_music_keys(
     ctx: &egui::Context,
     app_state: &Arc<Mutex<AppState>>,
     audio_tx: &Sender<AppMessage>,
+    only_releases: bool,
 ) {
     // Only copy what is needed out of the input state; cloning the
     // whole `InputState` every frame is surprisingly expensive.
@@ -152,7 +154,7 @@ fn handle_music_keys(
         else {
             continue;
         };
-        if *repeat {
+        if *repeat || (*pressed && only_releases) {
             continue; // Ignore key repeats for music
         }
         let mut state = app_state.lock().unwrap();
@@ -167,6 +169,79 @@ fn handle_music_keys(
             _ => {} // Ignore None or non-music keys
         }
     }
+}
+
+/// The keys that went down in this frame.
+fn list_pressed_keys(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers)> {
+    let pressed = |event: &egui::Event| match event {
+        egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers,
+            ..
+        } => Some((*key, *modifiers)),
+        _ => None,
+    };
+    ctx.input(|i| i.events.iter().filter_map(pressed).collect())
+}
+
+/// Gives the keys to the control that is being learned. Returns false if there is none.
+fn learn_pressed_keys(ctx: &egui::Context, app_state: &Mutex<AppState>) -> bool {
+    let mut state = app_state.lock().unwrap();
+    state.expire_control_learning();
+    let status = state.learning_status();
+    // What is typed into a field isn't meant for it: the web page may have started it
+    let Some(status) = status.filter(|_| !ctx.text_edit_focused()) else {
+        return false;
+    };
+    for (key, modifiers) in list_pressed_keys(ctx) {
+        if key == egui::Key::Escape {
+            state.cancel_control_learning();
+        } else if !status.has_conflict
+            && modifiers.is_none()
+            && state.is_learning_control()
+            && let Err(e) = state.learn_control_key(key.name())
+        {
+            log::warn!("Could not learn the key {}: {}", key.name(), e);
+        }
+    }
+    true
+}
+
+/// Shown while a control waits for a MIDI event or a key, also if the web page asked for it.
+fn draw_control_learning(ctx: &egui::Context, app_state: &Mutex<AppState>) {
+    let Some(status) = app_state.lock().unwrap().learning_status() else {
+        return;
+    };
+    // It can end without anything happening in the window
+    ctx.request_repaint_after(Duration::from_millis(250));
+    egui::Window::new(status.name.as_str())
+        .id(egui::Id::unique("control_learning"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_max_width(360.0);
+            if let Some(notice) = &status.notice {
+                ui.label(notice);
+            }
+            if !status.has_conflict {
+                ui.label(t!("web.learn_control_waiting"));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(t!("gui.btn_cancel")).clicked() {
+                    app_state.lock().unwrap().cancel_control_learning();
+                }
+                if status.has_conflict && ui.button(t!("web.learn_use_here")).clicked() {
+                    let mut state = app_state.lock().unwrap();
+                    if let Err(e) = state.confirm_control_learning() {
+                        log::warn!("Could not learn the MIDI event or key: {}", e);
+                    }
+                }
+            });
+        });
 }
 
 /// How organ mode is shown on the desktop.
@@ -276,42 +351,29 @@ impl App for EguiApp {
             channels.sort();
         }
 
-        if !self.show_preset_save_modal {
-            let shift = ctx.input(|i| i.modifiers.shift);
+        if !self.show_preset_save_modal && learn_pressed_keys(ctx, &self.app_state) {
+            // Nothing else may use them, but keys that were held are let go
+            handle_music_keys(ctx, &self.app_state, &self.audio_tx, true);
+        } else if !self.show_preset_save_modal {
             let key_pressed = |key: egui::Key| ctx.input(|i| i.key_pressed(key));
 
             // --- Keyboard Music Input---
-            handle_music_keys(ctx, &self.app_state, &self.audio_tx);
+            handle_music_keys(ctx, &self.app_state, &self.audio_tx, false);
 
-            // --- Function Keys ---
-
-            let function_keys = [
-                egui::Key::F1,
-                egui::Key::F2,
-                egui::Key::F3,
-                egui::Key::F4,
-                egui::Key::F5,
-                egui::Key::F6,
-                egui::Key::F7,
-                egui::Key::F8,
-                egui::Key::F9,
-                egui::Key::F10,
-                egui::Key::F11,
-                egui::Key::F12,
-            ];
-            for (i, &key) in function_keys.iter().enumerate() {
-                if key_pressed(key) {
-                    if shift {
-                        self.preset_save_slot = i;
-                        self.preset_save_name = presets[i].as_ref().map_or_else(
-                            || t!("gui.default_preset_name_fmt", num = i + 1).to_string(),
-                            |name| name.clone(),
-                        );
-                        self.show_preset_save_modal = true;
-                    } else {
-                        let mut app_state = self.app_state.lock().unwrap();
-                        app_state.press_button_or_log(function_key_button(i), &self.audio_tx);
-                    }
+            // --- Learned keys, and the function keys for the first combinations ---
+            let is_typing = ctx.memory(|m| m.focused().is_some());
+            for (key, modifiers) in list_pressed_keys(ctx) {
+                let slot = find_function_key(key);
+                if let Some(slot) = slot.filter(|_| modifiers.shift) {
+                    self.preset_save_slot = slot;
+                    self.preset_save_name = presets[slot].as_ref().map_or_else(
+                        || t!("gui.default_preset_name_fmt", num = slot + 1).to_string(),
+                        |name| name.clone(),
+                    );
+                    self.show_preset_save_modal = true;
+                } else if modifiers.is_none() && (slot.is_some() || !is_typing) {
+                    let mut app_state = self.app_state.lock().unwrap();
+                    app_state.press_key_or_log(key, &self.audio_tx);
                 }
             }
             // Gain: + / -
@@ -443,6 +505,7 @@ impl App for EguiApp {
         // Draw modals if needed
         self.draw_preset_save_modal(ctx);
         draw_midi_learn_modal(ctx, self.app_state.clone(), &mut self.midi_learn_state);
+        draw_control_learning(ctx, &self.app_state);
 
         self.organ_manager
             .show(ctx, &self.exit_action, self.app_state.clone());
@@ -569,7 +632,16 @@ impl EguiApp {
             |ui, _class| {
                 let ctx = ui.ctx().clone();
                 // The computer keyboard plays in this window as well.
-                handle_music_keys(&ctx, app_state, audio_tx);
+                let is_learning = learn_pressed_keys(&ctx, app_state);
+                handle_music_keys(&ctx, app_state, audio_tx, is_learning);
+                if !is_learning {
+                    for (key, modifiers) in list_pressed_keys(&ctx) {
+                        if modifiers.is_none() {
+                            app_state.lock().unwrap().press_key_or_log(key, audio_tx);
+                        }
+                    }
+                }
+                draw_control_learning(&ctx, app_state);
                 let frame = egui::Frame {
                     fill: ctx.global_style().visuals.panel_fill,
                     inner_margin: egui::Margin::same(6),

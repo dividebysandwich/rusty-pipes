@@ -25,6 +25,7 @@ use std::{
 };
 
 use crate::combinations::function_key_button;
+use crate::control_learning::FUNCTION_KEYS;
 use crate::app::{AppMessage, MainLoopAction};
 use crate::app_state::AppState;
 use crate::config::{MidiEventSpec, load_organ_library};
@@ -652,12 +653,12 @@ pub fn run_tui_loop(
                                                     if (1..=12).contains(&n)
                                                         && key.modifiers.is_empty() =>
                                                 {
-                                                    let button = function_key_button((n - 1) as usize);
+                                                    let key = FUNCTION_KEYS[n as usize - 1];
                                                     tui_state
                                                         .app_state
                                                         .lock()
                                                         .unwrap()
-                                                        .press_button_or_log(button, &audio_tx);
+                                                        .press_key_or_log(key, &audio_tx);
                                                 }
                                                 // Gain
                                                 KeyCode::Char('+') | KeyCode::Char('=') => {

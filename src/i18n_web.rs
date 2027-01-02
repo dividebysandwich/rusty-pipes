@@ -197,9 +197,6 @@ pub fn web_translations() -> Value {
         t!("combinations.delete").into(),
     );
     s.insert("combination_name".into(), t!("combinations.name").into());
-    s.insert("console_learn_on".into(), t!("console.learn_on").into());
-    s.insert("console_learn_off".into(), t!("console.learn_off").into());
-    s.insert("console_learn_trigger".into(), t!("console.learn_trigger").into());
     s.insert("console_learn_clear".into(), t!("console.learn_clear").into());
     s.insert("console_learn_waiting".into(), t!("console.learn_waiting").into());
     s.insert("console_learn_cancel".into(), t!("console.learn_cancel").into());
@@ -488,38 +485,26 @@ pub fn web_translations() -> Value {
 
     // Modal — stop actions
     s.insert("modal_stop_title".into(), t!("web.modal_stop_title").into());
-    s.insert(
-        "stop_action_learn_enable".into(),
-        t!("web.stop_action_learn_enable").into(),
-    );
-    s.insert(
-        "stop_action_learn_disable".into(),
-        t!("web.stop_action_learn_disable").into(),
-    );
-    s.insert("stop_action_clear".into(), t!("web.stop_action_clear").into());
 
     // Modal — tremulant actions
     s.insert(
         "modal_tremulant_title".into(),
         t!("web.modal_tremulant_title").into(),
     );
-    s.insert(
-        "trem_action_learn_enable".into(),
-        t!("web.trem_action_learn_enable").into(),
-    );
-    s.insert(
-        "trem_action_learn_disable".into(),
-        t!("web.trem_action_learn_disable").into(),
-    );
-    s.insert("trem_action_clear".into(), t!("web.trem_action_clear").into());
 
-    // Modal — MIDI learn
+    // Learning MIDI events and keys
+    s.insert("btn_learn".into(), t!("midi_learn.btn_learn").into());
+    s.insert("btn_clear".into(), t!("midi_learn.btn_clear").into());
+    s.insert("binding_key".into(), t!("web.binding_key").into());
     s.insert(
-        "modal_learn_title".into(),
-        t!("web.modal_learn_title").into(),
+        "learn_control_waiting".into(),
+        t!("web.learn_control_waiting").into(),
     );
-    s.insert("learn_waiting".into(), t!("web.learn_waiting").into());
-    s.insert("learn_done".into(), t!("web.learn_done").into());
+    s.insert(
+        "learn_conflict_fmt".into(),
+        t!("web.learn_conflict_fmt").into(),
+    );
+    s.insert("learn_use_here".into(), t!("web.learn_use_here").into());
     s.insert("learn_timed_out".into(), t!("web.learn_timed_out").into());
 
     // Toasts
@@ -579,14 +564,6 @@ pub fn web_translations() -> Value {
     s.insert(
         "config_midi_summary_complex_fmt".into(),
         t!("web.config_midi_summary_complex_fmt").into(),
-    );
-    s.insert(
-        "toast_cleared_stop_fmt".into(),
-        t!("web.toast_cleared_stop_fmt").into(),
-    );
-    s.insert(
-        "toast_cleared_tremulant_fmt".into(),
-        t!("web.toast_cleared_tremulant_fmt").into(),
     );
     s.insert("toast_learned_fmt".into(), t!("web.toast_learned_fmt").into());
     s.insert(

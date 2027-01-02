@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Регистр"
   stop_actions_channel_fmt: "Канал %{num}"
-  stop_action_learn_enable: "Обучение MIDI — Включить"
-  stop_action_learn_disable: "Обучение MIDI — Выключить"
-  stop_action_clear: "Очистить MIDI привязки"
 
   modal_tremulant_title: "Тремулянт"
-  trem_action_learn_enable: "Обучение MIDI — Включить"
-  trem_action_learn_disable: "Обучение MIDI — Выключить"
-  trem_action_clear: "Очистить MIDI привязки"
 
-  modal_learn_title: "Обучение MIDI"
-  learn_waiting: "Ожидание события MIDI…"
-  learn_done: "Обучено ✓"
+  binding_key: "Клавиша"
+  learn_control_waiting: "Нажмите кнопку MIDI или клавишу…"
+  learn_conflict_fmt: "%{input} уже используется: %{name}. Использовать здесь?"
+  learn_use_here: "Использовать здесь"
+  learn_refused_note_fmt: "%{key} играет ноту в главном окне. Выберите другую."
+  learn_refused_fixed_fmt: "%{key} имеет постоянную функцию. Выберите другую."
+  learn_refused_unknown: "Эту клавишу нельзя использовать. Выберите другую."
+  learn_refused_organ_fmt: "%{event} уже загружает орган %{name}. Выберите другое."
   learn_timed_out: "Время истекло — событие MIDI не получено."
 
   toast_panic: "Паника — все ноты выключены"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Запись MIDI сохранена"
   toast_rec_audio_started: "Запись аудио запущена"
   toast_rec_audio_saved: "Запись аудио сохранена"
-  toast_cleared_stop_fmt: "Привязки очищены для %{name} кн %{num}"
-  toast_cleared_tremulant_fmt: "Привязки очищены для %{name}"
   toast_learned_fmt: "Обучено: %{event}"
 
   err_stop_toggle_fmt: "Не удалось переключить регистр: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Действие пульта не выполнено: %{err}"
   learn_on: "Обучение MIDI: включить"
   learn_off: "Обучение MIDI: выключить"
-  learn_trigger: "Обучение MIDI"
   learn_clear: "Удалить привязку MIDI"
   learn_waiting: "Ожидание MIDI-события для %{name}…"
   learn_cancel: "Отмена"

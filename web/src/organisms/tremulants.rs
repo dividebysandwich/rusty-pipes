@@ -1,11 +1,9 @@
 use crate::atoms::tile::{Look, Tile};
 use crate::molecules::section_head::SectionHead;
 use crate::shared::api;
-use crate::shared::api::Tremulant;
-use crate::shared::connection::{Resource, refresh, start_learning};
-use crate::shared::store::{
-    Action, ActionKind, Dialog, attempt, attempt_spawn, open_dialog, store, t, tf,
-};
+use crate::shared::api::{Control, Tremulant};
+use crate::shared::connection::{Resource, refresh};
+use crate::shared::store::{attempt, open_control_dialog, store, t};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -39,33 +37,9 @@ fn tremulant_name(tremulant: &Tremulant) -> String {
     }
 }
 
-fn open_tremulant_actions(tremulant: Tremulant) {
+fn open_tremulant_dialog(tremulant: Tremulant) {
     let name = tremulant_name(&tremulant);
-    let id = tremulant.id;
-    let learn = {
-        let id = id.clone();
-        move |is_enable: bool| {
-            start_learning(
-                json!({ "target": "tremulant", "tremulant_id": id, "is_enable": is_enable }),
-            )
-        }
-    };
-    let learn_off = learn.clone();
-    let cleared = tf("toast_cleared_tremulant_fmt", &[("name", &name)]);
-    let actions = vec![
-        Action::new(t("trem_action_learn_enable"), move || learn(true)),
-        Action::new(t("trem_action_learn_disable"), move || learn_off(false)),
-        Action::new(t("trem_action_clear"), move || {
-            let path = format!("/midi-bindings/tremulant/{}", api::encode(&id));
-            attempt_spawn(api::delete(path), "err_clear_fmt", Some(cleared.clone()))
-        })
-        .kind(ActionKind::Destructive),
-    ];
-    open_dialog(Dialog::Actions {
-        title: name,
-        description: None,
-        actions,
-    });
+    open_control_dialog((Control::Tremulant { id: tremulant.id }, name));
 }
 
 #[component]
@@ -84,7 +58,7 @@ pub fn TremulantsSection() -> impl IntoView {
         };
         let long = move |_| {
             if let Some(tremulant) = tremulant.get_untracked() {
-                open_tremulant_actions(tremulant);
+                open_tremulant_dialog(tremulant);
             }
         };
         let is_active =

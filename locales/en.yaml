@@ -461,20 +461,19 @@ web:
   # Modal: stop actions
   modal_stop_title: "Stop"
   stop_actions_channel_fmt: "Channel %{num}"
-  stop_action_learn_enable: "MIDI Learn — Enable"
-  stop_action_learn_disable: "MIDI Learn — Disable"
-  stop_action_clear: "Clear MIDI bindings"
 
   # Modal: tremulant actions
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "MIDI Learn — Enable"
-  trem_action_learn_disable: "MIDI Learn — Disable"
-  trem_action_clear: "Clear MIDI bindings"
 
   # Modal: MIDI learn
-  modal_learn_title: "MIDI Learn"
-  learn_waiting: "Waiting for MIDI event…"
-  learn_done: "Learned ✓"
+  binding_key: "Key"
+  learn_control_waiting: "Press a MIDI button or a key…"
+  learn_conflict_fmt: "%{input} is already used: %{name}. Use it here instead?"
+  learn_use_here: "Use here"
+  learn_refused_note_fmt: "%{key} plays a note in the main window. Choose another one."
+  learn_refused_fixed_fmt: "%{key} has a fixed function. Choose another one."
+  learn_refused_unknown: "This key can't be used. Choose another one."
+  learn_refused_organ_fmt: "%{event} already loads the organ %{name}. Choose another one."
   learn_timed_out: "Timed out — no MIDI event received."
 
   # Toasts
@@ -485,8 +484,6 @@ web:
   toast_rec_midi_saved: "MIDI recording saved"
   toast_rec_audio_started: "Audio recording started"
   toast_rec_audio_saved: "Audio recording saved"
-  toast_cleared_stop_fmt: "Cleared bindings for %{name} ch %{num}"
-  toast_cleared_tremulant_fmt: "Cleared bindings for %{name}"
   toast_learned_fmt: "Learned: %{event}"
 
   # Toast errors
@@ -557,7 +554,6 @@ console:
   err_fmt: "Console action failed: %{err}"
   learn_on: "MIDI learn: switch on"
   learn_off: "MIDI learn: switch off"
-  learn_trigger: "MIDI learn"
   learn_clear: "Clear MIDI binding"
   learn_waiting: "Waiting for a MIDI event for %{name}…"
   learn_cancel: "Cancel"

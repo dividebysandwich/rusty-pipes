@@ -2,12 +2,10 @@ use crate::atoms::select_box::SelectBox;
 use crate::atoms::tile::{Look, Tile};
 use crate::molecules::section_head::SectionHead;
 use crate::shared::api;
-use crate::shared::api::Stop;
-use crate::shared::connection::{Resource, refresh, start_learning};
+use crate::shared::api::{Control, Stop};
+use crate::shared::connection::{Resource, refresh};
 use crate::shared::format::{division_name, group_stops, stop_name};
-use crate::shared::store::{
-    Action, ActionKind, Dialog, attempt, attempt_spawn, channel_choices, open_dialog, store, t, tf,
-};
+use crate::shared::store::{Dialog, attempt, channel_choices, open_dialog, store, t, tf};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -35,34 +33,13 @@ fn set_stop(index: usize, channel: u8, active: bool) {
     });
 }
 
-fn open_stop_actions(stop: Stop, channel: u8) {
+fn open_stop_dialog(stop: Stop, channel: u8) {
     let index = stop.index;
-    let number = channel + 1;
-    let learn = move |is_enable: bool| {
-        start_learning(
-            json!({ "target": "stop", "stop_index": index, "channel": channel, "is_enable": is_enable }),
-        )
-    };
-    let cleared = tf(
-        "toast_cleared_stop_fmt",
-        &[("name", &stop.name), ("num", &number)],
-    );
-    let actions = vec![
-        Action::new(t("stop_action_learn_enable"), move || learn(true)),
-        Action::new(t("stop_action_learn_disable"), move || learn(false)),
-        Action::new(t("stop_action_clear"), move || {
-            attempt_spawn(
-                api::delete(format!("/midi-bindings/stop/{index}/{channel}")),
-                "err_clear_fmt",
-                Some(cleared.clone()),
-            )
-        })
-        .kind(ActionKind::Destructive),
-    ];
-    open_dialog(Dialog::Actions {
+    open_dialog(Dialog::Control {
+        control: Control::StopChannel { index, channel },
         title: stop.name,
-        description: Some(tf("stop_actions_channel_fmt", &[("num", &number)])),
-        actions,
+        description: Some(tf("stop_actions_channel_fmt", &[("num", &(channel + 1))])),
+        actions: Vec::new(),
     });
 }
 
@@ -114,7 +91,7 @@ pub fn StopsSection() -> impl IntoView {
         };
         let long = move |_| {
             if let Some(stop) = stop() {
-                open_stop_actions(stop, s.channel.get_untracked());
+                open_stop_dialog(stop, s.channel.get_untracked());
             }
         };
         view! {

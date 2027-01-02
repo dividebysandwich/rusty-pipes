@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Stad"
   stop_actions_channel_fmt: "Seanail %{num}"
-  stop_action_learn_enable: "Ionnsaich MIDI — An comas"
-  stop_action_learn_disable: "Ionnsaich MIDI — À comas"
-  stop_action_clear: "Glan ceanglaichean MIDI"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "Ionnsaich MIDI — An comas"
-  trem_action_learn_disable: "Ionnsaich MIDI — À comas"
-  trem_action_clear: "Glan ceanglaichean MIDI"
 
-  modal_learn_title: "Ionnsachadh MIDI"
-  learn_waiting: "A' feitheamh ri tachartas MIDI…"
-  learn_done: "Air ionnsachadh ✓"
+  binding_key: "Iuchair"
+  learn_control_waiting: "Brùth putan MIDI no iuchair…"
+  learn_conflict_fmt: "Tha %{input} ga chleachdadh mu thràth: %{name}. A chleachdadh an-seo na àite?"
+  learn_use_here: "Cleachd an-seo"
+  learn_refused_note_fmt: "Cluichidh %{key} nota sa phrìomh uinneag. Tagh tè eile."
+  learn_refused_fixed_fmt: "Tha gnìomh stèidhichte aig %{key}. Tagh tè eile."
+  learn_refused_unknown: "Cha ghabh an iuchair seo cleachdadh. Tagh tè eile."
+  learn_refused_organ_fmt: "Luchdaichidh %{event} an t-òrgan %{name} mu thràth. Tagh rud eile."
   learn_timed_out: "Tha an ùine seachad — cha d' fhuaras tachartas MIDI."
 
   toast_panic: "Panaig — gach nota dheth"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Chaidh clàradh MIDI a shàbhaladh"
   toast_rec_audio_started: "Thòisich clàradh fuaim"
   toast_rec_audio_saved: "Chaidh clàradh fuaim a shàbhaladh"
-  toast_cleared_stop_fmt: "Ceanglaichean glanadh airson %{name} sn %{num}"
-  toast_cleared_tremulant_fmt: "Ceanglaichean glanadh airson %{name}"
   toast_learned_fmt: "Air ionnsachadh: %{event}"
 
   err_stop_toggle_fmt: "Dh'fhàillig toglachadh stad: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Dh'fhàillig gnìomh a' chonsoil: %{err}"
   learn_on: "Ionnsachadh MIDI: cuir air"
   learn_off: "Ionnsachadh MIDI: cuir dheth"
-  learn_trigger: "Ionnsachadh MIDI"
   learn_clear: "Glan ceangal MIDI"
   learn_waiting: "A' feitheamh ri tachartas MIDI airson %{name}…"
   learn_cancel: "Sguir dheth"

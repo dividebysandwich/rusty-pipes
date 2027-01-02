@@ -3,14 +3,15 @@
 
 use crate::shared::api;
 use crate::shared::api::{
-    AudioSettings, Console, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations,
+    AudioSettings, Console, Control, LearningState, Mode, ModeAnswer, OrganInfo, RecordingKind,
+    Translations,
 };
 use crate::shared::combinations::is_pressing;
-use crate::shared::store::{Learn, LearnPhase, attempt, store, t, tf, toast, toast_error};
+use crate::shared::store::{Learning, attempt, store, t, tf, toast, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,8 +26,6 @@ const CONNECT_TIMEOUT_MS: u64 = 5000;
 /// Keeps the loading dialog open until the organ is shown, or the next one
 /// starts loading.
 const LOADING_GRACE_MS: u64 = 800;
-/// How long the result of a MIDI-learn request stays visible.
-const LEARN_RESULT_MS: u64 = 1300;
 
 #[derive(Deserialize)]
 #[serde(tag = "type")]
@@ -55,9 +54,12 @@ enum ServerMessage {
         position: u32,
         duration: u32,
     },
-    MidiLearn {
-        state: String,
-        event_description: Option<String>,
+    ControlsChanged,
+    ControlLearning {
+        control: Control,
+        state: LearningState,
+        input: Option<String>,
+        detail: Option<String>,
     },
     LoadingProgress {
         percent: f64,
@@ -74,6 +76,7 @@ pub enum Resource {
     Organ,
     Stops,
     Combinations,
+    Controls,
     Tremulants,
     Console,
     Panels,
@@ -85,10 +88,11 @@ pub enum Resource {
     Config,
 }
 
-const PLAY_RESOURCES: [Resource; 11] = [
+const PLAY_RESOURCES: [Resource; 12] = [
     Resource::Organ,
     Resource::Stops,
     Resource::Combinations,
+    Resource::Controls,
     Resource::Tremulants,
     Resource::Console,
     Resource::Panels,
@@ -124,7 +128,6 @@ struct Connection {
     retry_timer: Option<TimeoutHandle>,
     retry_delay: u64,
     loading_timer: Option<TimeoutHandle>,
-    learn_timer: Option<TimeoutHandle>,
     /// Counts the changes of the mode. An answer that was asked for in
     /// another epoch is about another organ and is dropped.
     epoch: u32,
@@ -180,6 +183,11 @@ async fn fetch(resource: Resource) {
                 && !is_pressing()
             {
                 put(s.combinations, Some(combinations), asked_in);
+            }
+        }
+        Resource::Controls => {
+            if let Ok(controls) = api::get("/controls").await {
+                put(s.controls, controls, asked_in);
             }
         }
         Resource::Tremulants => {
@@ -382,78 +390,60 @@ pub fn set_organ_mode(organ_mode: bool) {
     });
 }
 
-// ---------- MIDI learn ----------
+// ---------- Learning MIDI events and keys ----------
 
-fn clear_learn_timer() {
-    if let Some(timer) = with(|c| c.learn_timer.take()) {
-        timer.clear();
-    }
-}
-
-/// Lets the server wait for a MIDI event for the target that `body` describes.
-pub fn start_learning(body: Value) {
+/// Lets the server wait for a MIDI event or a key that presses the control from then on.
+pub fn start_learning(control: Control) {
+    let learning = store().learning;
+    learning.set(Some(Learning {
+        control: control.clone(),
+        state: LearningState::Waiting,
+        input: String::new(),
+        detail: None,
+    }));
     spawn_local(async move {
-        let request = api::post_for::<api::LearnStarted>("/midi-learn/start", body);
-        if let Some(started) = attempt(request, "err_learn_fmt", None).await {
-            clear_learn_timer();
-            store().learning.set(Some(Learn {
-                target: started.target_name.unwrap_or_default(),
-                phase: LearnPhase::Waiting,
-                event: String::new(),
-            }));
+        let request = api::post("/controls/learn", json!(control));
+        if attempt(request, "err_learn_fmt", None).await.is_none() {
+            learning.set(None);
         }
     });
 }
 
+/// The state only changes with the answer of the server, as that would end what is started until then.
 pub fn cancel_learning() {
-    let learning = store().learning;
-    let was_waiting =
-        learning.with_untracked(|l| l.as_ref().is_some_and(|l| l.phase == LearnPhase::Waiting));
-    clear_learn_timer();
-    learning.set(None);
-    if was_waiting {
-        spawn_local(async {
-            let _ = api::post_empty("/midi-learn/cancel").await;
+    let control = store()
+        .learning
+        .with_untracked(|learning| learning.as_ref().map(|learning| learning.control.clone()));
+    if let Some(control) = control {
+        spawn_local(async move {
+            let request = api::post("/controls/learn/cancel", json!(control));
+            if attempt(request, "err_learn_fmt", None).await.is_none() {
+                store().learning.set(None);
+            }
         });
     }
 }
 
-fn handle_learning(state: &str, event: String) {
+/// Other pages can learn something as well.
+fn handle_learning(change: Learning) {
     let learning = store().learning;
-    let Some(current) = learning
-        .get_untracked()
-        .filter(|l| l.phase == LearnPhase::Waiting)
-    else {
+    let is_own = learning.with_untracked(|own| {
+        own.as_ref()
+            .is_some_and(|own| own.control == change.control)
+    });
+    if !is_own {
         return;
-    };
-    let phase = match state {
-        "captured" => LearnPhase::Captured,
-        "timed_out" => LearnPhase::TimedOut,
-        "idle" => {
-            learning.set(None);
+    }
+    match change.state {
+        LearningState::Waiting | LearningState::Conflict | LearningState::Refused => {
+            learning.set(Some(change));
             return;
         }
-        _ => return,
-    };
-    if phase == LearnPhase::Captured {
-        let shown = if event.is_empty() {
-            "event"
-        } else {
-            event.as_str()
-        };
-        toast(tf("toast_learned_fmt", &[("event", &shown)]));
+        LearningState::Learned => toast(tf("toast_learned_fmt", &[("event", &change.input)])),
+        LearningState::TimedOut => toast_error(t("learn_timed_out")),
+        LearningState::Cancelled => {}
     }
-    learning.set(Some(Learn {
-        phase,
-        event,
-        ..current
-    }));
-    let timer = set_timeout_with_handle(
-        move || learning.set(None),
-        Duration::from_millis(LEARN_RESULT_MS),
-    )
-    .ok();
-    with(|c| c.learn_timer = timer);
+    learning.set(None);
 }
 
 // ---------- The WebSocket ----------
@@ -517,10 +507,18 @@ fn handle_message(message: ServerMessage) {
             refresh(Resource::Recordings);
             toast_error(tf("err_recording_fmt", &[("err", &reason)]))
         }
-        ServerMessage::MidiLearn {
+        ServerMessage::ControlsChanged => refresh(Resource::Controls),
+        ServerMessage::ControlLearning {
+            control,
             state,
-            event_description,
-        } => handle_learning(&state, event_description.unwrap_or_default()),
+            input,
+            detail,
+        } => handle_learning(Learning {
+            control,
+            state,
+            input: input.unwrap_or_default(),
+            detail,
+        }),
         ServerMessage::LoadingProgress { percent, message } => {
             set_loading(Some((percent.clamp(0.0, 1.0), message)));
         }
@@ -601,6 +599,8 @@ pub fn connect() {
         }
         with(|c| c.retry_delay = MIN_DELAY_MS);
         store().status.set(crate::shared::store::Status::Connected);
+        // What became of it may have been missed while there was no connection
+        cancel_learning();
         refetch_all();
     });
     let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {

@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Regiszter"
   stop_actions_channel_fmt: "%{num}. csatorna"
-  stop_action_learn_enable: "MIDI tanulás — Engedélyezés"
-  stop_action_learn_disable: "MIDI tanulás — Letiltás"
-  stop_action_clear: "MIDI hozzárendelések törlése"
 
   modal_tremulant_title: "Tremuláns"
-  trem_action_learn_enable: "MIDI tanulás — Engedélyezés"
-  trem_action_learn_disable: "MIDI tanulás — Letiltás"
-  trem_action_clear: "MIDI hozzárendelések törlése"
 
-  modal_learn_title: "MIDI tanulás"
-  learn_waiting: "MIDI eseményre várok…"
-  learn_done: "Megtanulva ✓"
+  binding_key: "Billentyű"
+  learn_control_waiting: "Nyomjon meg egy MIDI-gombot vagy egy billentyűt…"
+  learn_conflict_fmt: "%{input} már használatban van: %{name}. Inkább itt használja?"
+  learn_use_here: "Használat itt"
+  learn_refused_note_fmt: "%{key} hangot játszik a főablakban. Válasszon másikat."
+  learn_refused_fixed_fmt: "%{key} rögzített funkciójú. Válasszon másikat."
+  learn_refused_unknown: "Ez a billentyű nem használható. Válasszon másikat."
+  learn_refused_organ_fmt: "%{event} már betölti ezt az orgonát: %{name}. Válasszon mást."
   learn_timed_out: "Időtúllépés — nem érkezett MIDI esemény."
 
   toast_panic: "Pánik — minden hang elnémítva"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI felvétel mentve"
   toast_rec_audio_started: "Hangfelvétel elindítva"
   toast_rec_audio_saved: "Hangfelvétel mentve"
-  toast_cleared_stop_fmt: "%{name} %{num}. csatorna hozzárendelései törölve"
-  toast_cleared_tremulant_fmt: "%{name} hozzárendelései törölve"
   toast_learned_fmt: "Megtanulva: %{event}"
 
   err_stop_toggle_fmt: "Regiszter kapcsolása sikertelen: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "A játszóasztal-művelet sikertelen: %{err}"
   learn_on: "MIDI-tanítás: bekapcsolás"
   learn_off: "MIDI-tanítás: kikapcsolás"
-  learn_trigger: "MIDI-tanítás"
   learn_clear: "MIDI-hozzárendelés törlése"
   learn_waiting: "Várakozás MIDI-eseményre ehhez: %{name}…"
   learn_cancel: "Mégse"

@@ -1,10 +1,8 @@
 use crate::shared::api;
-use crate::shared::api::{CombinationButton, CombinationItem};
-use crate::shared::connection::{Resource, refresh, start_learning};
-use crate::shared::store::{Action, ActionKind, Dialog, attempt, open_dialog, store, t};
-use leptos::prelude::*;
+use crate::shared::api::{CombinationButton, CombinationItem, Control};
+use crate::shared::connection::{Resource, refresh};
+use crate::shared::store::{Action, ActionKind, Dialog, attempt, open_dialog, t};
 use leptos::task::spawn_local;
-use serde_json::json;
 
 /// Sends a change and shows the combinations as they are afterwards.
 pub fn change(request: impl Future<Output = Result<(), String>> + 'static) {
@@ -20,28 +18,19 @@ pub fn open_combination_menu(
     label: String,
     saved: Option<CombinationItem>,
 ) {
-    let combinations = store().combinations;
-    let event = combinations.with_untracked(|all| all.as_ref()?.find_event(button));
     let mut actions = Vec::new();
-    if let Some(saved) = saved.clone() {
+    if let Some(saved) = saved {
+        let number = saved.number;
         actions.push(Action::new(t("recording_rename"), move || {
             open_dialog(Dialog::RenameCombination(saved.clone()))
         }));
-    }
-    actions.push(Action::new(t("console_learn_trigger"), move || {
-        start_learning(json!({ "target": "combination", "button": button }))
-    }));
-    if event.is_some() {
-        let clear = move || change(api::post("/midi-bindings/combination/clear", json!(button)));
-        actions.push(Action::new(t("console_learn_clear"), clear).kind(ActionKind::Destructive));
-    }
-    if let Some(CombinationItem { number, .. }) = saved {
         let delete = move || change(api::delete(format!("/combinations/{number}")));
         actions.push(Action::new(t("combination_delete"), delete).kind(ActionKind::Destructive));
     }
-    open_dialog(Dialog::Actions {
+    open_dialog(Dialog::Control {
+        control: Control::Button { button },
         title: label,
-        description: event.map(|event| format!("MIDI: {event}")),
+        description: None,
         actions,
     });
 }

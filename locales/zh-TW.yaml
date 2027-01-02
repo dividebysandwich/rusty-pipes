@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "音栓"
   stop_actions_channel_fmt: "通道 %{num}"
-  stop_action_learn_enable: "MIDI學習 — 啟用"
-  stop_action_learn_disable: "MIDI學習 — 停用"
-  stop_action_clear: "清除MIDI繫結"
 
   modal_tremulant_title: "顫音"
-  trem_action_learn_enable: "MIDI學習 — 啟用"
-  trem_action_learn_disable: "MIDI學習 — 停用"
-  trem_action_clear: "清除MIDI繫結"
 
-  modal_learn_title: "MIDI學習"
-  learn_waiting: "等待MIDI事件…"
-  learn_done: "已學習 ✓"
+  binding_key: "按鍵"
+  learn_control_waiting: "請按下 MIDI 按鈕或按鍵…"
+  learn_conflict_fmt: "%{input} 已被使用：%{name}。要改在這裡使用嗎？"
+  learn_use_here: "在此使用"
+  learn_refused_note_fmt: "%{key} 在主視窗中用於演奏音符。請選擇其他按鍵。"
+  learn_refused_fixed_fmt: "%{key} 有固定功能。請選擇其他按鍵。"
+  learn_refused_unknown: "此按鍵無法使用。請選擇其他按鍵。"
+  learn_refused_organ_fmt: "%{event} 已用於載入管風琴 %{name}。請選擇其他。"
   learn_timed_out: "逾時 — 未接收到MIDI事件。"
 
   toast_panic: "緊急 — 關閉所有音符"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI錄製已儲存"
   toast_rec_audio_started: "音訊錄製已開始"
   toast_rec_audio_saved: "音訊錄製已儲存"
-  toast_cleared_stop_fmt: "已清除 %{name} 通道%{num} 的繫結"
-  toast_cleared_tremulant_fmt: "已清除 %{name} 的繫結"
   toast_learned_fmt: "已學習: %{event}"
 
   err_stop_toggle_fmt: "音栓切換失敗: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "演奏台操作失敗：%{err}"
   learn_on: "MIDI 學習：開啟"
   learn_off: "MIDI 學習：關閉"
-  learn_trigger: "MIDI 學習"
   learn_clear: "清除 MIDI 綁定"
   learn_waiting: "正在等待 %{name} 的 MIDI 事件…"
   learn_cancel: "取消"

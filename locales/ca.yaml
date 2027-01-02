@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Registre"
   stop_actions_channel_fmt: "Canal %{num}"
-  stop_action_learn_enable: "Aprendre MIDI — Activar"
-  stop_action_learn_disable: "Aprendre MIDI — Desactivar"
-  stop_action_clear: "Esborrar bindings MIDI"
 
   modal_tremulant_title: "Trèmol"
-  trem_action_learn_enable: "Aprendre MIDI — Activar"
-  trem_action_learn_disable: "Aprendre MIDI — Desactivar"
-  trem_action_clear: "Esborrar bindings MIDI"
 
-  modal_learn_title: "Aprenentatge MIDI"
-  learn_waiting: "Esperant un esdeveniment MIDI…"
-  learn_done: "Après ✓"
+  binding_key: "Tecla"
+  learn_control_waiting: "Premeu un botó MIDI o una tecla…"
+  learn_conflict_fmt: "%{input} ja s'utilitza: %{name}. Voleu utilitzar-lo aquí?"
+  learn_use_here: "Utilitza aquí"
+  learn_refused_note_fmt: "%{key} toca una nota a la finestra principal. Trieu-ne una altra."
+  learn_refused_fixed_fmt: "%{key} té una funció fixa. Trieu-ne una altra."
+  learn_refused_unknown: "Aquesta tecla no es pot utilitzar. Trieu-ne una altra."
+  learn_refused_organ_fmt: "%{event} ja carrega l'orgue %{name}. Trieu-ne un altre."
   learn_timed_out: "Temps esgotat — no s'ha rebut cap esdeveniment MIDI."
 
   toast_panic: "Pànic — totes les notes apagades"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Gravació MIDI desada"
   toast_rec_audio_started: "Gravació d'àudio iniciada"
   toast_rec_audio_saved: "Gravació d'àudio desada"
-  toast_cleared_stop_fmt: "Bindings esborrats per a %{name} ch %{num}"
-  toast_cleared_tremulant_fmt: "Bindings esborrats per a %{name}"
   toast_learned_fmt: "Après: %{event}"
 
   err_stop_toggle_fmt: "Error en alternar registre: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "L'acció de consola ha fallat: %{err}"
   learn_on: "Aprèn MIDI: encendre"
   learn_off: "Aprèn MIDI: apagar"
-  learn_trigger: "Aprèn MIDI"
   learn_clear: "Esborra l'assignació MIDI"
   learn_waiting: "S'espera un esdeveniment MIDI per a %{name}…"
   learn_cancel: "Cancel·la"

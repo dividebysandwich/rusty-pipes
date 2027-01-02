@@ -75,8 +75,14 @@ pub enum ConsoleAction {
         #[serde(default = "default_true")]
         enable: bool,
     },
+    /// Waits for a MIDI event or a key of the computer that switches a stop or coupler to the
+    /// other state, or calls a combination. Nothing else uses it from then on.
+    LearnToggle {
+        target: ConsoleTargetKind,
+        index: usize,
+    },
     CancelLearn,
-    /// Removes the MIDI binding of a stop, coupler or combination.
+    /// Removes the MIDI events and the key of a stop, coupler or combination.
     ClearBinding {
         target: ConsoleTargetKind,
         index: usize,
@@ -1383,6 +1389,8 @@ fn saved_registration(organ: &Organ, elements: &[(ConsoleElement, bool)]) -> Sav
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ItemView {
     pub index: usize,
+    /// In the definition of the organ
+    pub id: String,
     pub name: String,
     pub active: bool,
     /// The MIDI event(s) bound to this element, for display.
@@ -1460,6 +1468,7 @@ impl ConsoleState {
     pub fn view(&self, organ: &Organ, organ_mode: bool, tremulants: &BTreeSet<String>) -> ConsoleView {
         let combination_item = |index: usize| ItemView {
             index,
+            id: organ.combinations[index].id.clone(),
             name: organ.combinations[index].name.clone(),
             active: false,
             binding: None,
@@ -1478,6 +1487,7 @@ impl ConsoleState {
                     for &si in &division.stop_indices {
                         stops.push(ItemView {
                             index: si,
+                            id: organ.stops[si].id_str.clone(),
                             name: organ.stops[si].name.clone(),
                             active: self.is_stop_drawn(organ, si),
                             binding: None,
@@ -1503,6 +1513,7 @@ impl ConsoleState {
                         .filter(|(_, c)| c.source_manual == index)
                         .map(|(i, c)| ItemView {
                             index: i,
+                            id: c.id.clone(),
                             name: c.name.clone(),
                             active: self.is_coupler_drawn(organ, i),
                             binding: None,
@@ -1558,6 +1569,7 @@ impl ConsoleState {
                 .iter()
                 .map(|&index| ItemView {
                     index,
+                    id: organ.switches[index].id.clone(),
                     name: organ.switches[index].name.clone(),
                     active: {
                         let lamp = organ.switches[index].lamp.unwrap_or(index);

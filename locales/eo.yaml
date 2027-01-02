@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Registro"
   stop_actions_channel_fmt: "Kanalo %{num}"
-  stop_action_learn_enable: "Lerni MIDI — Ŝalti"
-  stop_action_learn_disable: "Lerni MIDI — Malŝalti"
-  stop_action_clear: "Forigi MIDI-ligilojn"
 
   modal_tremulant_title: "Tremolulo"
-  trem_action_learn_enable: "Lerni MIDI — Ŝalti"
-  trem_action_learn_disable: "Lerni MIDI — Malŝalti"
-  trem_action_clear: "Forigi MIDI-ligilojn"
 
-  modal_learn_title: "MIDI-lerno"
-  learn_waiting: "Atendas MIDI-eventon…"
-  learn_done: "Lernita ✓"
+  binding_key: "Klavo"
+  learn_control_waiting: "Premu MIDI-butonon aŭ klavon…"
+  learn_conflict_fmt: "%{input} jam estas uzata: %{name}. Ĉu uzi ĝin ĉi tie anstataŭe?"
+  learn_use_here: "Uzi ĉi tie"
+  learn_refused_note_fmt: "%{key} ludas noton en la ĉefa fenestro. Elektu alian."
+  learn_refused_fixed_fmt: "%{key} havas fiksan funkcion. Elektu alian."
+  learn_refused_unknown: "Ĉi tiu klavo ne estas uzebla. Elektu alian."
+  learn_refused_organ_fmt: "%{event} jam ŝargas la orgenon %{name}. Elektu ion alian."
   learn_timed_out: "Tempo elĉerpiĝis — neniu MIDI-evento ricevita."
 
   toast_panic: "Paniko — ĉiuj notoj malŝaltitaj"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI-registrado konservita"
   toast_rec_audio_started: "Aŭd-registrado komencita"
   toast_rec_audio_saved: "Aŭd-registrado konservita"
-  toast_cleared_stop_fmt: "Ligiloj forigitaj por %{name} kn %{num}"
-  toast_cleared_tremulant_fmt: "Ligiloj forigitaj por %{name}"
   toast_learned_fmt: "Lernita: %{event}"
 
   err_stop_toggle_fmt: "Registro-baskulo malsukcesis: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Ago de la ludtablo malsukcesis: %{err}"
   learn_on: "MIDI-lernado: ŝalti"
   learn_off: "MIDI-lernado: malŝalti"
-  learn_trigger: "MIDI-lernado"
   learn_clear: "Forigi MIDI-ligon"
   learn_waiting: "Atendante MIDI-eventon por %{name}…"
   learn_cancel: "Nuligi"

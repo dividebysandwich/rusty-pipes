@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Register"
   stop_actions_channel_fmt: "Kanaal %{num}"
-  stop_action_learn_enable: "MIDI Leren — Inschakelen"
-  stop_action_learn_disable: "MIDI Leren — Uitschakelen"
-  stop_action_clear: "MIDI-bindings wissen"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "MIDI Leren — Inschakelen"
-  trem_action_learn_disable: "MIDI Leren — Uitschakelen"
-  trem_action_clear: "MIDI-bindings wissen"
 
-  modal_learn_title: "MIDI Leren"
-  learn_waiting: "Wachten op MIDI-gebeurtenis…"
-  learn_done: "Geleerd ✓"
+  binding_key: "Toets"
+  learn_control_waiting: "Druk op een MIDI-knop of een toets…"
+  learn_conflict_fmt: "%{input} wordt al gebruikt: %{name}. In plaats daarvan hier gebruiken?"
+  learn_use_here: "Hier gebruiken"
+  learn_refused_note_fmt: "%{key} speelt een noot in het hoofdvenster. Kies een andere."
+  learn_refused_fixed_fmt: "%{key} heeft een vaste functie. Kies een andere."
+  learn_refused_unknown: "Deze toets kan niet worden gebruikt. Kies een andere."
+  learn_refused_organ_fmt: "%{event} laadt al het orgel %{name}. Kies iets anders."
   learn_timed_out: "Tijd verstreken — geen MIDI-gebeurtenis ontvangen."
 
   toast_panic: "Paniek — alle noten uit"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI-opname opgeslagen"
   toast_rec_audio_started: "Audio-opname gestart"
   toast_rec_audio_saved: "Audio-opname opgeslagen"
-  toast_cleared_stop_fmt: "Bindings gewist voor %{name} kn %{num}"
-  toast_cleared_tremulant_fmt: "Bindings gewist voor %{name}"
   toast_learned_fmt: "Geleerd: %{event}"
 
   err_stop_toggle_fmt: "Register schakelen mislukt: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Speeltafelactie mislukt: %{err}"
   learn_on: "MIDI leren: inschakelen"
   learn_off: "MIDI leren: uitschakelen"
-  learn_trigger: "MIDI leren"
   learn_clear: "MIDI-toewijzing wissen"
   learn_waiting: "Wachten op een MIDI-gebeurtenis voor %{name}…"
   learn_cancel: "Annuleren"

@@ -7,11 +7,11 @@ use crate::atoms::slider::Slider;
 use crate::atoms::tile::{Look, Tile};
 use crate::molecules::tile_group::TileGroup;
 use crate::organisms::input_assignment::{Assignable, InputAssignment};
-use crate::organisms::learn_menu::open_learn_menu;
 use crate::shared::api;
 use crate::shared::api::{Console, Item};
 use crate::shared::connection::operate;
-use crate::shared::store::{attempt_spawn, channel_choices, store, t};
+use crate::shared::panel_logic::to_learnable;
+use crate::shared::store::{attempt_spawn, channel_choices, open_control_dialog, store, t};
 use leptos::prelude::*;
 use serde_json::{Value, json};
 
@@ -78,7 +78,7 @@ fn item_tile(
     let long = kind.map(|kind| {
         Callback::new(move |_| {
             if let Some(item) = item.get_untracked() {
-                open_learn_menu((kind, item));
+                open_control_dialog(to_learnable(kind, &item));
             }
         })
     });
@@ -91,13 +91,7 @@ fn item_tile(
         })
     };
     let binding = Signal::derive(move || {
-        item.with(|item| {
-            item.as_ref().and_then(|item| {
-                item.binding
-                    .as_ref()
-                    .map(|binding| format!("MIDI: {binding}"))
-            })
-        })
+        item.with(|item| item.as_ref().and_then(|item| item.binding.clone()))
     });
     let is_active =
         Signal::derive(move || item.with(|item| item.as_ref().is_some_and(|item| item.active)));

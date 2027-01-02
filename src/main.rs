@@ -32,6 +32,7 @@ mod combinations;
 mod config;
 mod console_graphics;
 mod console_state;
+mod control_learning;
 mod gui;
 mod gui_config;
 mod gui_console;

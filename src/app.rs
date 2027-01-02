@@ -2,6 +2,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::control_learning::LearningState;
+use crate::midi_control::Control;
 use crate::midi_keyboards::MidiSource;
 use crate::recordings::{RecordingFormat, RecordingKind};
 
@@ -49,6 +51,16 @@ pub enum WsMessage {
         state: String,
         target_name: Option<String>,
         event_description: Option<String>,
+    },
+    /// What the MIDI events and keys press
+    ControlsChanged,
+    /// How far learning an input for a control is
+    ControlLearning {
+        control: Control,
+        state: LearningState,
+        input: Option<String>,
+        /// What the input is used for already, or why it can't be used
+        detail: Option<String>,
     },
     /// Periodic update from the organ-loading thread, mirroring the local
     /// progress bar. Web clients connected to the (single, long-lived)
@@ -170,6 +182,7 @@ pub enum TuiMessage {
     MidiSysEx(Vec<u8>),
     /// A continuous controller moved. (controller, value, source)
     MidiControlChange(u8, u8, MidiSource),
+    MidiProgram(u8, MidiSource), // Program and source
     ForceClose,
 }
 

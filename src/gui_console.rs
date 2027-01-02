@@ -18,6 +18,22 @@ pub struct ConsoleResponse {
 
 const MANUAL_WIDTH: f32 = 230.0;
 
+/// Menu item that learns one MIDI event or key.
+pub fn learn_toggle_item(
+    ui: &mut egui::Ui,
+    kind: &ConsoleTargetKind,
+    index: usize,
+    actions: &mut Vec<ConsoleAction>,
+) {
+    if ui.button(t!("midi_learn.btn_learn")).clicked() {
+        actions.push(ConsoleAction::LearnToggle {
+            target: kind.clone(),
+            index,
+        });
+        ui.close();
+    }
+}
+
 /// Adds the MIDI-learn context menu (right click) and the binding tooltip
 /// to a console button, and reports whether it was clicked.
 fn with_learn_menu(
@@ -28,10 +44,11 @@ fn with_learn_menu(
 ) -> bool {
     let clicked = button.clicked();
     let button = match &item.binding {
-        Some(binding) => button.on_hover_text(format!("MIDI: {}", binding)),
+        Some(binding) => button.on_hover_text(binding),
         None => button,
     };
     button.context_menu(|ui| {
+        learn_toggle_item(ui, &kind, item.index, actions);
         let mut learn = |ui: &mut egui::Ui, label: String, enable: bool| {
             if ui.button(label).clicked() {
                 actions.push(ConsoleAction::Learn {
@@ -42,9 +59,7 @@ fn with_learn_menu(
                 ui.close();
             }
         };
-        if kind == ConsoleTargetKind::Combination {
-            learn(ui, t!("console.learn_trigger").to_string(), true);
-        } else {
+        if kind != ConsoleTargetKind::Combination {
             learn(ui, t!("console.learn_on").to_string(), true);
             learn(ui, t!("console.learn_off").to_string(), false);
         }

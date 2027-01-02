@@ -86,7 +86,7 @@ pub fn draw_midi_learn_modal(
                     }
                 }
                 // Save immediately
-                let _ = state.midi_control_map.save(&state.organ_id);
+                state.controls_changed();
 
                 // Reset learning state
                 learn_state.learning_slot = None;
@@ -272,7 +272,7 @@ fn draw_tremulant_row(
     if cleared {
         let mut state = app_state.lock().unwrap();
         state.midi_control_map.clear_tremulant(trem_id);
-        let _ = state.midi_control_map.save(&state.organ_id);
+        state.controls_changed();
     }
 }
 
@@ -295,7 +295,7 @@ fn draw_preset_row(
     if cleared {
         let mut state = app_state.lock().unwrap();
         state.midi_control_map.clear_button(&function_key_button(slot));
-        let _ = state.midi_control_map.save(&state.organ_id);
+        state.controls_changed();
     }
 }
 
@@ -329,7 +329,7 @@ fn draw_stop_grid(
                 if cleared {
                     let mut state = app_state.lock().unwrap();
                     state.midi_control_map.clear_stop(stop_idx, channel);
-                    let _ = state.midi_control_map.save(&state.organ_id);
+                    state.controls_changed();
                 }
             }
         });

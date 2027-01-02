@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Register"
   stop_actions_channel_fmt: "Kanal %{num}"
-  stop_action_learn_enable: "MIDI Lær — Aktiver"
-  stop_action_learn_disable: "MIDI Lær — Deaktiver"
-  stop_action_clear: "Fjern MIDI-bindinger"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "MIDI Lær — Aktiver"
-  trem_action_learn_disable: "MIDI Lær — Deaktiver"
-  trem_action_clear: "Fjern MIDI-bindinger"
 
-  modal_learn_title: "MIDI Lær"
-  learn_waiting: "Venter på MIDI-hendelse…"
-  learn_done: "Lært ✓"
+  binding_key: "Tast"
+  learn_control_waiting: "Trykk på en MIDI-knapp eller en tast…"
+  learn_conflict_fmt: "%{input} er allerede i bruk: %{name}. Bruke den her i stedet?"
+  learn_use_here: "Bruk her"
+  learn_refused_note_fmt: "%{key} spiller en tone i hovedvinduet. Velg en annen."
+  learn_refused_fixed_fmt: "%{key} har en fast funksjon. Velg en annen."
+  learn_refused_unknown: "Denne tasten kan ikke brukes. Velg en annen."
+  learn_refused_organ_fmt: "%{event} laster allerede orgelet %{name}. Velg noe annet."
   learn_timed_out: "Tidsavbrudd — ingen MIDI-hendelse mottatt."
 
   toast_panic: "Panikk — alle toner av"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI-opptak lagret"
   toast_rec_audio_started: "Lydopptak startet"
   toast_rec_audio_saved: "Lydopptak lagret"
-  toast_cleared_stop_fmt: "Bindinger fjernet for %{name} kn %{num}"
-  toast_cleared_tremulant_fmt: "Bindinger fjernet for %{name}"
   toast_learned_fmt: "Lært: %{event}"
 
   err_stop_toggle_fmt: "Registerveksling mislyktes: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Spillebordhandling mislyktes: %{err}"
   learn_on: "MIDI-læring: slå på"
   learn_off: "MIDI-læring: slå av"
-  learn_trigger: "MIDI-læring"
   learn_clear: "Fjern MIDI-tilknytning"
   learn_waiting: "Venter på en MIDI-hendelse for %{name}…"
   learn_cancel: "Avbryt"

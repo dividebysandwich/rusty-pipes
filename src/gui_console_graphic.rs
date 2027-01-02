@@ -13,6 +13,7 @@ use crate::console_graphics::{
     PanelTarget, PanelText, load_rgba,
 };
 use crate::console_state::ConsoleAction;
+use crate::gui_console::learn_toggle_item;
 use crate::gui_theme::{Tone, pill};
 use crate::midi_control::ConsoleTargetKind;
 use crate::organ::ConsoleElement;
@@ -609,6 +610,7 @@ fn learn_menu(ui: &mut egui::Ui, button: &PanelButton, actions: &mut Vec<Console
         ui.label(egui::RichText::new(&button.name).strong());
         ui.separator();
     }
+    learn_toggle_item(ui, &kind, index, actions);
     let mut learn = |ui: &mut egui::Ui, label: String, enable: bool| {
         if ui.button(label).clicked() {
             actions.push(ConsoleAction::Learn {
@@ -619,9 +621,7 @@ fn learn_menu(ui: &mut egui::Ui, button: &PanelButton, actions: &mut Vec<Console
             ui.close();
         }
     };
-    if kind == ConsoleTargetKind::Combination {
-        learn(ui, t!("console.learn_trigger").to_string(), true);
-    } else {
+    if kind != ConsoleTargetKind::Combination {
         learn(ui, t!("console.learn_on").to_string(), true);
         learn(ui, t!("console.learn_off").to_string(), false);
     }

@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Głos"
   stop_actions_channel_fmt: "Kanał %{num}"
-  stop_action_learn_enable: "Naucz MIDI — Włącz"
-  stop_action_learn_disable: "Naucz MIDI — Wyłącz"
-  stop_action_clear: "Wyczyść powiązania MIDI"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "Naucz MIDI — Włącz"
-  trem_action_learn_disable: "Naucz MIDI — Wyłącz"
-  trem_action_clear: "Wyczyść powiązania MIDI"
 
-  modal_learn_title: "Nauka MIDI"
-  learn_waiting: "Oczekiwanie na zdarzenie MIDI…"
-  learn_done: "Nauczono ✓"
+  binding_key: "Klawisz"
+  learn_control_waiting: "Naciśnij przycisk MIDI lub klawisz…"
+  learn_conflict_fmt: "%{input} jest już używane: %{name}. Użyć tutaj?"
+  learn_use_here: "Użyj tutaj"
+  learn_refused_note_fmt: "%{key} gra dźwięk w głównym oknie. Wybierz inny."
+  learn_refused_fixed_fmt: "%{key} ma stałą funkcję. Wybierz inny."
+  learn_refused_unknown: "Tego klawisza nie można użyć. Wybierz inny."
+  learn_refused_organ_fmt: "%{event} już wczytuje organy %{name}. Wybierz coś innego."
   learn_timed_out: "Przekroczono czas — nie odebrano zdarzenia MIDI."
 
   toast_panic: "Panika — wszystkie nuty wyłączone"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "Nagrywanie MIDI zapisane"
   toast_rec_audio_started: "Nagrywanie audio rozpoczęte"
   toast_rec_audio_saved: "Nagrywanie audio zapisane"
-  toast_cleared_stop_fmt: "Wyczyszczono powiązania dla %{name} kn %{num}"
-  toast_cleared_tremulant_fmt: "Wyczyszczono powiązania dla %{name}"
   toast_learned_fmt: "Nauczono: %{event}"
 
   err_stop_toggle_fmt: "Przełączenie głosu nie powiodło się: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Akcja kontuaru nie powiodła się: %{err}"
   learn_on: "Nauka MIDI: włącz"
   learn_off: "Nauka MIDI: wyłącz"
-  learn_trigger: "Nauka MIDI"
   learn_clear: "Usuń przypisanie MIDI"
   learn_waiting: "Oczekiwanie na zdarzenie MIDI dla %{name}…"
   learn_cancel: "Anuluj"

@@ -11,7 +11,7 @@ use web_sys::ResizeObserver;
 #[component]
 pub fn Shell(
     #[prop(into)] title: Signal<String>,
-    tabs: Vec<(&'static str, String)>,
+    #[prop(into)] tabs: Signal<Vec<(&'static str, String)>>,
     tab: RwSignal<String>,
     #[prop(optional)] actions: Option<AnyView>,
     /// Stays at the bottom on every tab.
@@ -60,7 +60,7 @@ pub fn Shell(
                 {actions}
             </div>
             <nav class="col-span-full flex gap-1 overflow-x-auto [scrollbar-width:none] lg:col-span-1" role="tablist">
-                {tabs
+                {move || tabs.get()
                     .into_iter()
                     .map(|(id, text)| {
                         view! {

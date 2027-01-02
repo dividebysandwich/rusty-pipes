@@ -10,7 +10,7 @@ use crate::config::stable_midi_name;
 
 /// A real keyboard. The channel is the one the device sends, because several
 /// keyboards of a console often share one device and only differ in their channel.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyboardInput {
     /// The name of the MIDI port, which can tell equal devices apart.
     pub port: String,
@@ -44,6 +44,12 @@ pub struct PedalInput {
 /// other controllers, the fine half of a velocity and channel modes can't.
 pub fn is_pedal_controller(controller: u8) -> bool {
     !matches!(controller, 0 | 6 | 32..=63 | 88 | 96..=101 | 120..)
+}
+
+/// Whether a controller can be a button. Wheels, breath, foot, volume and expression can't:
+/// one that moves a little would be learned instead of the button that is pressed.
+pub fn is_button_controller(controller: u8) -> bool {
+    is_pedal_controller(controller) && !matches!(controller, 1 | 2 | 4 | 7 | 11)
 }
 
 /// Where a MIDI message comes from.

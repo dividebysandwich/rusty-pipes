@@ -1,12 +1,7 @@
 use leptos::prelude::*;
 
-/// The buttons at the end of a dialog, one below the other if `stacked`.
+/// The buttons at the end of a dialog.
 #[component]
-pub fn DialogActions(#[prop(optional)] stacked: bool, children: Children) -> impl IntoView {
-    let direction = if stacked {
-        "flex-col"
-    } else {
-        "flex-wrap justify-end"
-    };
-    view! { <div class=format!("mt-1 flex gap-2 {direction}")>{children()}</div> }
+pub fn DialogActions(children: Children) -> impl IntoView {
+    view! { <div class="mt-1 flex flex-wrap justify-end gap-2">{children()}</div> }
 }

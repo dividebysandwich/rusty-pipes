@@ -1,4 +1,3 @@
-pub mod action_dialog;
 pub mod add_organ_button;
 pub mod advanced;
 pub mod audio;
@@ -9,11 +8,10 @@ pub mod confirm_dialog;
 pub mod console;
 pub mod console_controls;
 pub mod console_panel;
+pub mod control_dialog;
 pub mod dialogs;
 pub mod file_browser;
 pub mod input_assignment;
-pub mod learn_dialog;
-pub mod learn_menu;
 pub mod loading_dialog;
 pub mod mapping_dialog;
 pub mod midi;

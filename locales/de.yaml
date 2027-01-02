@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Register"
   stop_actions_channel_fmt: "Kanal %{num}"
-  stop_action_learn_enable: "MIDI Lernen — Aktivieren"
-  stop_action_learn_disable: "MIDI Lernen — Deaktivieren"
-  stop_action_clear: "MIDI-Bindungen löschen"
 
   modal_tremulant_title: "Tremulant"
-  trem_action_learn_enable: "MIDI Lernen — Aktivieren"
-  trem_action_learn_disable: "MIDI Lernen — Deaktivieren"
-  trem_action_clear: "MIDI-Bindungen löschen"
 
-  modal_learn_title: "MIDI Lernen"
-  learn_waiting: "Warte auf MIDI-Ereignis…"
-  learn_done: "Gelernt ✓"
+  binding_key: "Taste"
+  learn_control_waiting: "MIDI-Taster oder Taste drücken…"
+  learn_conflict_fmt: "%{input} wird schon verwendet: %{name}. Stattdessen hier verwenden?"
+  learn_use_here: "Hier verwenden"
+  learn_refused_note_fmt: "%{key} spielt im Hauptfenster einen Ton. Bitte eine andere wählen."
+  learn_refused_fixed_fmt: "%{key} hat eine feste Funktion. Bitte eine andere wählen."
+  learn_refused_unknown: "Diese Taste kann nicht verwendet werden. Bitte eine andere wählen."
+  learn_refused_organ_fmt: "%{event} lädt schon die Orgel %{name}. Bitte etwas anderes wählen."
   learn_timed_out: "Zeitüberschreitung — kein MIDI-Ereignis empfangen."
 
   toast_panic: "Panik — alle Noten aus"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI-Aufnahme gespeichert"
   toast_rec_audio_started: "Audio-Aufnahme gestartet"
   toast_rec_audio_saved: "Audio-Aufnahme gespeichert"
-  toast_cleared_stop_fmt: "Bindungen für %{name} Kn %{num} gelöscht"
-  toast_cleared_tremulant_fmt: "Bindungen für %{name} gelöscht"
   toast_learned_fmt: "Gelernt: %{event}"
 
   err_stop_toggle_fmt: "Register-Umschaltung fehlgeschlagen: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Spieltisch-Aktion fehlgeschlagen: %{err}"
   learn_on: "MIDI lernen: einschalten"
   learn_off: "MIDI lernen: ausschalten"
-  learn_trigger: "MIDI lernen"
   learn_clear: "MIDI-Zuordnung löschen"
   learn_waiting: "Warte auf ein MIDI-Ereignis für %{name}…"
   learn_cancel: "Abbrechen"

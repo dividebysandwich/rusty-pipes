@@ -1,14 +1,13 @@
 //! Organ mode: the console as the organ definition draws it.
 
 use crate::atoms::tile::{Look, Tile};
-use crate::organisms::learn_menu::open_learn_menu;
 use crate::shared::api;
 use crate::shared::api::{
     PanelButton, PanelElement, PanelEnclosure, PanelKeyboard, PanelText, Panels, Rect,
 };
 use crate::shared::connection::{operate, operate_quietly};
 use crate::shared::panel_logic::{Fingers, Key, KeyChange, PanelState, find_learnable};
-use crate::shared::store::store;
+use crate::shared::store::{open_control_dialog, store};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -402,7 +401,7 @@ pub fn ConsolePanel(panels: Arc<Panels>, index: usize) -> impl IntoView {
                     .console
                     .with_untracked(|c| c.as_ref().and_then(|c| find_learnable(c, &pressed)));
                 if let Some(learnable) = learnable {
-                    open_learn_menu(learnable);
+                    open_control_dialog(learnable);
                 }
             };
             view! {

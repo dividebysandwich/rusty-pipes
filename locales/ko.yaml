@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "스톱"
   stop_actions_channel_fmt: "채널 %{num}"
-  stop_action_learn_enable: "MIDI 학습 — 활성화"
-  stop_action_learn_disable: "MIDI 학습 — 비활성화"
-  stop_action_clear: "MIDI 바인딩 지우기"
 
   modal_tremulant_title: "트레뮬런트"
-  trem_action_learn_enable: "MIDI 학습 — 활성화"
-  trem_action_learn_disable: "MIDI 학습 — 비활성화"
-  trem_action_clear: "MIDI 바인딩 지우기"
 
-  modal_learn_title: "MIDI 학습"
-  learn_waiting: "MIDI 이벤트 대기 중…"
-  learn_done: "학습됨 ✓"
+  binding_key: "키"
+  learn_control_waiting: "MIDI 버튼이나 키를 누르세요…"
+  learn_conflict_fmt: "%{input}은(는) 이미 사용 중입니다: %{name}. 대신 여기에서 사용할까요?"
+  learn_use_here: "여기에서 사용"
+  learn_refused_note_fmt: "%{key} 키는 기본 창에서 음을 연주합니다. 다른 키를 선택하세요."
+  learn_refused_fixed_fmt: "%{key} 키에는 고정된 기능이 있습니다. 다른 키를 선택하세요."
+  learn_refused_unknown: "이 키는 사용할 수 없습니다. 다른 키를 선택하세요."
+  learn_refused_organ_fmt: "%{event}은(는) 이미 오르간 %{name}을(를) 불러옵니다. 다른 것을 선택하세요."
   learn_timed_out: "시간 초과 — MIDI 이벤트가 수신되지 않았습니다."
 
   toast_panic: "패닉 — 모든 노트 끄기"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI 녹음 저장됨"
   toast_rec_audio_started: "오디오 녹음 시작됨"
   toast_rec_audio_saved: "오디오 녹음 저장됨"
-  toast_cleared_stop_fmt: "%{name} ch%{num}의 바인딩 지움"
-  toast_cleared_tremulant_fmt: "%{name}의 바인딩 지움"
   toast_learned_fmt: "학습됨: %{event}"
 
   err_stop_toggle_fmt: "스톱 토글 실패: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "콘솔 동작 실패: %{err}"
   learn_on: "MIDI 학습: 켜기"
   learn_off: "MIDI 학습: 끄기"
-  learn_trigger: "MIDI 학습"
   learn_clear: "MIDI 지정 지우기"
   learn_waiting: "%{name}에 대한 MIDI 이벤트를 기다리는 중…"
   learn_cancel: "취소"

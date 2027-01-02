@@ -414,18 +414,17 @@ web:
 
   modal_stop_title: "Äänikerroin"
   stop_actions_channel_fmt: "Kanava %{num}"
-  stop_action_learn_enable: "MIDI Opi — Käytössä"
-  stop_action_learn_disable: "MIDI Opi — Pois käytöstä"
-  stop_action_clear: "Tyhjennä MIDI-sidonnat"
 
   modal_tremulant_title: "Tremulantti"
-  trem_action_learn_enable: "MIDI Opi — Käytössä"
-  trem_action_learn_disable: "MIDI Opi — Pois käytöstä"
-  trem_action_clear: "Tyhjennä MIDI-sidonnat"
 
-  modal_learn_title: "MIDI Oppi"
-  learn_waiting: "Odotetaan MIDI-tapahtumaa…"
-  learn_done: "Opittu ✓"
+  binding_key: "Näppäin"
+  learn_control_waiting: "Paina MIDI-painiketta tai näppäintä…"
+  learn_conflict_fmt: "%{input} on jo käytössä: %{name}. Käytetäänkö sitä täällä?"
+  learn_use_here: "Käytä täällä"
+  learn_refused_note_fmt: "%{key} soittaa sävelen pääikkunassa. Valitse toinen."
+  learn_refused_fixed_fmt: "%{key} on varattu kiinteään toimintoon. Valitse toinen."
+  learn_refused_unknown: "Tätä näppäintä ei voi käyttää. Valitse toinen."
+  learn_refused_organ_fmt: "%{event} lataa jo urut %{name}. Valitse jokin muu."
   learn_timed_out: "Aikakatkaisu — MIDI-tapahtumaa ei vastaanotettu."
 
   toast_panic: "Paniikki — kaikki nuotit pois"
@@ -435,8 +434,6 @@ web:
   toast_rec_midi_saved: "MIDI-tallennus tallennettu"
   toast_rec_audio_started: "Äänitallennus aloitettu"
   toast_rec_audio_saved: "Äänitallennus tallennettu"
-  toast_cleared_stop_fmt: "Sidonnat tyhjennetty %{name} kn %{num}"
-  toast_cleared_tremulant_fmt: "Sidonnat tyhjennetty %{name}"
   toast_learned_fmt: "Opittu: %{event}"
 
   err_stop_toggle_fmt: "Äänikertimen vaihto epäonnistui: %{err}"
@@ -520,7 +517,6 @@ console:
   err_fmt: "Soittopöydän toiminto epäonnistui: %{err}"
   learn_on: "MIDI-opetus: päälle"
   learn_off: "MIDI-opetus: pois"
-  learn_trigger: "MIDI-opetus"
   learn_clear: "Poista MIDI-sidos"
   learn_waiting: "Odotetaan MIDI-tapahtumaa kohteelle %{name}…"
   learn_cancel: "Peruuta"

@@ -4,15 +4,16 @@ use crate::{
         CombinationButton, CombinationItem, Combinations, CombinationsView, FUNCTION_KEY_COUNT,
         MAX_NUMBER, SavedCombination, TypedNumber,
     },
+    control_learning::{ControlLearning, ControllerButtons},
     config::{LcdDisplayConfig, MidiDeviceConfig, MidiEventSpec, update_settings_later},
     input::KeyboardLayout,
     json_file,
     midi::{self, Jump},
-    midi_control::{ConsoleTargetKind, ControlAction, MidiControlMap},
+    midi_control::{ConsoleTargetKind, Control, ControlAction, MidiControlMap},
     midi_file::{FileChannel, FileManuals, HeldFileKeys, MidiFileInfo, suggest_file_manuals},
     midi_keyboards::{
         AssignedInputs, KeyboardInput, MidiSource, PedalInput, SharedAssignedInputs,
-        is_pedal_controller, sync_ports,
+        is_button_controller, is_pedal_controller, sync_ports,
     },
     midi_recorder::MidiRecorder,
     organ::{Organ, Tremulant},
@@ -109,6 +110,7 @@ pub struct AppState {
     pub channel_active_notes: HashMap<u8, HashMap<u8, u8>>,
     pub combinations: Combinations,
     combinations_tx: Sender<Combinations>,
+    midi_control_map_tx: Sender<MidiControlMap>,
     /// The number that was called or saved last
     pub current_combination: Option<u16>,
     /// The registration when that happened, to notice changes
@@ -196,6 +198,8 @@ pub struct AppState {
     pub keyboard_manual: usize,
     /// Definition file of the loaded organ (used to reload it).
     pub organ_file: PathBuf,
+    pub control_learning: Option<ControlLearning>,
+    controller_buttons: ControllerButtons,
     /// Organ-mode MIDI learn waiting for its event.
     console_learn: Option<ConsoleLearn>,
     pub assigned_inputs: SharedAssignedInputs,
@@ -262,6 +266,8 @@ impl AppState {
         let console_settings = ConsoleSettings::load(&console_settings_path);
         let combinations = Combinations::load(organ_id, &organ.name, &console_settings.captured);
         let combinations_tx = json_file::start_writer(Combinations::get_file_path(organ_id));
+        let midi_control_map_tx =
+            json_file::start_writer(MidiControlMap::get_file_path(organ_id));
         let console = ConsoleState::new(&organ, &console_settings);
         // Organs that had no manuals before keep sounding as they were set up
         let is_set_up_by_channel = || {
@@ -291,6 +297,7 @@ impl AppState {
             channel_active_notes: HashMap::new(),
             combinations,
             combinations_tx,
+            midi_control_map_tx,
             current_combination: None,
             called_registration: None,
             typed_number: TypedNumber::default(),
@@ -339,6 +346,8 @@ impl AppState {
             console_settings_path: Some(console_settings_path),
             keyboard_manual,
             organ_file: PathBuf::new(),
+            control_learning: None,
+            controller_buttons: ControllerButtons::default(),
             console_learn: None,
             assigned_inputs: SharedAssignedInputs::default(),
             organ_id: organ_id.to_string(),
@@ -855,6 +864,7 @@ impl AppState {
         state.midi_control_map = MidiControlMap::new();
         state.combinations = Combinations::default();
         state.combinations_tx = std::sync::mpsc::channel().0;
+        state.midi_control_map_tx = std::sync::mpsc::channel().0;
         state.organ_state_tx = discard;
         state.console_settings_path = None;
         state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
@@ -1245,6 +1255,7 @@ impl AppState {
             } => {
                 if let Some(name) = self.console_target_name(&target, index) {
                     let enable = enable || !target.has_off_event();
+                    self.cancel_control_learning();
                     self.console_learn = Some(ConsoleLearn {
                         target,
                         index,
@@ -1255,6 +1266,11 @@ impl AppState {
                     });
                     self.update_assigned_inputs();
                     self.announce_learn_timeout();
+                }
+            }
+            ConsoleAction::LearnToggle { target, index } => {
+                if let Some(id) = self.find_console_id(&target, index) {
+                    self.start_control_learning(Control::Console { target, id });
                 }
             }
             ConsoleAction::CancelLearn => {
@@ -1282,8 +1298,10 @@ impl AppState {
             }
             ConsoleAction::ClearBinding { target, index } => {
                 if let Some(id) = self.console_target_id(&target, index) {
-                    self.midi_control_map.clear_console(&target, &id);
-                    self.save_midi_control_map();
+                    let control = Control::Console { target, id };
+                    self.midi_control_map.clear_events(&control);
+                    self.midi_control_map.clear_key(&control);
+                    self.controls_changed();
                 }
             }
         }
@@ -1597,19 +1615,19 @@ impl AppState {
         value: u8,
         source: &MidiSource,
         audio_tx: &Sender<AppMessage>,
-    ) {
+    ) -> bool {
         self.learn_pedal(controller, value, source);
         if !self.organ_mode || self.organ.enclosures.is_empty() {
-            return;
+            return false;
         }
         let position = value as f32 / 127.0;
         if let Some(index) = self.console.find_enclosure(&self.organ, controller, source) {
             self.move_enclosure(index, position, audio_tx);
-            return;
+            return true;
         }
         // The track of a box that this organ doesn't have
         if !matches!(controller, 7 | 11) || source.enclosure.is_some() {
-            return;
+            return false;
         }
         let organ = Arc::clone(&self.organ);
         // The boxes of the first enclosed rank of a manual
@@ -1651,6 +1669,7 @@ impl AppState {
         if let Some(index) = target {
             self.move_enclosure(index, position, audio_tx);
         }
+        target.is_some()
     }
 
     fn move_enclosure(&mut self, index: usize, position: f32, audio_tx: &Sender<AppMessage>) {
@@ -1701,6 +1720,9 @@ impl AppState {
         keyboard: Option<&KeyboardInput>,
         audio_tx: &Sender<AppMessage>,
     ) -> Result<bool> {
+        if self.learn_control_event(spec) {
+            return Ok(true);
+        }
         if let Some(learn) = self
             .console_learn
             .take()
@@ -1723,9 +1745,8 @@ impl AppState {
             } else if let Some(id) = self.console_target_id(&learn.target, learn.index) {
                 self.midi_control_map
                     .learn_console(&learn.target, &id, spec.clone(), learn.enable);
-                self.save_midi_control_map();
+                self.controls_changed();
                 self.add_midi_log(format!("Learned {} for '{}'", spec, learn.name));
-                self.ws_broadcast(WsMessage::ConsoleChanged);
                 return Ok(true);
             }
         }
@@ -1746,54 +1767,105 @@ impl AppState {
                     self.set_tremulant_active(id, active, audio_tx);
                 }
                 ControlAction::PressButton(button) => self.press_button_or_log(button, audio_tx),
+                ControlAction::Toggle(control) => self.press_control(control, audio_tx)?,
                 _ => {}
             }
         }
         if self.organ_mode {
             for action in self.midi_control_map.check_console_event(spec) {
-                let console_action = match action {
-                    ControlAction::ConsoleStop { id, active } => self
-                        .organ
-                        .stops
-                        .iter()
-                        .position(|s| s.id_str == id)
-                        .map(|index| match active {
-                            Some(on) => ConsoleAction::SetStop { index, on },
-                            None => ConsoleAction::ToggleStop { index },
-                        }),
-                    ControlAction::ConsoleCoupler { id, active } => self
-                        .organ
-                        .couplers
-                        .iter()
-                        .position(|c| c.id == id)
-                        .map(|index| match active {
-                            Some(on) => ConsoleAction::SetCoupler { index, on },
-                            None => ConsoleAction::ToggleCoupler { index },
-                        }),
-                    ControlAction::ConsoleCombination { id } => self
-                        .organ
-                        .combinations
-                        .iter()
-                        .position(|c| c.id == id)
-                        .map(|index| ConsoleAction::Combination { index }),
-                    ControlAction::ConsoleSwitch { id, active } => {
-                        let index = self.organ.switches.iter().position(|s| s.id == id);
-                        index.map(|index| {
-                            // A button is pressed, a knob is turned the other way
-                            let switch = &self.organ.switches[index];
-                            let is_on = self.console.engaged_switches.contains(&index);
-                            let on = active.unwrap_or(switch.momentary || !is_on);
-                            ConsoleAction::SetSwitch { index, on }
-                        })
+                let (target, id, active) = match action {
+                    ControlAction::ConsoleStop { id, active } => {
+                        (ConsoleTargetKind::Stop, id, active)
                     }
-                    _ => None,
+                    ControlAction::ConsoleCoupler { id, active } => {
+                        (ConsoleTargetKind::Coupler, id, active)
+                    }
+                    ControlAction::ConsoleCombination { id } => {
+                        (ConsoleTargetKind::Combination, id, None)
+                    }
+                    ControlAction::ConsoleSwitch { id, active } => {
+                        (ConsoleTargetKind::Switch, id, active)
+                    }
+                    _ => continue,
                 };
+                let console_action = self.find_console_action(&target, &id, active);
                 if let Some(console_action) = console_action {
                     self.console_action(console_action, audio_tx);
                 }
             }
         }
         Ok(false)
+    }
+
+    /// What switches a console element to the given or, without one, to the other state.
+    pub fn find_console_action(
+        &self,
+        target: &ConsoleTargetKind,
+        id: &str,
+        active: Option<bool>,
+    ) -> Option<ConsoleAction> {
+        let index = self.find_console_index(target, id)?;
+        Some(match (target, active) {
+            (ConsoleTargetKind::Stop, Some(on)) => ConsoleAction::SetStop { index, on },
+            (ConsoleTargetKind::Stop, None) => ConsoleAction::ToggleStop { index },
+            (ConsoleTargetKind::Coupler, Some(on)) => ConsoleAction::SetCoupler { index, on },
+            (ConsoleTargetKind::Coupler, None) => ConsoleAction::ToggleCoupler { index },
+            (ConsoleTargetKind::Combination, _) => ConsoleAction::Combination { index },
+            (ConsoleTargetKind::Switch, active) => {
+                // A button is pressed, a knob is turned the other way
+                let is_on = self.console.engaged_switches.contains(&index);
+                let on = active.unwrap_or(self.organ.switches[index].momentary || !is_on);
+                ConsoleAction::SetSwitch { index, on }
+            }
+            (ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure, _) => return None,
+        })
+    }
+
+    pub fn find_console_index(&self, target: &ConsoleTargetKind, id: &str) -> Option<usize> {
+        let organ = &self.organ;
+        match target {
+            ConsoleTargetKind::Stop => organ.stops.iter().position(|s| s.id_str == id),
+            ConsoleTargetKind::Coupler => organ.couplers.iter().position(|c| c.id == id),
+            ConsoleTargetKind::Combination => organ.combinations.iter().position(|c| c.id == id),
+            ConsoleTargetKind::Switch => organ.switches.iter().position(|s| s.id == id),
+            ConsoleTargetKind::Manual => organ.manuals.iter().position(|m| m.id == id),
+            ConsoleTargetKind::Enclosure => organ.enclosures.iter().position(|e| e.id == id),
+        }
+    }
+
+    /// The opposite of `find_console_index`.
+    fn find_console_id(&self, target: &ConsoleTargetKind, index: usize) -> Option<String> {
+        let organ = &self.organ;
+        match target {
+            ConsoleTargetKind::Stop => organ.stops.get(index).map(|s| s.id_str.clone()),
+            ConsoleTargetKind::Coupler => organ.couplers.get(index).map(|c| c.id.clone()),
+            ConsoleTargetKind::Combination => organ.combinations.get(index).map(|c| c.id.clone()),
+            ConsoleTargetKind::Switch => organ.switches.get(index).map(|s| s.id.clone()),
+            // They aren't switched, but played or moved
+            ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure => None,
+        }
+    }
+
+    /// Only one thing can wait for the next event.
+    pub fn cancel_other_learning(&mut self) {
+        if self.console_learn.take().is_some() {
+            self.update_assigned_inputs();
+            self.ws_broadcast(WsMessage::ConsoleChanged);
+        }
+        if self.web_learn_session.take().is_some() {
+            self.ws_broadcast(WsMessage::MidiLearn {
+                state: "idle".into(),
+                target_name: None,
+                event_description: None,
+            });
+        }
+    }
+
+    /// Remembered for the learn windows and the triggers that load an organ.
+    fn remember_event(&mut self, event: &MidiEventSpec) {
+        if !self.is_learning_control() {
+            self.last_midi_event_received = Some((event.clone(), Instant::now()));
+        }
     }
 
     /// The definition id of a console element, which bindings are stored under.
@@ -1810,7 +1882,7 @@ impl AppState {
         }
     }
 
-    fn console_target_name(&self, kind: &ConsoleTargetKind, index: usize) -> Option<String> {
+    pub fn console_target_name(&self, kind: &ConsoleTargetKind, index: usize) -> Option<String> {
         match kind {
             ConsoleTargetKind::Stop => self.organ.stops.get(index).map(|s| s.name.clone()),
             ConsoleTargetKind::Coupler => self.organ.couplers.get(index).map(|c| c.name.clone()),
@@ -1826,17 +1898,10 @@ impl AppState {
     }
 
     /// Saves the MIDI bindings in the background (not at all in tests).
-    fn save_midi_control_map(&self) {
-        if self.console_settings_path.is_none() {
-            return;
+    pub fn save_midi_control_map(&self) {
+        if self.console_settings_path.is_some() {
+            let _ = self.midi_control_map_tx.send(self.midi_control_map.clone());
         }
-        let map = self.midi_control_map.clone();
-        let organ_id = self.organ_id.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = map.save(&organ_id) {
-                log::error!("Failed to save MIDI bindings: {}", e);
-            }
-        });
     }
 
     /// Processes an incoming TuiMessage, updates state, and sends AppMessages.
@@ -1859,7 +1924,7 @@ impl AppState {
                 };
 
                 // MIDI control learning / Organ switching detection
-                self.last_midi_event_received = Some((spec.clone(), Instant::now()));
+                self.remember_event(&spec);
 
                 // Check if this triggers any stop changes
                 let keyboard = source.keyboard.as_ref();
@@ -1911,7 +1976,7 @@ impl AppState {
                 };
 
                 // MIDI control learning / Organ switching detection
-                self.last_midi_event_received = Some((spec.clone(), Instant::now()));
+                self.remember_event(&spec);
 
                 // Check if this triggers any stop changes
                 let keyboard = source.keyboard.as_ref();
@@ -1953,8 +2018,10 @@ impl AppState {
                 let spec = MidiEventSpec::SysEx(data.clone());
 
                 // Store for "Learn" UI and Organ Switching
-                self.last_midi_event_received = Some((spec.clone(), Instant::now()));
-                self.last_sysex = Some(data); // Kept for legacy if needed
+                if !self.is_learning_control() {
+                    self.last_sysex = Some(data); // Kept for legacy if needed
+                }
+                self.remember_event(&spec);
 
                 // Check if this SysEx triggers any stop changes (e.g. Stop Toggle via SysEx)
                 if self.run_midi_bindings(&spec, None, audio_tx)? {
@@ -1962,7 +2029,28 @@ impl AppState {
                 }
             }
             TuiMessage::MidiControlChange(controller, value, source) => {
-                self.handle_control_change(controller, value, &source, audio_tx);
+                let is_pedal = self.handle_control_change(controller, value, &source, audio_tx);
+                if is_pedal || !is_button_controller(controller) {
+                    return Ok(());
+                }
+                let channel = source.channel;
+                let Some(keyboard) = source.keyboard else {
+                    return Ok(());
+                };
+                if self.controller_buttons.is_pressed(keyboard, controller, value) {
+                    let spec = MidiEventSpec::Controller {
+                        channel,
+                        controller,
+                    };
+                    self.remember_event(&spec);
+                    self.run_midi_bindings(&spec, None, audio_tx)?;
+                }
+            }
+            TuiMessage::MidiProgram(program, source) => {
+                let channel = source.channel;
+                let spec = MidiEventSpec::Program { channel, program };
+                self.remember_event(&spec);
+                self.run_midi_bindings(&spec, None, audio_tx)?;
             }
             TuiMessage::MidiChannelNotesOff(source) if source.keyboard.is_none() => {
                 self.release_file_keys(Some(source.channel), audio_tx);
@@ -2384,7 +2472,6 @@ impl AppState {
             typed: self.typed_number.digits().to_string(),
             current: self.current_combination,
             is_changed: self.called_registration.as_ref().is_some_and(has_changed),
-            bindings: self.midi_control_map.list_button_events(),
             numbered: numbered
                 .map(|(&number, combination)| CombinationItem {
                     number,
@@ -2538,6 +2625,11 @@ impl AppState {
         audio_tx: &Sender<AppMessage>,
     ) {
         let result = self.press_button(button, audio_tx);
+        self.log_button_error(result);
+    }
+
+    pub fn press_key_or_log(&mut self, key: egui::Key, audio_tx: &Sender<AppMessage>) {
+        let result = self.press_key(key, audio_tx);
         self.log_button_error(result);
     }
 
@@ -2769,6 +2861,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control_learning::LearningState;
     use crate::organ::{Combination, CombinationKind, Coupler, Division, Manual};
     use crate::organ_switches::{Switch, SwitchFunction, SwitchLogic};
     use crate::test_support::*;
@@ -2785,6 +2878,7 @@ mod tests {
         state.midi_control_map = MidiControlMap::new();
         state.combinations = Combinations::default();
         state.combinations_tx = mpsc::channel().0;
+        state.midi_control_map_tx = mpsc::channel().0;
         state.organ_state_tx = mpsc::channel().0;
         state.console_settings_path = None;
         let (tx, rx) = mpsc::channel();
@@ -2964,6 +3058,7 @@ mod tests {
         state.midi_control_map = MidiControlMap::new();
         state.combinations = Combinations::default();
         state.combinations_tx = mpsc::channel().0;
+        state.midi_control_map_tx = mpsc::channel().0;
         state.organ_state_tx = mpsc::channel().0;
         state.console_settings_path = None;
         state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
@@ -3448,6 +3543,149 @@ mod tests {
     }
 
     #[test]
+    fn one_event_or_key_presses_what_learned_it() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        let console = |target: ConsoleTargetKind, id: &str| Control::Console {
+            target,
+            id: id.to_string(),
+        };
+        let stop = console(ConsoleTargetKind::Stop, &state.organ.stops[1].id_str.clone());
+        let coupler = console(ConsoleTargetKind::Coupler, &state.organ.couplers[0].id.clone());
+        assert!(state.is_control_known(&stop) && state.is_control_known(&coupler));
+        assert!(!state.is_control_known(&console(ConsoleTargetKind::Stop, "none")));
+        let is_on = |state: &AppState| state.console.engaged_stops.contains(&1);
+
+        // The event that is learned does nothing else, the next one switches
+        state.start_control_learning(stop.clone());
+        note_on(&mut state, &tx, 20, 15);
+        assert!(!state.is_learning_control() && !is_on(&state));
+        note_on(&mut state, &tx, 20, 15);
+        assert!(is_on(&state));
+        note_on(&mut state, &tx, 20, 15);
+        assert!(!is_on(&state));
+
+        // Used already: only after a confirmation, and then no longer by the stop
+        state.start_control_learning(coupler.clone());
+        note_on(&mut state, &tx, 20, 15);
+        assert!(state.is_learning_control());
+        assert_eq!(state.midi_control_map.list_controls().len(), 1);
+        state.confirm_control_learning().unwrap();
+        let learned = state.midi_control_map.list_controls();
+        assert!(learned.len() == 1 && learned[0].control == coupler);
+        note_on(&mut state, &tx, 20, 15);
+        assert!(!is_on(&state) && state.console.engaged_couplers.contains(&0));
+
+        // Keys that play notes are refused, and another one is waited for
+        state.start_control_learning(stop.clone());
+        state.learn_control_key("S").unwrap();
+        assert!(state.is_learning_control());
+        state.learn_control_key("F7").unwrap();
+        assert!(!state.is_learning_control());
+        state.press_key(egui::Key::F7, &tx).unwrap();
+        assert!(is_on(&state));
+        let item = &state.console_view().manuals[1].stops;
+        let item = item.iter().find(|item| item.index == 1).unwrap();
+        assert_eq!(item.binding.as_deref(), Some("F7"));
+        let clear = ConsoleAction::ClearBinding {
+            target: ConsoleTargetKind::Stop,
+            index: 1,
+        };
+        state.console_action(clear, &tx);
+        assert_eq!(state.midi_control_map.list_controls().len(), 1);
+
+        // A function key that nothing learned calls its combination
+        state.save_combination(7, None);
+        state.console_action(ConsoleAction::SetStop { index: 1, on: false }, &tx);
+        state.press_key(egui::Key::F7, &tx).unwrap();
+        assert!(is_on(&state) && state.current_combination == Some(7));
+    }
+
+    #[test]
+    fn controllers_and_programs_press_like_notes() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        let source = || MidiSource {
+            keyboard: Some(KeyboardInput::new("Console", 3)),
+            ..3.into()
+        };
+        let press = |state: &mut AppState, control: bool, value: u8| {
+            let message = match control {
+                true => TuiMessage::MidiControlChange(80, value, source()),
+                false => TuiMessage::MidiProgram(value, source()),
+            };
+            state.handle_tui_message(message, &tx).unwrap();
+        };
+        for (number, is_control) in [(1, true), (2, false)] {
+            state.save_combination(number, None);
+            let button = CombinationButton::Number { number };
+            state.start_control_learning(Control::Button { button });
+            press(&mut state, is_control, 100);
+            assert!(!state.is_learning_control());
+        }
+        press(&mut state, true, 0);
+        press(&mut state, true, 127);
+        assert_eq!(state.current_combination, Some(1));
+        press(&mut state, false, 100);
+        assert_eq!(state.current_combination, Some(2));
+    }
+
+    #[test]
+    fn only_the_latest_one_learns_and_the_others_are_told() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        let (ws_tx, mut ws_rx) = tokio::sync::broadcast::channel(16);
+        state.ws_broadcaster = Some(ws_tx);
+        let button = |button| Control::Button { button };
+        let (next, set) = (button(CombinationButton::Next), button(CombinationButton::Set));
+        let mut cancelled = || {
+            let mut controls = Vec::new();
+            while let Ok(message) = ws_rx.try_recv() {
+                if let WsMessage::ControlLearning {
+                    control,
+                    state: LearningState::Cancelled,
+                    ..
+                } = message
+                {
+                    controls.push(control);
+                }
+            }
+            controls
+        };
+        state.start_control_learning(next.clone());
+        state.start_control_learning(set.clone());
+        assert_eq!(cancelled(), [next.clone()]);
+        // Nobody learns it any more, but the page that asks doesn't know
+        state.cancel_learning_of(&next);
+        assert!(cancelled() == [next] && state.is_learning_control());
+
+        // What is pressed for the button must not load an organ
+        let message = TuiMessage::MidiSysEx(vec![0xF0, 1, 0xF7]);
+        state.handle_tui_message(message, &tx).unwrap();
+        assert!(!state.is_learning_control());
+        assert!(state.last_sysex.is_none() && state.last_midi_event_received.is_none());
+    }
+
+    #[test]
+    fn a_pedal_that_moves_a_box_is_no_button() {
+        let (_d, mut state, _rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        let button = CombinationButton::Next;
+        state.start_control_learning(Control::Button { button });
+        let press = |state: &mut AppState, controller| {
+            let source = MidiSource {
+                keyboard: Some(KeyboardInput::new("Console", 0)),
+                ..0.into()
+            };
+            let message = TuiMessage::MidiControlChange(controller, 100, source);
+            state.handle_tui_message(message, &tx).unwrap();
+        };
+        press(&mut state, 11);
+        assert!(state.is_learning_control());
+        press(&mut state, 80);
+        assert!(!state.is_learning_control());
+    }
+
+    #[test]
     fn steps_pass_what_cannot_be_called() {
         let (_d, mut state, _rx, tx) = console_setup();
         let mut save = |number: u16, stop: Option<usize>| {
@@ -3600,7 +3838,8 @@ mod tests {
                 note_on(&mut state, &tx, note, 0);
             }
             let view = state.combinations_view();
-            assert_eq!((view.current, view.bindings.len()), (Some(0), 2));
+            let learned = state.midi_control_map.list_controls();
+            assert_eq!((view.current, learned.len()), (Some(0), 2));
         }
     }
 
