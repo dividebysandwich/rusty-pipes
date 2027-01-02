@@ -9,6 +9,7 @@ pub mod console_controls;
 pub mod console_panel;
 pub mod dialogs;
 pub mod file_browser;
+pub mod input_assignment;
 pub mod learn_dialog;
 pub mod learn_menu;
 pub mod loading_dialog;

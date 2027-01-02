@@ -6,6 +6,7 @@ use crate::atoms::select_box::SelectBox;
 use crate::atoms::slider::Slider;
 use crate::atoms::tile::{Look, Tile};
 use crate::molecules::tile_group::TileGroup;
+use crate::organisms::input_assignment::{Assignable, InputAssignment};
 use crate::organisms::learn_menu::open_learn_menu;
 use crate::shared::api;
 use crate::shared::api::{Console, Item};
@@ -136,6 +137,7 @@ fn manual_card(
     let is_playing = part(move |c| c.manuals.get(place).map(|m| !m.held_keys.is_empty()));
     // Outer None: no such manual. Inner None: no channel.
     let channel = part(move |c| c.manuals.get(place).map(|m| (m.index, m.channel)));
+    let keyboard = part(move |c| c.manuals.get(place).and_then(|m| m.keyboard.clone()));
     let mut channels = vec![(
         String::new(),
         format!("{}: {}", t("console_channel"), t("console_channel_none")),
@@ -174,14 +176,22 @@ fn manual_card(
         <section class="flex flex-col gap-3 rounded-lg border bg-card p-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
                 <h3 class="text-base font-bold" class:text-primary=move || is_playing.get() == Some(true)>{move || name.get()}</h3>
-                <SelectBox
-                    label=t("console_channel")
-                    value=Signal::derive(move || {
-                        channel.get().and_then(|(_, channel)| channel).map(|c| c.to_string()).unwrap_or_default()
-                    })
-                    choices=channels
-                    on_select=set_channel
+                <InputAssignment
+                    target=Assignable::Manual
+                    index=Signal::derive(move || channel.get().map(|(index, _)| index))
+                    assigned=keyboard
                 />
+                // An assigned keyboard plays its manual on any channel
+                <Show when=move || keyboard.with(Option::is_none)>
+                    <SelectBox
+                        label=t("console_channel")
+                        value=Signal::derive(move || {
+                            channel.get().and_then(|(_, channel)| channel).map(|c| c.to_string()).unwrap_or_default()
+                        })
+                        choices=channels.clone()
+                        on_select=set_channel
+                    />
+                </Show>
             </div>
             {(stops > 0)
                 .then(|| {
@@ -258,7 +268,14 @@ fn enclosure_row(place: usize) -> impl IntoView {
     });
     view! {
         <div class="mt-2 text-sm">
-            <span>{move || enclosure.get().map(|(_, name)| name)}</span>
+            <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <span>{move || enclosure.get().map(|(_, name)| name)}</span>
+                <InputAssignment
+                    target=Assignable::Enclosure
+                    index=Signal::derive(move || enclosure.get().map(|(index, _)| index))
+                    assigned=part(move |c| c.enclosures.get(place).and_then(|e| e.pedal.clone()))
+                />
+            </div>
             <Slider label=t("console_enclosures") value=percent min=0.0 max=100.0 step=1.0 unit="%" on_commit=set />
         </div>
     }

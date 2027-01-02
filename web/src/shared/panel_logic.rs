@@ -216,6 +216,7 @@ mod tests {
                 index: 0,
                 name: "Great".to_string(),
                 channel: Some(0),
+                keyboard: None,
                 stops: vec![item(1, true), item(2, false)],
                 couplers: vec![item(1, false)],
                 tremulants: Vec::new(),

@@ -25,7 +25,8 @@ pub fn ConsoleSection() -> impl IntoView {
     let learning = Memo::new(move |_| {
         s.console.with(|c| {
             c.as_ref()
-                .and_then(|c| c.learning.as_ref().map(|l| l.name.clone()))
+                .and_then(|c| c.learning.as_ref())
+                .map(|l| (l.target.clone(), l.name.clone()))
         })
     });
     // The graphical console, if the organ draws one.
@@ -120,10 +121,16 @@ pub fn ConsoleSection() -> impl IntoView {
             {move || {
                 learning
                     .get()
-                    .map(|name| {
+                    .map(|(target, name)| {
+                        let waiting = match target.as_str() {
+                            "manual" => "console_keyboard_waiting",
+                            "enclosure" => "console_pedal_waiting",
+                            _ => "console_learn_waiting",
+                        };
                         view! {
-                            <output class="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-primary bg-card p-3">
-                                <span>{tf("console_learn_waiting", &[("name", &name)])}</span>
+                            // Stays below the bar, as what waits may be far down the page
+                            <output class="sticky top-[calc(6.25rem+env(safe-area-inset-top))] z-30 mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-primary bg-card p-3 shadow-lg lg:top-[calc(3.75rem+env(safe-area-inset-top))]">
+                                <span>{tf(waiting, &[("name", &name)])}</span>
                                 <Button
                                     variant=Variant::Secondary
                                     on:click=|_| operate(vec![json!({ "action": "cancel_learn" })])

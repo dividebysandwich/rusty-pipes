@@ -32,6 +32,7 @@ use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     sync::{Arc, Mutex, mpsc::Sender},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -820,6 +821,16 @@ impl AppState {
             })
     }
 
+    /// Tells the web clients when nothing waits any more, as no event does.
+    fn announce_learn_timeout(&self) {
+        if let Some(tx) = self.ws_broadcaster.clone() {
+            thread::spawn(move || {
+                thread::sleep(CONSOLE_LEARN_TIMEOUT + Duration::from_millis(100));
+                let _ = tx.send(WsMessage::ConsoleChanged);
+            });
+        }
+    }
+
     /// Chooses how organ mode is shown on the desktop: as lists or as the
     /// graphical console, and whether that has a window of its own.
     pub fn set_console_presentation(&mut self, graphical: bool, separate_window: bool) {
@@ -882,6 +893,11 @@ impl AppState {
 
     /// Applies one console action (from any UI, the web API or MIDI).
     pub fn console_action(&mut self, action: ConsoleAction, audio_tx: &Sender<AppMessage>) {
+        // Removing what something is assigned to also means not to wait for it any more
+        if let ConsoleAction::ClearBinding { target, index } = &action {
+            self.console_learn
+                .take_if(|l| (&l.target, &l.index) == (target, index));
+        }
         match action {
             ConsoleAction::SetStop { index, on } => self.set_console_stop(index, on, audio_tx),
             ConsoleAction::ToggleStop { index } => {
@@ -991,6 +1007,7 @@ impl AppState {
                         moved_controllers: Vec::new(),
                     });
                     self.update_assigned_inputs();
+                    self.announce_learn_timeout();
                 }
             }
             ConsoleAction::CancelLearn => {
@@ -2720,6 +2737,14 @@ mod tests {
         assert!(drain(&rx).is_empty());
         note_on(&mut state, &tx, 22, 15);
         assert_eq!(drain(&rx), ["off 60 Stop B"]);
+
+        // Removing an event stops waiting for it, but not for that of another control
+        let clear = |target, index| ConsoleAction::ClearBinding { target, index };
+        state.console_action(learn(ConsoleTargetKind::Coupler, 0, true), &tx);
+        state.console_action(clear(ConsoleTargetKind::Stop, 1), &tx);
+        assert!(state.console_view().learning.is_some());
+        state.console_action(clear(ConsoleTargetKind::Coupler, 0), &tx);
+        assert!(state.console_view().learning.is_none());
 
         // A combination is triggered by its event.
         state.console_action(learn(ConsoleTargetKind::Combination, 0, true), &tx);

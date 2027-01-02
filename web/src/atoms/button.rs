@@ -35,6 +35,8 @@ pub enum Size {
     #[default]
     Normal,
     Large,
+    /// For a text of any length: it wraps instead of being cut off.
+    Wrapping,
     /// As wide as high, for an icon.
     Icon,
 }
@@ -42,9 +44,10 @@ pub enum Size {
 impl Size {
     fn class(self) -> &'static str {
         match self {
-            Self::Normal => "min-h-9 px-4",
-            Self::Large => "min-h-10.5 px-6 text-base",
-            Self::Icon => "size-9",
+            Self::Normal => "min-h-9 flex-none px-4 whitespace-nowrap",
+            Self::Large => "min-h-10.5 flex-none px-6 text-base whitespace-nowrap",
+            Self::Wrapping => "min-h-9 min-w-0 px-3 py-1 text-left leading-tight wrap-anywhere",
+            Self::Icon => "size-9 flex-none",
         }
     }
 }
@@ -63,7 +66,7 @@ pub fn Button(
     class: &'static str,
     children: Children,
 ) -> impl IntoView {
-    let look = "inline-flex flex-none items-center justify-center rounded-md border whitespace-nowrap transition duration-75 disabled:opacity-50";
+    let look = "inline-flex items-center justify-center rounded-md border transition duration-75 disabled:opacity-50";
     view! {
         <button
             type=if submit { "submit" } else { "button" }

@@ -25,6 +25,7 @@
     --font-weight-bold: 700;
     --tracking-wide: 0.025em;
     --tracking-wider: 0.05em;
+    --leading-tight: 1.25;
     --radius-md: 0.375rem;
     --radius-lg: 0.5rem;
     --default-transition-duration: 150ms;
@@ -215,6 +216,9 @@
   .top-0 {
     top: 0px;
   }
+  .top-\[calc\(6\.25rem\+env\(safe-area-inset-top\)\)\] {
+    top: calc(6.25rem + env(safe-area-inset-top));
+  }
   .bottom-\[12\%\] {
     bottom: 12%;
   }
@@ -226,6 +230,9 @@
   }
   .left-1\/2 {
     left: calc(1 / 2 * 100%);
+  }
+  .z-30 {
+    z-index: 30;
   }
   .z-40 {
     z-index: 40;
@@ -262,6 +269,9 @@
   }
   .mr-2 {
     margin-right: calc(var(--spacing) * 2);
+  }
+  .mb-1 {
+    margin-bottom: var(--spacing);
   }
   .mb-1\.5 {
     margin-bottom: calc(var(--spacing) * 1.5);
@@ -610,6 +620,9 @@
   .px-6 {
     padding-inline: calc(var(--spacing) * 6);
   }
+  .py-1 {
+    padding-block: var(--spacing);
+  }
   .py-2 {
     padding-block: calc(var(--spacing) * 2);
   }
@@ -667,6 +680,10 @@
     --tw-leading: 1.1;
     line-height: 1.1;
   }
+  .leading-tight {
+    --tw-leading: var(--leading-tight);
+    line-height: var(--leading-tight);
+  }
   .font-bold {
     --tw-font-weight: var(--font-weight-bold);
     font-weight: var(--font-weight-bold);
@@ -686,6 +703,9 @@
   .tracking-wider {
     --tw-tracking: var(--tracking-wider);
     letter-spacing: var(--tracking-wider);
+  }
+  .wrap-anywhere {
+    overflow-wrap: anywhere;
   }
   .break-all {
     word-break: break-all;
@@ -856,8 +876,14 @@
   .has-disabled\:opacity-50:has(:disabled) {
     opacity: 50%;
   }
+  .aria-pressed\:animate-ring[aria-pressed="true"] {
+    animation: var(--animate-ring);
+  }
   .aria-pressed\:border-destructive[aria-pressed="true"] {
     border-color: var(--destructive);
+  }
+  .aria-pressed\:border-primary[aria-pressed="true"] {
+    border-color: var(--primary);
   }
   .aria-pressed\:border-primary-strong[aria-pressed="true"] {
     border-color: var(--primary-strong);
@@ -915,6 +941,9 @@
     }
   }
   @media (width >= 64rem) {
+    .lg\:top-\[calc\(3\.75rem\+env\(safe-area-inset-top\)\)\] {
+      top: calc(3.75rem + env(safe-area-inset-top));
+    }
     .lg\:order-last {
       order: 9999;
     }

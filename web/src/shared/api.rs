@@ -81,6 +81,8 @@ pub struct Manual {
     pub index: usize,
     pub name: String,
     pub channel: Option<u8>,
+    /// The real keyboard assigned to it, which plays it on any channel.
+    pub keyboard: Option<String>,
     pub stops: Vec<Item>,
     pub couplers: Vec<Item>,
     pub tremulants: Vec<Tremulant>,
@@ -93,6 +95,8 @@ pub struct Enclosure {
     pub index: usize,
     pub name: String,
     pub position: f64,
+    /// The real pedal assigned to it.
+    pub pedal: Option<String>,
     /// Whether it is only found on a page of the graphical console.
     #[serde(default)]
     pub unlisted: bool,
@@ -109,6 +113,9 @@ pub struct Perspective {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Learning {
+    /// What waits for MIDI, e.g. "stop", "manual" or "enclosure".
+    pub target: String,
+    pub index: usize,
     pub name: String,
 }
 

@@ -158,6 +158,27 @@ pub fn web_translations() -> Value {
     );
     s.insert("no_tremulants".into(), t!("web.no_tremulants").into());
     s.insert("console_tab".into(), t!("console.tab").into());
+    s.insert(
+        "console_keyboard_assign".into(),
+        t!("console.keyboard_assign").into(),
+    );
+    s.insert(
+        "console_keyboard_hint".into(),
+        t!("console.keyboard_hint").into(),
+    );
+    s.insert(
+        "console_keyboard_waiting".into(),
+        t!("console.keyboard_waiting").into(),
+    );
+    s.insert(
+        "console_pedal_assign".into(),
+        t!("console.pedal_assign").into(),
+    );
+    s.insert("console_pedal_hint".into(), t!("console.pedal_hint").into());
+    s.insert(
+        "console_pedal_waiting".into(),
+        t!("console.pedal_waiting").into(),
+    );
     s.insert("console_learn_on".into(), t!("console.learn_on").into());
     s.insert("console_learn_off".into(), t!("console.learn_off").into());
     s.insert("console_learn_trigger".into(), t!("console.learn_trigger").into());
