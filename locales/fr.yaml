@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Astuce: F1-F12 Rappel, Shift+F1-F12 Sauver, 'P' Panique, Flèches Navigation, 1-0 Basculer, E/R Octave, +/- Gain, [ / ] Polyphonie"
+  footer_tip: "Astuce: F1-F12 Rappel, Shift+F1-F12 Sauver, 'P' Panique, E/R Octave, +/- Gain, [ / ] Polyphonie"
   recording_active: "ENREGISTREMENT"
   rec_midi_start: "⏺ Enr. MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Voix: %{voices}/%{poly}"
   cpu_load_fmt: "Charge CPU: %{load}%"
 
-  selected_stop_label: "Jeu Sélectionné:"
-  no_selection: "Aucun"
-  btn_all_channels: "Tous Canaux"
-  btn_no_channels: "Aucun Canal"
   btn_panic: "PANIQUE (Arrêt des notes)"
   panic_tooltip: "Arrête toutes les notes en cours"
-  no_stops_loaded: "Aucun jeu chargé."
 
   midi_log_heading: "Journal MIDI"
   midi_activity_heading: "Activité MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Apprentissage MIDI: %{name}"
-  description_1: "Configurez comment les événements MIDI externes contrôlent ce jeu."
   description_2: "Cliquez sur 'Apprendre', puis appuyez sur une touche de votre clavier MIDI."
   
-  col_internal_channel: "Canal Interne"
   col_enable_event: "Événement Activer"
   col_disable_event: "Événement Désactiver"
   col_actions: "Actions"
   
-  channel_fmt: "Canal %{num}"
   status_listening: "Écoute..."
   btn_learn: "Apprendre"
   btn_clear: "Effacer"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Erreur: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Interne"
   hdr_action: "Action"
   
-  fmt_ch_short: "Can %{num}"
   cell_dash: "-"
   
   footer_help: "Flèches: Naviguer | Entrée: Apprendre/Effacer | Échap: Fermer"
@@ -308,8 +298,6 @@ web:
   status_connected: "Connecté"
   status_reconnecting_fmt: "Reconnexion dans %{secs} s…"
 
-  tab_stops: "Jeux"
-  tab_tremulants: "Tremblants"
   tab_audio: "Audio"
   tab_recording: "Lecteur et enregistrement"
   tab_organs: "Orgues"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avancé"
 
-  stops_channel_label: "Canal :"
-  stops_channel_hint: "Toutes les actions de bascule s'appliquent à ce canal."
   channel_fmt: "Canal %{num}"
-  default_division_heading: "Jeux"
-  tremulants_hint: "Touchez pour basculer. Appui long pour apprendre un déclencheur d'activation/désactivation."
-  no_tremulants: "Cet orgue n'a pas de tremblants."
 
   audio_master_gain: "Volume principal"
   audio_polyphony: "Polyphonie"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Charger"
 
   modal_stop_title: "Jeu"
-  stop_actions_channel_fmt: "Canal %{num}"
 
   modal_tremulant_title: "Tremblant"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Enregistrement audio sauvegardé"
   toast_learned_fmt: "Appris : %{event}"
 
-  err_stop_toggle_fmt: "Échec du changement de jeu : %{err}"
   err_load_fmt: "Échec du chargement : %{err}"
   err_save_fmt: "Échec de l'enregistrement : %{err}"
   err_clear_fmt: "Échec de l'effacement : %{err}"
-  err_tremulant_fmt: "Échec du tremblant : %{err}"
   err_recording_fmt: "Échec de l'enregistrement : %{err}"
   err_panic_fmt: "Échec de la panique : %{err}"
   err_learn_fmt: "Échec de l'apprentissage : %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Orgue"
-  mode_direct: "Direct"
-  mode_organ: "Orgue"
-  mode_label: "Mode :"
-  mode_hint: "Le mode orgue joue l'instrument avec ses propres claviers, jeux et accouplements. Le mode direct associe chaque jeu à des canaux MIDI."
   view_label: "Vue :"
   view_controls: "Commandes"
   view_console: "Console"
@@ -487,7 +463,7 @@ console:
   view_both: "Deux fenêtres"
   view_both_hint: "Garde les commandes ici et affiche la console de l'orgue dans sa propre fenêtre."
   window_title: "%{name} – Console"
-  unavailable: "La définition de cet orgue ne contient pas d'informations de console ; seul le mode direct est disponible."
+  unavailable: "Aucun jeu chargé."
   manual_default: "Clavier"
   channel: "Canal MIDI"
   channel_none: "Aucun"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Rechargez l'orgue pour appliquer la sélection des perspectives."
   not_loaded: "non chargée"
   keyboard_manual: "Le clavier de l'ordinateur joue :"
-  help_tui: "Home: Direct/Orgue | ←↑↓→: déplacer | Enter: basculer | PgUp/PgDn: régler | Ins: Ajusteur | Del: Annulateur (tout fermer) | Shift+Tab: Apprentissage MIDI | Backspace: Effacer l'affectation MIDI | End: Recharger l'orgue"
+  help_tui: "←↑↓→: déplacer | Enter: basculer | PgUp/PgDn: régler | Ins: Ajusteur | Del: Annulateur (tout fermer) | Shift+Tab: Apprentissage MIDI | Backspace: Effacer l'affectation MIDI | End: Recharger l'orgue"
   extras: "Console"
   err_fmt: "Échec de l'action de console : %{err}"
   learn_on: "Apprentissage MIDI : activer"

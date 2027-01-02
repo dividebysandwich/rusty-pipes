@@ -3,8 +3,7 @@
 
 use crate::shared::api;
 use crate::shared::api::{
-    AudioSettings, Console, Control, LearningState, Mode, ModeAnswer, OrganInfo, RecordingKind,
-    Translations,
+    AudioSettings, Control, LearningState, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations,
 };
 use crate::shared::combinations::is_pressing;
 use crate::shared::store::{Learning, attempt, store, t, tf, toast, toast_error};
@@ -31,8 +30,7 @@ const LOADING_GRACE_MS: u64 = 800;
 #[serde(tag = "type")]
 enum ServerMessage {
     Refetch,
-    StopsChanged,
-    PresetsChanged,
+    CombinationsChanged,
     TremulantsChanged,
     ConsoleChanged,
     AudioChanged,
@@ -74,7 +72,6 @@ enum ServerMessage {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Resource {
     Organ,
-    Stops,
     Combinations,
     Controls,
     Tremulants,
@@ -88,9 +85,8 @@ pub enum Resource {
     Config,
 }
 
-const PLAY_RESOURCES: [Resource; 12] = [
+const PLAY_RESOURCES: [Resource; 11] = [
     Resource::Organ,
-    Resource::Stops,
     Resource::Combinations,
     Resource::Controls,
     Resource::Tremulants,
@@ -171,11 +167,6 @@ async fn fetch(resource: Resource) {
         Resource::Organ => {
             if let Ok(organ) = api::get::<OrganInfo>("/organ").await {
                 put(s.organ_name, organ.name, asked_in);
-            }
-        }
-        Resource::Stops => {
-            if let Ok(stops) = api::get("/stops").await {
-                put(s.stops, stops, asked_in);
             }
         }
         Resource::Combinations => {
@@ -374,22 +365,6 @@ pub fn operate(actions: Vec<Value>) {
     });
 }
 
-pub fn set_organ_mode(organ_mode: bool) {
-    spawn_local(async move {
-        let asked_in = epoch();
-        let body = serde_json::json!({ "organ_mode": organ_mode });
-        let console = attempt(
-            api::post_for::<Console>("/console/mode", body),
-            "console_err_fmt",
-            None,
-        )
-        .await;
-        if let Some(console) = console {
-            put(store().console, Some(console), asked_in);
-        }
-    });
-}
-
 // ---------- Learning MIDI events and keys ----------
 
 /// Lets the server wait for a MIDI event or a key that presses the control from then on.
@@ -451,11 +426,7 @@ fn handle_learning(change: Learning) {
 fn handle_message(message: ServerMessage) {
     match message {
         ServerMessage::Refetch => refetch_all(),
-        ServerMessage::StopsChanged => {
-            refresh(Resource::Stops);
-            refresh(Resource::Combinations);
-        }
-        ServerMessage::PresetsChanged => refresh(Resource::Combinations),
+        ServerMessage::CombinationsChanged => refresh(Resource::Combinations),
         ServerMessage::TremulantsChanged => {
             refresh(Resource::Tremulants);
             refresh(Resource::Console);

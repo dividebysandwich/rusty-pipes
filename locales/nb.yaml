@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Tips: F1-F12 Hent, Shift+F1-F12 Lagre, 'P' Panikk, Piler Naviger, 1-0 Veksle, E/R Oktav, +/- Gain, [ / ] Polyfoni"
+  footer_tip: "Tips: F1-F12 Hent, Shift+F1-F12 Lagre, 'P' Panikk, E/R Oktav, +/- Gain, [ / ] Polyfoni"
   recording_active: "OPPTAK"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stopp MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Stemmer: %{voices}/%{poly}"
   cpu_load_fmt: "CPU-last: %{load}%"
 
-  selected_stop_label: "Valgt Register:"
-  no_selection: "Ingen"
-  btn_all_channels: "Alle Kanaler"
-  btn_no_channels: "Ingen Kanaler"
   btn_panic: "PANIKK (Alle noter av)"
   panic_tooltip: "Stopper alle klingende noter"
-  no_stops_loaded: "Ingen register lastet."
 
   midi_log_heading: "MIDI Logg"
   midi_activity_heading: "MIDI Aktivitet"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI Learn: %{name}"
-  description_1: "Konfigurer hvordan eksterne MIDI-hendelser styrer dette registeret."
   description_2: "Klikk 'Lær', og trykk deretter på en tast på MIDI-keyboardet ditt."
   
-  col_internal_channel: "Intern Kanal"
   col_enable_event: "Aktiver Hendelse"
   col_disable_event: "Deaktiver Hendelse"
   col_actions: "Handlinger"
   
-  channel_fmt: "Kanal %{num}"
   status_listening: "Lytter..."
   btn_learn: "Lær (Learn)"
   btn_clear: "Tøm"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Feil: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Intern"
   hdr_action: "Handling"
   
-  fmt_ch_short: "Kan %{num}"
   cell_dash: "-"
   
   footer_help: "Piler: Naviger | Enter: Lær/Tøm | Esc: Lukk"
@@ -308,8 +298,6 @@ web:
   status_connected: "Tilkoblet"
   status_reconnecting_fmt: "Kobler til på nytt om %{secs}s…"
 
-  tab_stops: "Registre"
-  tab_tremulants: "Tremulanter"
   tab_audio: "Lyd"
   tab_recording: "Avspiller og opptak"
   tab_organs: "Orgler"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avansert"
 
-  stops_channel_label: "Kanal:"
-  stops_channel_hint: "Alle vekslende handlinger gjelder denne kanalen."
   channel_fmt: "Kanal %{num}"
-  default_division_heading: "Registre"
-  tremulants_hint: "Trykk for å veksle. Lang trykk for å lære en aktivere/deaktivere-trigger."
-  no_tremulants: "Dette orgelet har ingen tremulanter."
 
   audio_master_gain: "Hovedvolum"
   audio_polyphony: "Polyfoni"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Last"
 
   modal_stop_title: "Register"
-  stop_actions_channel_fmt: "Kanal %{num}"
 
   modal_tremulant_title: "Tremulant"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Lydopptak lagret"
   toast_learned_fmt: "Lært: %{event}"
 
-  err_stop_toggle_fmt: "Registerveksling mislyktes: %{err}"
   err_load_fmt: "Lasting mislyktes: %{err}"
   err_save_fmt: "Lagring mislyktes: %{err}"
   err_clear_fmt: "Fjerning mislyktes: %{err}"
-  err_tremulant_fmt: "Tremulantveksling mislyktes: %{err}"
   err_recording_fmt: "Opptak mislyktes: %{err}"
   err_panic_fmt: "Panikk mislyktes: %{err}"
   err_learn_fmt: "Læring mislyktes: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Orgel"
-  mode_direct: "Direkte"
-  mode_organ: "Orgel"
-  mode_label: "Modus:"
-  mode_hint: "I orgelmodus spilles instrumentet gjennom sine egne manualer, registre og kopler. I direkte modus knyttes hvert register til MIDI-kanaler."
   view_label: "Visning:"
   view_controls: "Kontroller"
   view_console: "Spillebord"
@@ -487,7 +463,7 @@ console:
   view_both: "To vinduer"
   view_both_hint: "Beholder kontrollene her og viser orgelets spillebord i et eget vindu."
   window_title: "%{name} – Spillebord"
-  unavailable: "Definisjonen av dette orgelet inneholder ingen spillebordinformasjon, så bare direkte modus er tilgjengelig."
+  unavailable: "Ingen register lastet."
   manual_default: "Manual"
   channel: "MIDI-kanal"
   channel_none: "Ingen"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Last orgelet på nytt for å ta i bruk perspektivvalget."
   not_loaded: "ikke lastet"
   keyboard_manual: "Datamaskinens tastatur spiller:"
-  help_tui: "Home: Direkte/Orgel | ←↑↓→: flytt | Enter: veksle | PgUp/PgDn: juster | Ins: Setter | Del: Annullator (alt av) | Shift+Tab: MIDI-læring | Backspace: Fjern MIDI-tilknytning | End: Last orgelet på nytt"
+  help_tui: "←↑↓→: flytt | Enter: veksle | PgUp/PgDn: juster | Ins: Setter | Del: Annullator (alt av) | Shift+Tab: MIDI-læring | Backspace: Fjern MIDI-tilknytning | End: Last orgelet på nytt"
   extras: "Spillebord"
   err_fmt: "Spillebordhandling mislyktes: %{err}"
   learn_on: "MIDI-læring: slå på"

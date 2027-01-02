@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Подсказка: F1-F12 Загрузить, Shift+F1-F12 Сохранить, 'P' Паника, Стрелки: Навигация, 1-0 Перекл., E/R Октава, +/- Усиление, [ / ] Полифония"
+  footer_tip: "Подсказка: F1-F12 Загрузить, Shift+F1-F12 Сохранить, 'P' Паника, E/R Октава, +/- Усиление, [ / ] Полифония"
   recording_active: "ЗАПИСЬ"
   rec_midi_start: "⏺ Запись MIDI"
   rec_midi_stop: "⏹ Стоп MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Голоса: %{voices}/%{poly}"
   cpu_load_fmt: "Загр. ЦП: %{load}%"
 
-  selected_stop_label: "Выбранный регистр:"
-  no_selection: "Нет"
-  btn_all_channels: "Все каналы"
-  btn_no_channels: "Нет каналов"
   btn_panic: "ПАНИКА (Выкл. звук)"
   panic_tooltip: "Останавливает все звучащие ноты"
-  no_stops_loaded: "Регистры не загружены."
 
   midi_log_heading: "Журнал MIDI"
   midi_activity_heading: "Активность MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Обучение MIDI: %{name}"
-  description_1: "Настройте управление этим регистром через внешние MIDI-события."
   description_2: "Нажмите 'Обучить', затем нажмите клавишу на MIDI-клавиатуре."
   
-  col_internal_channel: "Внутренний канал"
   col_enable_event: "Событие вкл."
   col_disable_event: "Событие выкл."
   col_actions: "Действия"
   
-  channel_fmt: "Канал %{num}"
   status_listening: "Ожидание..."
   btn_learn: "Обучить"
   btn_clear: "Очистить"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Ошибка: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Внутр."
   hdr_action: "Действие"
   
-  fmt_ch_short: "Кан %{num}"
   cell_dash: "-"
   
   footer_help: "Стрелки: Навигация | Enter: Обучить/Очистить | Esc: Закрыть"
@@ -308,8 +298,6 @@ web:
   status_connected: "Подключено"
   status_reconnecting_fmt: "Повторное подключение через %{secs}с…"
 
-  tab_stops: "Регистры"
-  tab_tremulants: "Тремулянты"
   tab_audio: "Звук"
   tab_recording: "Проигрыватель и запись"
   tab_organs: "Органы"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Дополнительно"
 
-  stops_channel_label: "Канал:"
-  stops_channel_hint: "Все действия переключения применяются к этому каналу."
   channel_fmt: "Канал %{num}"
-  default_division_heading: "Регистры"
-  tremulants_hint: "Коснитесь для переключения. Долгое нажатие — обучение триггера вкл/выкл."
-  no_tremulants: "У этого органа нет тремулянтов."
 
   audio_master_gain: "Общая громкость"
   audio_polyphony: "Полифония"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Загрузить"
 
   modal_stop_title: "Регистр"
-  stop_actions_channel_fmt: "Канал %{num}"
 
   modal_tremulant_title: "Тремулянт"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Запись аудио сохранена"
   toast_learned_fmt: "Обучено: %{event}"
 
-  err_stop_toggle_fmt: "Не удалось переключить регистр: %{err}"
   err_load_fmt: "Не удалось загрузить: %{err}"
   err_save_fmt: "Не удалось сохранить: %{err}"
   err_clear_fmt: "Не удалось очистить: %{err}"
-  err_tremulant_fmt: "Не удалось переключить тремулянт: %{err}"
   err_recording_fmt: "Не удалось записать: %{err}"
   err_panic_fmt: "Не удалось выполнить панику: %{err}"
   err_learn_fmt: "Не удалось обучить: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Орган"
-  mode_direct: "Прямой"
-  mode_organ: "Орган"
-  mode_label: "Режим:"
-  mode_hint: "В режиме органа на инструменте играют через его собственные мануалы, регистры и копулы. В прямом режиме каждый регистр назначается на MIDI-каналы."
   view_label: "Вид:"
   view_controls: "Элементы управления"
   view_console: "Пульт"
@@ -487,7 +463,7 @@ console:
   view_both: "Два окна"
   view_both_hint: "Оставляет элементы управления здесь и показывает пульт органа в отдельном окне."
   window_title: "%{name} – Пульт"
-  unavailable: "Описание этого органа не содержит сведений о пульте, поэтому доступен только прямой режим."
+  unavailable: "Регистры не загружены."
   manual_default: "Мануал"
   channel: "MIDI-канал"
   channel_none: "Нет"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Перезагрузите орган, чтобы применить выбор перспектив."
   not_loaded: "не загружена"
   keyboard_manual: "Клавиатура компьютера играет на:"
-  help_tui: "Home: Прямой/Орган | ←↑↓→: перемещение | Enter: переключить | PgUp/PgDn: изменить | Ins: Запись | Del: Сброс (всё выключить) | Shift+Tab: Обучение MIDI | Backspace: Удалить привязку MIDI | End: Перезагрузить орган"
+  help_tui: "←↑↓→: перемещение | Enter: переключить | PgUp/PgDn: изменить | Ins: Запись | Del: Сброс (всё выключить) | Shift+Tab: Обучение MIDI | Backspace: Удалить привязку MIDI | End: Перезагрузить орган"
   extras: "Пульт"
   err_fmt: "Действие пульта не выполнено: %{err}"
   learn_on: "Обучение MIDI: включить"

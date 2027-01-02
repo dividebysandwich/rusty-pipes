@@ -1,67 +1,7 @@
 //! How things are worded. Translated texts are passed in, so that nothing
 //! here needs a browser.
 
-use crate::shared::api::{MidiDevice, MidiFile, Recording, RecordingKind, Stop};
-
-// Keep in sync with organ_grandorgue.rs::infer_division_from_name and
-// organ_hauptwerk.rs::get_division_prefix.
-const DIVISION_NAMES: &[(&str, &str)] = &[
-    ("HW", "Hauptwerk"),
-    ("SW", "Swell"),
-    ("Pos", "Positiv"),
-    ("BW", "Brustwerk"),
-    ("OW", "Oberwerk"),
-    ("So", "Solo"),
-    ("P", "Pedal"),
-    ("Ped", "Pedal"),
-    ("GO", "Grand'Organo"),
-    ("PT", "Positivo Tergale"),
-    ("Gt", "Great"),
-    ("Ch", "Choir"),
-];
-
-/// The heading of a division. `default` is the one for stops without a division.
-pub fn division_name(id: &str, default: &str) -> String {
-    if id.is_empty() {
-        return default.to_string();
-    }
-    match DIVISION_NAMES.iter().find(|(short, _)| *short == id) {
-        Some((_, name)) => format!("{name} ({id})"),
-        None => id.to_string(),
-    }
-}
-
-/// The name of a stop without the division in front of it.
-pub fn stop_name(stop: &Stop) -> &str {
-    let name = stop.name.as_str();
-    if stop.division.is_empty() {
-        return name;
-    }
-    let Some(rest) = name.trim_start().strip_prefix(stop.division.as_str()) else {
-        return name;
-    };
-    let is_separator = |c: char| c.is_whitespace() || c == '.' || c == ':';
-    if rest.starts_with(is_separator) {
-        rest.trim_start_matches(is_separator)
-    } else {
-        name
-    }
-}
-
-/// The divisions in the order of the organ, with the places of their stops in `stops`.
-pub fn group_stops(stops: &[Stop]) -> Vec<(String, Vec<usize>)> {
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    for (place, stop) in stops.iter().enumerate() {
-        match groups
-            .iter_mut()
-            .find(|(division, _)| *division == stop.division)
-        {
-            Some((_, places)) => places.push(place),
-            None => groups.push((stop.division.clone(), vec![place])),
-        }
-    }
-    groups
-}
+use crate::shared::api::{MidiDevice, MidiFile, Recording, RecordingKind};
 
 pub fn file_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -166,15 +106,6 @@ pub fn file_name(path: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn stop(name: &str, division: &str) -> Stop {
-        Stop {
-            index: 0,
-            name: name.to_string(),
-            division: division.to_string(),
-            active_channels: Vec::new(),
-        }
-    }
-
     #[test]
     fn recordings_are_described_by_their_title_and_their_file() {
         let mut recording = Recording {
@@ -210,32 +141,6 @@ mod tests {
         recording.duration = None;
         assert_eq!(title(&recording), "Übung ä");
         assert_eq!(recording_details(&recording), "MIDI · 2.0 KB");
-    }
-
-    #[test]
-    fn the_division_is_removed_from_the_name() {
-        assert_eq!(stop_name(&stop("HW Principal 8'", "HW")), "Principal 8'");
-        assert_eq!(stop_name(&stop("P. Subbass 16'", "P")), "Subbass 16'");
-        assert_eq!(stop_name(&stop("Principal 8'", "P")), "Principal 8'");
-        assert_eq!(stop_name(&stop("Gedackt 8'", "")), "Gedackt 8'");
-        assert_eq!(stop_name(&stop("HW", "HW")), "HW");
-    }
-
-    #[test]
-    fn stops_are_grouped_by_division_in_the_order_of_the_organ() {
-        let stops = [
-            stop("Principal", "HW"),
-            stop("Gedackt", ""),
-            stop("Octave", "HW"),
-        ];
-        let groups = group_stops(&stops);
-        assert_eq!(
-            groups,
-            vec![("HW".to_string(), vec![0, 2]), (String::new(), vec![1])]
-        );
-        assert_eq!(division_name("HW", "Stops"), "Hauptwerk (HW)");
-        assert_eq!(division_name("", "Stops"), "Stops");
-        assert_eq!(division_name("Echo", "Stops"), "Echo");
     }
 
     #[test]

@@ -12,8 +12,8 @@ use crate::{
     midi_control::{ConsoleTargetKind, Control, ControlAction, MidiControlMap},
     midi_file::{FileChannel, FileManuals, HeldFileKeys, MidiFileInfo, suggest_file_manuals},
     midi_keyboards::{
-        AssignedInputs, KeyboardInput, MidiSource, PedalInput, SharedAssignedInputs,
-        is_button_controller, is_pedal_controller, sync_ports,
+        KeyboardInput, MidiSource, PedalInput, SharedAssignedInputs, is_button_controller,
+        is_pedal_controller, sync_ports,
     },
     midi_recorder::MidiRecorder,
     organ::{Organ, Tremulant},
@@ -23,9 +23,8 @@ use crate::{
         SavedRegistration,
     },
     organ::ConsoleElement,
-    organ_state::{OrganState, SavedStop},
+    organ_state::OrganState,
     recordings::{RecordingFormat, RecordingKind},
-    organ_manuals,
     organ_switches::{set_member, turn_on},
 };
 
@@ -94,8 +93,6 @@ pub fn connect_to_midi(
 /// Holds the shared state for both TUI and GUI.
 pub struct AppState {
     pub organ: Arc<Organ>,
-    /// Maps stop_index -> set of active MIDI channels (0-9)
-    pub stop_channels: HashMap<usize, BTreeSet<u8>>,
     pub midi_log: VecDeque<String>,
     pub error_msg: Option<String>,
     // Currently active notes, mapping midi note -> PlayedNote instance
@@ -106,8 +103,6 @@ pub struct AppState {
     pub finished_notes_display: VecDeque<PlayedNote>,
     // Time parameters for the scrolling window
     pub piano_roll_display_duration: Duration,
-    /// Maps MIDI Channel (0-15) -> Map of active notes (0-127) -> velocity
-    pub channel_active_notes: HashMap<u8, HashMap<u8, u8>>,
     pub combinations: Combinations,
     combinations_tx: Sender<Combinations>,
     midi_control_map_tx: Sender<MidiControlMap>,
@@ -164,22 +159,14 @@ pub struct AppState {
     pub midi_out: Vec<(String, MidiOutputConnection)>,
     pub lcd_displays: Vec<LcdDisplayConfig>,
 
-    /// Active MIDI-learn session initiated from the web UI. The REST poll
-    /// handler resolves it when a new MIDI event arrives.
-    pub web_learn_session: Option<WebLearnSession>,
-
     /// Broadcast channel used to push state-change hints to connected web
     /// clients. None when no API server is running.
     pub ws_broadcaster: Option<broadcast::Sender<WsMessage>>,
 
-    /// True when the organ is played through its own manuals (organ mode)
-    /// instead of mapping stops to MIDI channels (direct mode).
-    pub organ_mode: bool,
-    /// Organ mode shows the graphical console instead of the lists.
+    /// Shows the graphical console instead of the lists.
     pub console_graphical: bool,
     /// The graphical console has a window of its own.
     pub console_window: bool,
-    /// Console state used in organ mode.
     pub console: ConsoleState,
     /// What the engine was last told about the pitches and tones that sliders
     /// of the console set, and about the delays of the pipes.
@@ -194,13 +181,13 @@ pub struct AppState {
     pub console_is_moving: Arc<AtomicBool>,
     /// Where the console settings of this organ are kept (None: not saved).
     console_settings_path: Option<PathBuf>,
-    /// Manual the computer keyboard plays in organ mode.
+    /// Manual the computer keyboard plays.
     pub keyboard_manual: usize,
     /// Definition file of the loaded organ (used to reload it).
     pub organ_file: PathBuf,
     pub control_learning: Option<ControlLearning>,
     controller_buttons: ControllerButtons,
-    /// Organ-mode MIDI learn waiting for its event.
+    /// MIDI learn of the console waiting for its event.
     console_learn: Option<ConsoleLearn>,
     pub assigned_inputs: SharedAssignedInputs,
 
@@ -210,35 +197,13 @@ pub struct AppState {
     organ_state_tx: Sender<OrganState>,
 }
 
-/// A learn session driven by the REST API (web UI).
-#[derive(Debug, Clone)]
-pub struct WebLearnSession {
-    pub target: WebLearnTarget,
-    pub target_name: String,
-    pub started_at: Instant,
-}
-
-#[derive(Debug, Clone)]
-pub enum WebLearnTarget {
-    Stop {
-        stop_index: usize,
-        channel: u8,
-        is_enable: bool,
-    },
-    Tremulant {
-        id: String,
-        is_enable: bool,
-    },
-    Combination(CombinationButton),
-}
-
 fn format_mm_ss(total_seconds: u32) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
     format!("{:02}:{:02}", minutes, seconds)
 }
 
-/// An organ-mode MIDI learn request.
+/// A MIDI learn request of the console.
 struct ConsoleLearn {
     target: ConsoleTargetKind,
     index: usize,
@@ -269,15 +234,6 @@ impl AppState {
         let midi_control_map_tx =
             json_file::start_writer(MidiControlMap::get_file_path(organ_id));
         let console = ConsoleState::new(&organ, &console_settings);
-        // Organs that had no manuals before keep sounding as they were set up
-        let is_set_up_by_channel = || {
-            let state = OrganState::load(&OrganState::get_file_path(organ_id));
-            !state.stops.is_empty() || !midi_control_map.stops.is_empty()
-        };
-        let stays_direct = organ_manuals::were_missing(&organ)
-            && !console_settings_path.exists()
-            && is_set_up_by_channel();
-        let organ_mode = console_settings.organ_mode && organ.has_console() && !stays_direct;
         let keyboard_manual = organ.manuals.iter().position(|m| !m.is_pedal).unwrap_or(0);
         let mut midi_log = VecDeque::with_capacity(MIDI_LOG_CAPACITY);
         // Initialize with empty lines
@@ -287,14 +243,12 @@ impl AppState {
 
         let state = Self {
             organ,
-            stop_channels: HashMap::new(),
             midi_log,
             error_msg: None,
             currently_playing_notes: HashMap::new(),
             active_midi_notes: HashMap::new(),
             finished_notes_display: VecDeque::new(),
             piano_roll_display_duration: Duration::from_secs(1), // Show 1 second of history
-            channel_active_notes: HashMap::new(),
             combinations,
             combinations_tx,
             midi_control_map_tx,
@@ -337,9 +291,7 @@ impl AppState {
             last_sysex: None,
             midi_out: Vec::new(),
             lcd_displays: Vec::new(),
-            web_learn_session: None,
             ws_broadcaster: None,
-            organ_mode,
             console_graphical: console_settings.graphical,
             console_window: console_settings.separate_window,
             console,
@@ -354,25 +306,12 @@ impl AppState {
             organ_state_tx,
         };
         state.update_assigned_inputs();
-        if stays_direct {
-            // Also for the next start, when all stops may be off
-            state.save_console_settings();
-        }
         Ok(state)
     }
 
     /// Switches the stops and tremulants on that were on when this organ was last used.
     pub fn restore_organ_state(&mut self, audio_tx: &Sender<AppMessage>) -> Result<()> {
         let saved = OrganState::load(&OrganState::get_file_path(&self.organ_id));
-        for stop in &saved.stops {
-            let Some(index) = stop.find_in(&self.organ, saved.stop_count) else {
-                log::warn!("Could not find the saved stop '{}'", stop.name);
-                continue;
-            };
-            for &channel in stop.channels.iter().filter(|&&channel| channel < 16) {
-                self.set_stop_channel_state(index, channel, true, audio_tx)?;
-            }
-        }
         for id in saved.tremulants {
             let Some(tremulant) = self.organ.tremulants.get(&id) else {
                 continue;
@@ -382,8 +321,8 @@ impl AppState {
                 let organ = Arc::clone(&self.organ);
                 self.console.turn_on_tremulant(&organ, &id);
             }
-            // In organ mode the switches of the console decide
-            if !(self.organ_mode && follows) {
+            // Otherwise the switches of the console decide
+            if !follows {
                 self.switch_tremulant(id, true, audio_tx);
             }
         }
@@ -391,24 +330,9 @@ impl AppState {
         Ok(())
     }
 
-    /// Has to be called after every change of the stops or tremulants.
+    /// Has to be called after every change of the tremulants.
     fn save_organ_state(&self) {
-        let mut stops: Vec<SavedStop> = self
-            .stop_channels
-            .iter()
-            .filter(|(_, channels)| !channels.is_empty())
-            .filter_map(|(&index, channels)| {
-                Some(SavedStop {
-                    index,
-                    name: self.organ.stops.get(index)?.name.clone(),
-                    channels: channels.clone(),
-                })
-            })
-            .collect();
-        stops.sort_by_key(|stop| stop.index);
         let _ = self.organ_state_tx.send(OrganState {
-            stop_count: self.organ.stops.len(),
-            stops,
             tremulants: self.active_tremulants.clone(),
         });
     }
@@ -625,12 +549,8 @@ impl AppState {
         });
     }
 
-    /// The channels of the MIDI file with the manuals that play them. Empty in direct mode,
-    /// where stops listen to channels.
+    /// The channels of the MIDI file with the manuals that play them.
     pub fn list_file_channels(&self) -> Vec<(FileChannel, Option<usize>)> {
-        if !self.organ_mode {
-            return Vec::new();
-        }
         let channels = self.midi_file_channels.iter();
         channels
             .map(|c| {
@@ -698,13 +618,12 @@ impl AppState {
         }
     }
 
-    /// Releases all keys.
-    fn silence(&mut self, audio_tx: &Sender<AppMessage>) {
-        let _ = audio_tx.send(AppMessage::AllNotesOff);
+    /// Silences everything and forgets the held keys, as one of them may hang.
+    pub fn panic(&mut self, audio_tx: &Sender<AppMessage>) {
+        self.release_file_keys(None, audio_tx);
         self.console.release_all_keys();
-        self.console.forget_sounding();
-        self.channel_active_notes.clear();
-        self.held_file_keys.clear();
+        self.sync_console(audio_tx);
+        let _ = audio_tx.send(AppMessage::AllNotesOff);
         self.handle_tui_all_notes_off();
     }
 
@@ -831,8 +750,7 @@ impl AppState {
         active: bool,
         audio_tx: &Sender<AppMessage>,
     ) {
-        // Direct mode plays without the console and its switches
-        let follows = |t: &Tremulant| self.organ_mode && t.follows.is_some();
+        let follows = |t: &Tremulant| t.follows.is_some();
         if !self.organ.tremulants.get(&trem_id).is_some_and(follows) {
             self.switch_tremulant(trem_id, active, audio_tx);
             return;
@@ -861,20 +779,19 @@ impl AppState {
         let (discard, _) = std::sync::mpsc::channel();
         let mut state = Self::new(Arc::new(organ), "test-organ", 0.5, 64, KeyboardLayout::Qwerty)
             .unwrap();
-        state.midi_control_map = MidiControlMap::new();
+        state.midi_control_map = MidiControlMap::default();
         state.combinations = Combinations::default();
         state.combinations_tx = std::sync::mpsc::channel().0;
         state.midi_control_map_tx = std::sync::mpsc::channel().0;
         state.organ_state_tx = discard;
         state.console_settings_path = None;
         state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
-        state.organ_mode = false;
         state.console_graphical = false;
         state.console_window = false;
         state
     }
 
-    // --- Organ mode ---
+    // --- Console ---
 
     /// Tells the audio engine what the console wants to sound right now.
     fn sync_console(&mut self, audio_tx: &Sender<AppMessage>) {
@@ -915,21 +832,9 @@ impl AppState {
             let delayed = self.console.delays_pipes(&self.organ);
             let _ = audio_tx.send(AppMessage::SetPipeDelays(delayed));
         }
-        for (link, opening) in self.wind_valves() {
+        for (link, opening) in self.console.wind_valves(&self.organ) {
             let _ = audio_tx.send(AppMessage::SetWindValve(link, opening));
         }
-    }
-
-    /// How far the console has the valves of the wind open. Only organ mode
-    /// has the switches for them, so in direct mode they are all open.
-    fn wind_valves(&self) -> Vec<(usize, f32)> {
-        let mut valves = self.console.wind_valves(&self.organ);
-        if !self.organ_mode {
-            for (_, opening) in &mut valves {
-                *opening = 1.0;
-            }
-        }
-        valves
     }
 
     /// Tells the engine what has changed of the pitches and tones that sliders
@@ -953,7 +858,7 @@ impl AppState {
             *delays = delayed;
             let _ = audio_tx.send(AppMessage::SetPipeDelays(delayed));
         }
-        for (link, opening) in self.wind_valves() {
+        for (link, opening) in self.console.wind_valves(&self.organ) {
             if self.sent_valves.insert(link, opening) != Some(opening) {
                 let _ = audio_tx.send(AppMessage::SetWindValve(link, opening));
             }
@@ -1002,28 +907,11 @@ impl AppState {
         ));
     }
 
-    /// Switches between organ mode and direct mode. All sounding notes are
-    /// released, since the two modes route keys differently.
-    pub fn set_organ_mode(&mut self, on: bool, audio_tx: &Sender<AppMessage>) {
-        let on = on && self.organ.has_console();
-        if on == self.organ_mode {
-            return;
-        }
-        self.silence(audio_tx);
-        self.organ_mode = on;
-        self.update_assigned_inputs();
-        self.follow_switches(audio_tx);
-        self.add_midi_log(if on { "Organ mode" } else { "Direct mode" }.to_string());
-        self.save_console_settings();
-        self.ws_broadcast(WsMessage::ConsoleChanged);
-        self.ws_broadcast(WsMessage::MidiFileChanged);
-    }
-
-    /// What the user interfaces draw in organ mode.
+    /// What the user interfaces draw.
     pub fn console_view(&self) -> ConsoleView {
         let mut view = self
             .console
-            .view(&self.organ, self.organ_mode, &self.active_tremulants);
+            .view(&self.organ, &self.active_tremulants);
         let map = &self.midi_control_map;
         let describe = |kind: ConsoleTargetKind, index: usize| {
             self.console_target_id(&kind, index)
@@ -1080,7 +968,7 @@ impl AppState {
         }
     }
 
-    /// Chooses how organ mode is shown on the desktop: as lists or as the
+    /// Chooses how the console is shown on the desktop: as lists or as the
     /// graphical console, and whether that has a window of its own.
     pub fn set_console_presentation(&mut self, graphical: bool, separate_window: bool) {
         if (graphical, separate_window) != (self.console_graphical, self.console_window) {
@@ -1187,7 +1075,7 @@ impl AppState {
                     self.recall(elements, audio_tx);
                     self.last_stop_change_name = name;
                 }
-                self.ws_broadcast(WsMessage::PresetsChanged);
+                self.ws_broadcast(WsMessage::CombinationsChanged);
             }
             ConsoleAction::SetCapture { on } => {
                 if on != self.console.capture_armed {
@@ -1312,13 +1200,8 @@ impl AppState {
     }
 
     /// Has to be called after every change of the keyboards, pedals or channels of the manuals.
-    /// Direct mode has no manuals.
     fn update_assigned_inputs(&self) {
-        let mut inputs = if self.organ_mode {
-            self.console.list_assigned_inputs()
-        } else {
-            AssignedInputs::default()
-        };
+        let mut inputs = self.console.list_assigned_inputs();
         let learn = self.console_learn.as_ref();
         inputs.learns_pedal_until = learn
             .filter(|l| l.target == ConsoleTargetKind::Enclosure)
@@ -1445,9 +1328,6 @@ impl AppState {
             // Their knobs can change without the sound
             self.ws_broadcast(WsMessage::TremulantsChanged);
         }
-        if !self.organ_mode {
-            return;
-        }
         for (id, tremulant) in &organ.tremulants {
             if let Some(logic) = &tremulant.follows {
                 let on = logic.is_on(&self.console.engaged_switches);
@@ -1462,7 +1342,7 @@ impl AppState {
     pub fn is_tremulant_shown(&self, id: &str) -> bool {
         let active = &self.active_tremulants;
         self.console
-            .is_tremulant_drawn(&self.organ, self.organ_mode, id, active)
+            .is_tremulant_drawn(&self.organ, id, active)
     }
 
     fn set_console_tremulant(&mut self, id: String, on: bool, audio_tx: &Sender<AppMessage>) {
@@ -1470,7 +1350,6 @@ impl AppState {
             return;
         };
         match (tremulant.knob, &tremulant.follows) {
-            _ if !self.organ_mode => self.switch_tremulant(id, on, audio_tx),
             (Some(knob), _) => self.set_console_switch(knob, on, audio_tx),
             (None, Some(_)) => {} // Only switches that the player doesn't see as its knob
             (None, None) => self.switch_tremulant(id, on, audio_tx),
@@ -1541,7 +1420,7 @@ impl AppState {
             .organ
             .tremulants
             .iter()
-            .filter(|(_, t)| t.follows.is_none() || !self.organ_mode);
+            .filter(|(_, t)| t.follows.is_none());
         let mut ids: Vec<String> = operated.map(|(id, _)| id.clone()).collect();
         ids.sort();
         for id in ids {
@@ -1617,7 +1496,7 @@ impl AppState {
         audio_tx: &Sender<AppMessage>,
     ) -> bool {
         self.learn_pedal(controller, value, source);
-        if !self.organ_mode || self.organ.enclosures.is_empty() {
+        if self.organ.enclosures.is_empty() {
             return false;
         }
         let position = value as f32 / 127.0;
@@ -1702,7 +1581,6 @@ impl AppState {
             return;
         };
         let mut settings = ConsoleSettings {
-            organ_mode: self.organ_mode,
             graphical: self.console_graphical,
             separate_window: self.console_window,
             ..Default::default()
@@ -1712,7 +1590,7 @@ impl AppState {
     }
 
     /// Runs whatever is bound to a MIDI event. Returns true when the event
-    /// was used up by a pending organ-mode MIDI learn and must not be
+    /// was used up by a pending MIDI learn of the console and must not be
     /// treated as a note.
     fn run_midi_bindings(
         &mut self,
@@ -1753,16 +1631,6 @@ impl AppState {
 
         for action in self.midi_control_map.check_event(spec) {
             match action {
-                // The channel mapping of direct mode is left alone in organ mode.
-                ControlAction::SetStop {
-                    index,
-                    internal_channel,
-                    active,
-                } => {
-                    if !self.organ_mode {
-                        self.set_stop_channel_state(index, internal_channel, active, audio_tx)?;
-                    }
-                }
                 ControlAction::SetTremulant { id, active } => {
                     self.set_tremulant_active(id, active, audio_tx);
                 }
@@ -1771,27 +1639,25 @@ impl AppState {
                 _ => {}
             }
         }
-        if self.organ_mode {
-            for action in self.midi_control_map.check_console_event(spec) {
-                let (target, id, active) = match action {
-                    ControlAction::ConsoleStop { id, active } => {
-                        (ConsoleTargetKind::Stop, id, active)
-                    }
-                    ControlAction::ConsoleCoupler { id, active } => {
-                        (ConsoleTargetKind::Coupler, id, active)
-                    }
-                    ControlAction::ConsoleCombination { id } => {
-                        (ConsoleTargetKind::Combination, id, None)
-                    }
-                    ControlAction::ConsoleSwitch { id, active } => {
-                        (ConsoleTargetKind::Switch, id, active)
-                    }
-                    _ => continue,
-                };
-                let console_action = self.find_console_action(&target, &id, active);
-                if let Some(console_action) = console_action {
-                    self.console_action(console_action, audio_tx);
+        for action in self.midi_control_map.check_console_event(spec) {
+            let (target, id, active) = match action {
+                ControlAction::ConsoleStop { id, active } => {
+                    (ConsoleTargetKind::Stop, id, active)
                 }
+                ControlAction::ConsoleCoupler { id, active } => {
+                    (ConsoleTargetKind::Coupler, id, active)
+                }
+                ControlAction::ConsoleCombination { id } => {
+                    (ConsoleTargetKind::Combination, id, None)
+                }
+                ControlAction::ConsoleSwitch { id, active } => {
+                    (ConsoleTargetKind::Switch, id, active)
+                }
+                _ => continue,
+            };
+            let console_action = self.find_console_action(&target, &id, active);
+            if let Some(console_action) = console_action {
+                self.console_action(console_action, audio_tx);
             }
         }
         Ok(false)
@@ -1851,13 +1717,6 @@ impl AppState {
         if self.console_learn.take().is_some() {
             self.update_assigned_inputs();
             self.ws_broadcast(WsMessage::ConsoleChanged);
-        }
-        if self.web_learn_session.take().is_some() {
-            self.ws_broadcast(WsMessage::MidiLearn {
-                state: "idle".into(),
-                target_name: None,
-                event_description: None,
-            });
         }
     }
 
@@ -1932,39 +1791,19 @@ impl AppState {
                     return Ok(());
                 }
 
-                // Track the active note (for visuals/logic)
-                self.channel_active_notes
-                    .entry(channel)
-                    .or_default()
-                    .insert(note, vel);
-                let manuals = match self.organ_mode {
-                    true => self.manuals_for(&source),
-                    false => Vec::new(),
-                };
+                let manuals = self.manuals_for(&source);
                 if source.keyboard.is_none() {
                     for manual in self.held_file_keys.press(channel, note, manuals.clone()) {
                         self.console.file_key_up(manual, note);
                     }
                 }
-                if self.organ_mode {
-                    for manual in manuals {
-                        match source.keyboard {
-                            Some(_) => self.console.key_down(manual, note, vel),
-                            None => self.console.file_key_down(manual, note, vel),
-                        }
-                    }
-                    self.sync_console(audio_tx);
-                    return Ok(());
-                }
-                // Find all stops mapped to this channel and send AppMessage
-                for (stop_index, active_channels) in &self.stop_channels {
-                    if active_channels.contains(&channel) {
-                        if let Some(stop) = self.organ.stops.get(*stop_index) {
-                            let stop_name = stop.name.clone();
-                            audio_tx.send(AppMessage::NoteOn(note, vel, stop_name))?;
-                        }
+                for manual in manuals {
+                    match source.keyboard {
+                        Some(_) => self.console.key_down(manual, note, vel),
+                        None => self.console.file_key_down(manual, note, vel),
                     }
                 }
+                self.sync_console(audio_tx);
             }
             TuiMessage::MidiNoteOff(note, source) => {
                 let channel = source.channel;
@@ -2055,29 +1894,11 @@ impl AppState {
             TuiMessage::MidiChannelNotesOff(source) if source.keyboard.is_none() => {
                 self.release_file_keys(Some(source.channel), audio_tx);
             }
-            TuiMessage::MidiChannelNotesOff(source) if self.organ_mode => {
-                self.channel_active_notes.remove(&source.channel);
+            TuiMessage::MidiChannelNotesOff(source) => {
                 for manual in self.console.manuals_for(&source) {
                     self.console.release_manual(manual);
                 }
                 self.sync_console(audio_tx);
-            }
-            TuiMessage::MidiChannelNotesOff(MidiSource { channel, .. }) => {
-                // Handle channel-specific all notes off
-                if let Some(notes_to_stop) = self.channel_active_notes.remove(&channel) {
-                    // Find all stops mapped to this channel
-                    for (stop_index, active_channels) in &self.stop_channels {
-                        if active_channels.contains(&channel) {
-                            if let Some(stop) = self.organ.stops.get(*stop_index) {
-                                let stop_name = stop.name.clone();
-                                // Send NoteOff for each note that was active on this channel
-                                for (&note, _) in &notes_to_stop {
-                                    audio_tx.send(AppMessage::NoteOff(note, stop_name.clone()))?;
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             // --- Other TUI messages ---
@@ -2111,33 +1932,17 @@ impl AppState {
 
     /// Releases a key where it was pressed.
     fn release_key(&mut self, note: u8, source: &MidiSource, audio_tx: &Sender<AppMessage>) {
-        let channel = source.channel;
-        // Stop tracking the active note
-        if let Some(notes) = self.channel_active_notes.get_mut(&channel) {
-            notes.remove(&note);
-        }
         if source.keyboard.is_none() {
-            let manuals = self.held_file_keys.release(channel, note);
+            let manuals = self.held_file_keys.release(source.channel, note);
             for manual in manuals.unwrap_or_default() {
                 self.console.file_key_up(manual, note);
             }
-        } else if self.organ_mode {
+        } else {
             for manual in self.manuals_for(source) {
                 self.console.key_up(manual, note);
             }
         }
-        if self.organ_mode {
-            self.sync_console(audio_tx);
-            return;
-        }
-        // Find all stops mapped to this channel and send AppMessage
-        for (stop_index, active_channels) in &self.stop_channels {
-            if active_channels.contains(&channel) {
-                if let Some(stop) = self.organ.stops.get(*stop_index) {
-                    let _ = audio_tx.send(AppMessage::NoteOff(note, stop.name.clone()));
-                }
-            }
-        }
+        self.sync_console(audio_tx);
     }
 
     pub fn get_stop_activity_label(&self, active: bool) -> String {
@@ -2148,257 +1953,9 @@ impl AppState {
         }
     }
 
-    /// Sends NoteOn for every note currently held on `channel`, routed through the given stop.
-    /// Used when a stop-channel mapping becomes active while notes are being held,
-    /// so those notes start sounding through the newly activated stop.
-    fn dispatch_held_notes_on(
-        &self,
-        stop_index: usize,
-        channel: u8,
-        audio_tx: &Sender<AppMessage>,
-    ) -> Result<()> {
-        if let (Some(active_notes), Some(stop)) = (
-            self.channel_active_notes.get(&channel),
-            self.organ.stops.get(stop_index),
-        ) {
-            let stop_name = stop.name.clone();
-            for (&note, &vel) in active_notes {
-                audio_tx.send(AppMessage::NoteOn(note, vel, stop_name.clone()))?;
-            }
-        }
-        Ok(())
-    }
-
-    pub fn set_stop_channel_state(
-        &mut self,
-        stop_index: usize,
-        channel: u8,
-        active: bool,
-        audio_tx: &Sender<AppMessage>,
-    ) -> Result<()> {
-        let was_active = self
-            .stop_channels
-            .get(&stop_index)
-            .map_or(false, |s| s.contains(&channel));
-
-        if active && !was_active {
-            self.stop_channels
-                .entry(stop_index)
-                .or_default()
-                .insert(channel);
-            self.dispatch_held_notes_on(stop_index, channel, audio_tx)?;
-        } else if !active && was_active {
-            if let Some(stop_set) = self.stop_channels.get_mut(&stop_index) {
-                stop_set.remove(&channel);
-            }
-            if let Some(notes_to_stop) = self.channel_active_notes.get(&channel) {
-                if let Some(stop) = self.organ.stops.get(stop_index) {
-                    let stop_name = stop.name.clone();
-                    for (&note, _) in notes_to_stop {
-                        audio_tx.send(AppMessage::NoteOff(note, stop_name.clone()))?;
-                    }
-                }
-            }
-        }
-
-        // Update LCD info
-        if let Some(stop) = self.organ.stops.get(stop_index) {
-            self.last_stop_change_name = self.get_stop_activity_label(active) + &stop.name.clone();
-        }
-        self.refresh_lcds();
-        self.ws_broadcast(WsMessage::StopsChanged);
-        self.save_organ_state();
-
-        Ok(())
-    }
-
-    /// Simulates a MIDI event from the computer keyboard on Channel 1 (Index 0).
-    /// handles audio dispatching and visual state updates.
+    /// Plays the chosen manual with the computer keyboard.
     pub fn handle_keyboard_note(&mut self, note: u8, velocity: u8, audio_tx: &Sender<AppMessage>) {
-        if self.organ_mode {
-            // The computer keyboard plays the selected manual.
-            self.play_manual_key(self.keyboard_manual, note, velocity, audio_tx);
-            return;
-        }
-        let channel = 0; // Computer keyboard mimics MIDI Channel 1
-        let now = Instant::now();
-        let note_name = crate::midi::midi_note_to_name(note); // Ensure this helper is public in midi.rs
-
-        if velocity > 0 {
-            // --- NOTE ON ---
-
-            let played_note = crate::app_state::PlayedNote {
-                note,
-                channel,
-                start_time: now,
-                end_time: None,
-            };
-
-            self.currently_playing_notes
-                .insert(note, played_note.clone());
-            self.active_midi_notes.insert((channel, note), played_note);
-            self.channel_active_notes
-                .entry(channel)
-                .or_default()
-                .insert(note, velocity);
-
-            // Update Log
-            self.add_midi_log(format!("Key On: {} (Ch 1, Vel {})", note_name, velocity));
-
-            // Dispatch Audio for mapped stops
-            // We iterate all loaded stops to see which ones are listening to Channel 0
-            for (stop_idx, stop) in self.organ.stops.iter().enumerate() {
-                if let Some(channels) = self.stop_channels.get(&stop_idx) {
-                    if channels.contains(&channel) {
-                        // This stop is mapped to Ch 1, play it!
-                        let _ =
-                            audio_tx.send(AppMessage::NoteOn(note, velocity, stop.name.clone()));
-                    }
-                }
-            }
-        } else {
-            // --- NOTE OFF ---
-
-            // Update Visuals (Piano Roll)
-            if let Some(played_note) = self.currently_playing_notes.remove(&note) {
-                // Move to finished notes for the "trail" effect
-                let mut finished = played_note;
-                finished.end_time = Some(now);
-                self.finished_notes_display.push_back(finished);
-            }
-
-            self.active_midi_notes.remove(&(channel, note));
-            if let Some(notes) = self.channel_active_notes.get_mut(&channel) {
-                notes.remove(&note);
-            }
-
-            // Update Log
-            self.add_midi_log(format!("Key Off: {} (Ch 1)", note_name));
-
-            // Dispatch Audio
-            for (stop_idx, stop) in self.organ.stops.iter().enumerate() {
-                if let Some(channels) = self.stop_channels.get(&stop_idx) {
-                    if channels.contains(&channel) {
-                        let _ = audio_tx.send(AppMessage::NoteOff(note, stop.name.clone()));
-                    }
-                }
-            }
-        }
-    }
-
-    /// Toggles a specific channel (0-9) for the specified stop.
-    pub fn toggle_stop_channel(
-        &mut self,
-        stop_index: usize,
-        channel: u8,
-        audio_tx: &Sender<AppMessage>,
-    ) -> Result<()> {
-        let is_active = {
-            let stop_set = self.stop_channels.entry(stop_index).or_default();
-
-            if stop_set.contains(&channel) {
-                stop_set.remove(&channel);
-
-                // --- Send NoteOff for all active notes on this channel for this stop ---
-                if let Some(notes_to_stop) = self.channel_active_notes.get(&channel) {
-                    if let Some(stop) = self.organ.stops.get(stop_index) {
-                        let stop_name = stop.name.clone();
-                        for (&note, _) in notes_to_stop {
-                            audio_tx.send(AppMessage::NoteOff(note, stop_name.clone()))?;
-                        }
-                    }
-                }
-                false
-            } else {
-                stop_set.insert(channel);
-                true
-            }
-        };
-
-        if is_active {
-            self.dispatch_held_notes_on(stop_index, channel, audio_tx)?;
-        }
-
-        // Update LCD info
-        if let Some(stop) = self.organ.stops.get(stop_index) {
-            self.last_stop_change_name =
-                self.get_stop_activity_label(is_active) + &stop.name.clone();
-        }
-        self.refresh_lcds();
-        self.ws_broadcast(WsMessage::StopsChanged);
-        self.save_organ_state();
-
-        Ok(())
-    }
-
-    /// Activates all channels for the specified stop.
-    pub fn select_all_channels_for_stop(
-        &mut self,
-        stop_index: usize,
-        audio_tx: &Sender<AppMessage>,
-    ) -> Result<()> {
-        let newly_added: Vec<u8> = {
-            let stop_set = self.stop_channels.entry(stop_index).or_default();
-            (0..16u8).filter(|&c| stop_set.insert(c)).collect()
-        };
-
-        for channel in newly_added {
-            self.dispatch_held_notes_on(stop_index, channel, audio_tx)?;
-        }
-
-        // Update LCD info
-        if let Some(stop) = self.organ.stops.get(stop_index) {
-            self.last_stop_change_name = self.get_stop_activity_label(true) + &stop.name.clone();
-        }
-        self.refresh_lcds();
-        self.ws_broadcast(WsMessage::StopsChanged);
-        self.save_organ_state();
-
-        Ok(())
-    }
-
-    /// Deactivates all channels for the specified stop.
-    pub fn select_none_channels_for_stop(
-        &mut self,
-        stop_index: usize,
-        audio_tx: &Sender<AppMessage>,
-    ) -> Result<()> {
-        if let Some(stop_set) = self.stop_channels.get_mut(&stop_index) {
-            // Collect channels to deactivate
-            let channels_to_deactivate: Vec<u8> =
-                stop_set.iter().copied().filter(|&c| c < 16).collect();
-
-            if !channels_to_deactivate.is_empty() {
-                if let Some(stop) = self.organ.stops.get(stop_index) {
-                    let stop_name = stop.name.clone();
-                    for channel in channels_to_deactivate {
-                        // --- Send NoteOff for all active notes on this channel for this stop ---
-                        if let Some(notes_to_stop) = self.channel_active_notes.get(&channel) {
-                            for (&note, _) in notes_to_stop {
-                                audio_tx.send(AppMessage::NoteOff(note, stop_name.clone()))?;
-                            }
-                        }
-                        // Now remove it from the state
-                        stop_set.remove(&channel);
-                    }
-                } else {
-                    // Fallback (shouldn't happen)
-                    for channel in channels_to_deactivate {
-                        stop_set.remove(&channel);
-                    }
-                }
-            }
-        }
-
-        // Update LCD info
-        if let Some(stop) = self.organ.stops.get(stop_index) {
-            self.last_stop_change_name = self.get_stop_activity_label(false) + &stop.name.clone();
-        }
-        self.refresh_lcds();
-        self.ws_broadcast(WsMessage::StopsChanged);
-        self.save_organ_state();
-
-        Ok(())
+        self.play_manual_key(self.keyboard_manual, note, velocity, audio_tx);
     }
 
     pub fn add_midi_log(&mut self, msg: String) {
@@ -2485,27 +2042,16 @@ impl AppState {
     fn combinations_changed(&mut self) {
         let _ = self.combinations_tx.send(self.combinations.clone());
         self.refresh_lcds();
-        self.ws_broadcast(WsMessage::PresetsChanged);
+        self.ws_broadcast(WsMessage::CombinationsChanged);
     }
 
-    /// What the mode that the organ is in plays now.
     fn capture_registration(&self) -> SavedCombination {
-        let mut combination = SavedCombination::default();
-        if self.organ_mode {
-            let console = &self.console;
-            let registration = console.current_registration(&self.organ, &self.active_tremulants);
-            combination.console = Some(registration);
-        } else {
-            combination.stop_channels = self.list_played_channels();
+        let console = &self.console;
+        let registration = console.current_registration(&self.organ, &self.active_tremulants);
+        SavedCombination {
+            console: Some(registration),
+            ..Default::default()
         }
-        combination
-    }
-
-    /// The channels of direct mode, without the stops that no channel plays.
-    fn list_played_channels(&self) -> HashMap<usize, BTreeSet<u8>> {
-        let mut channels = self.stop_channels.clone();
-        channels.retain(|_, channels| !channels.is_empty());
-        channels
     }
 
     /// Remembers which number the registration has from now on.
@@ -2517,8 +2063,6 @@ impl AppState {
     /// Saves the registration as it is now. Without a name, an existing one is kept.
     pub fn save_combination(&mut self, number: u16, name: Option<String>) {
         let mut combination = self.capture_registration();
-        // The stops of direct mode stay with it, so that it can be called in both modes
-        combination.stop_channels = self.list_played_channels();
         let old = self.combinations.numbered.remove(&number);
         combination.name = name.or(old.map(|c| c.name)).unwrap_or_default();
         self.combinations.numbered.insert(number, combination);
@@ -2563,29 +2107,20 @@ impl AppState {
             self.add_midi_log(format!("Combination {:03} is empty", number));
             return Ok(false);
         };
-        if self.organ_mode {
-            match &combination.console {
-                // Others stay as they are, e.g. the blower
-                Some(saved) if saved.switches.is_some() || self.organ.switches.is_empty() => {
-                    self.recall(saved.list_general_elements(&self.organ), audio_tx);
-                }
-                // One from an older version only tells which knobs were drawn
-                Some(saved) => {
-                    let registration = self.registration_from_saved(saved);
-                    self.apply_registration(&registration, &BTreeSet::new(), audio_tx);
-                }
-                None => {
-                    let registration = self.registration_from_channels(&combination)?;
-                    self.apply_registration(&registration, &BTreeSet::new(), audio_tx);
-                }
+        match &combination.console {
+            // Others stay as they are, e.g. the blower
+            Some(saved) if saved.switches.is_some() || self.organ.switches.is_empty() => {
+                self.recall(saved.list_general_elements(&self.organ), audio_tx);
             }
-        } else {
-            let has_channels = combination.stop_channels.values().any(|c| !c.is_empty());
-            ensure!(
-                has_channels || combination.console.is_none(),
-                "it was saved in organ mode"
-            );
-            self.set_stop_channels(combination.stop_channels, audio_tx)?;
+            // One from an older version only tells which knobs were drawn
+            Some(saved) => {
+                let registration = self.registration_from_saved(saved);
+                self.apply_registration(&registration, &BTreeSet::new(), audio_tx);
+            }
+            None => {
+                let registration = self.registration_from_channels(&combination)?;
+                self.apply_registration(&registration, &BTreeSet::new(), audio_tx);
+            }
         }
         self.set_current_combination(Some(number));
         let label = format!("{:03} {}", number, combination.name);
@@ -2608,7 +2143,7 @@ impl AppState {
     }
 
     fn announce_button(&mut self) {
-        self.ws_broadcast(WsMessage::PresetsChanged);
+        self.ws_broadcast(WsMessage::CombinationsChanged);
         self.ws_broadcast(WsMessage::ConsoleChanged);
     }
 
@@ -2698,14 +2233,7 @@ impl AppState {
             // Only leaves what was started
             Cancel if was_setting || !typed.digits().is_empty() => {}
             Cancel => {
-                if self.organ_mode {
-                    self.cancel_console(audio_tx);
-                } else {
-                    self.set_stop_channels(HashMap::new(), audio_tx)?;
-                    for id in self.active_tremulants.clone() {
-                        self.set_tremulant_active(id, false, audio_tx);
-                    }
-                }
+                self.cancel_console(audio_tx);
                 self.set_current_combination(None);
             }
         }
@@ -2727,7 +2255,7 @@ impl AppState {
         Ok(())
     }
 
-    /// What a combination that was saved for the channels of direct mode means in organ mode: the
+    /// What a combination that an older version saved by MIDI channel means: the
     /// stops that any channel played. Couplers and tremulants stay as they are.
     fn registration_from_channels(&self, combination: &SavedCombination) -> Result<Registration> {
         let organ = &self.organ;
@@ -2771,69 +2299,6 @@ impl AppState {
         })
     }
 
-    /// Replaces the channels of all stops in direct mode.
-    /// Only releases notes if their controlling MIDI channel is no longer mapped to the stop.
-    fn set_stop_channels(
-        &mut self,
-        new_map: HashMap<usize, BTreeSet<u8>>,
-        audio_tx: &Sender<AppMessage>,
-    ) -> Result<()> {
-        let is_valid = new_map.keys().all(|&i| i < self.organ.stops.len());
-        ensure!(is_valid, "it was made for another version of this organ");
-        // Any new notes played after this line will use the new mapping
-        let old_map = std::mem::replace(&mut self.stop_channels, new_map);
-
-        // We iterate over the OLD map to find Stop -> Channel mappings that have been removed.
-        for (stop_index, old_active_channels) in &old_map {
-            // Get the set of channels enabled for this stop in the new map
-            let new_active_channels_opt = self.stop_channels.get(stop_index);
-
-            for &channel in old_active_channels {
-                // Check if this specific channel is still mapped to this stop in the new map
-                let is_still_mapped = match new_active_channels_opt {
-                    Some(new_set) => new_set.contains(&channel),
-                    None => false, // The stop was completely disabled in the new map
-                };
-
-                // If the channel is no longer mapped to this stop, we must cut the audio
-                // for any notes currently being held on this MIDI channel.
-                if !is_still_mapped {
-                    if let Some(active_notes_on_channel) = self.channel_active_notes.get(&channel) {
-                        if let Some(stop) = self.organ.stops.get(*stop_index) {
-                            let stop_name = stop.name.clone();
-
-                            // Send NoteOff for currently active notes on this specific channel/stop combo
-                            for (&note, _) in active_notes_on_channel {
-                                audio_tx.send(AppMessage::NoteOff(note, stop_name.clone()))?;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        let added_mappings: Vec<(usize, u8)> = self
-            .stop_channels
-            .iter()
-            .flat_map(|(&stop_index, new_channels)| {
-                let old_opt = old_map.get(&stop_index);
-                new_channels
-                    .iter()
-                    .copied()
-                    .filter(move |c| old_opt.map_or(true, |old| !old.contains(c)))
-                    .map(move |c| (stop_index, c))
-            })
-            .collect();
-
-        for (stop_index, channel) in added_mappings {
-            self.dispatch_held_notes_on(stop_index, channel, audio_tx)?;
-        }
-
-        self.ws_broadcast(WsMessage::StopsChanged);
-        self.save_organ_state();
-        Ok(())
-    }
-
     pub fn update_piano_roll_state(&mut self) {
         let now = Instant::now();
 
@@ -2875,7 +2340,7 @@ mod tests {
                 .unwrap();
         // Never inherit bindings from, or write registrations to, the
         // developer's own config directory.
-        state.midi_control_map = MidiControlMap::new();
+        state.midi_control_map = MidiControlMap::default();
         state.combinations = Combinations::default();
         state.combinations_tx = mpsc::channel().0;
         state.midi_control_map_tx = mpsc::channel().0;
@@ -2899,59 +2364,23 @@ mod tests {
     }
 
     #[test]
-    fn notes_reach_only_stops_mapped_to_their_channel() {
-        let (_d, mut state, rx, tx) = setup();
-        state.toggle_stop_channel(0, 0, &tx).unwrap();
-        state.toggle_stop_channel(1, 1, &tx).unwrap();
+    fn drawn_stops_follow_held_notes() {
+        let (_d, mut state, rx, tx) = console_setup();
+        note_on(&mut state, &tx, 60, 0);
+        note_on(&mut state, &tx, 64, 0);
         assert!(drain(&rx).is_empty());
 
-        state
-            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx)
-            .unwrap();
-        assert_eq!(drain(&rx), ["on 60 Stop A"]);
-        state
-            .handle_tui_message(TuiMessage::MidiNoteOn(62, 100, 1.into()), &tx)
-            .unwrap();
-        assert_eq!(drain(&rx), ["on 62 Stop B"]);
-        state
-            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 5.into()), &tx)
-            .unwrap();
-        assert!(drain(&rx).is_empty());
-
-        state
-            .handle_tui_message(TuiMessage::MidiNoteOff(60, 0.into()), &tx)
-            .unwrap();
-        assert_eq!(drain(&rx), ["off 60 Stop A"]);
-    }
-
-    #[test]
-    fn mapping_changes_follow_held_notes() {
-        let (_d, mut state, rx, tx) = setup();
-        state
-            .handle_tui_message(TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx)
-            .unwrap();
-        state
-            .handle_tui_message(TuiMessage::MidiNoteOn(64, 100, 0.into()), &tx)
-            .unwrap();
-        assert!(drain(&rx).is_empty());
-
-        // Enabling a stop while keys are held starts them.
-        state.set_stop_channel_state(0, 0, true, &tx).unwrap();
+        // Drawing a stop while keys are held starts them.
+        let set = |on| ConsoleAction::SetStop { index: 0, on };
+        state.console_action(set(true), &tx);
         assert_eq!(drain(&rx), ["on 60 Stop A", "on 64 Stop A"]);
         // Setting the same state again is a no-op.
-        state.set_stop_channel_state(0, 0, true, &tx).unwrap();
+        state.console_action(set(true), &tx);
         assert!(drain(&rx).is_empty());
-        // Disabling releases them.
-        state.toggle_stop_channel(0, 0, &tx).unwrap();
+        state.console_action(set(false), &tx);
         assert_eq!(drain(&rx), ["off 60 Stop A", "off 64 Stop A"]);
 
-        state.select_all_channels_for_stop(1, &tx).unwrap();
-        assert_eq!(drain(&rx), ["on 60 Stop B", "on 64 Stop B"]);
-        assert_eq!(state.stop_channels[&1].len(), 16);
-        state.select_none_channels_for_stop(1, &tx).unwrap();
-        assert_eq!(drain(&rx), ["off 60 Stop B", "off 64 Stop B"]);
-
-        state.set_stop_channel_state(0, 0, true, &tx).unwrap();
+        state.console_action(set(true), &tx);
         drain(&rx);
         state
             .handle_tui_message(TuiMessage::MidiChannelNotesOff(0.into()), &tx)
@@ -2960,8 +2389,29 @@ mod tests {
     }
 
     #[test]
-    fn preset_recall_diffs_against_current_mapping() {
-        let (_d, mut state, rx, tx) = setup();
+    fn panic_forgets_keys_that_hang() {
+        let (_d, mut state, rx, tx) = console_setup();
+        let set = |on| ConsoleAction::SetStop { index: 0, on };
+        state.console_action(set(true), &tx);
+        note_on(&mut state, &tx, 60, 0);
+        state.play_manual_key(0, 64, 100, &tx);
+        drain(&rx);
+        state.panic(&tx);
+        let sent = drain(&rx);
+        assert_eq!(sent, ["AllNotesOff", "off 60 Stop A", "off 64 Stop A"]);
+        assert_eq!(state.console.held_keys(0).count(), 0);
+
+        // They don't come back with the next stop, and can be played again
+        state.console_action(set(false), &tx);
+        state.console_action(set(true), &tx);
+        assert!(drain(&rx).is_empty());
+        note_on(&mut state, &tx, 60, 0);
+        assert_eq!(drain(&rx), ["on 60 Stop A"]);
+    }
+
+    #[test]
+    fn a_combination_only_changes_what_differs() {
+        let (_d, mut state, rx, tx) = console_setup();
         let mut map = HashMap::new();
         map.insert(1usize, BTreeSet::from([0u8]));
         state.combinations.numbered.insert(3, SavedCombination {
@@ -2970,7 +2420,12 @@ mod tests {
             console: None,
         });
 
-        state.toggle_stop_channel(0, 0, &tx).unwrap();
+        for action in [
+            ConsoleAction::SetStop { index: 0, on: true },
+            ConsoleAction::SetCoupler { index: 0, on: true },
+        ] {
+            state.console_action(action, &tx);
+        }
         state
             .handle_tui_message(TuiMessage::MidiNoteOn(67, 100, 0.into()), &tx)
             .unwrap();
@@ -2979,7 +2434,7 @@ mod tests {
         state.call_combination(3, &tx).unwrap();
         assert_eq!(drain(&rx), ["off 67 Stop A", "on 67 Stop B"]);
         assert_eq!(state.current_combination, Some(3));
-        assert!(state.stop_channels.get(&0).is_none());
+        assert_eq!(state.console.engaged_stops, BTreeSet::from([1]));
 
         // Empty slot and out-of-range slot change nothing.
         state.call_combination(6, &tx).unwrap();
@@ -2988,20 +2443,17 @@ mod tests {
     }
 
     #[test]
-    fn computer_keyboard_plays_channel_one() {
-        let (_d, mut state, rx, tx) = setup();
-        state.toggle_stop_channel(0, 0, &tx).unwrap();
+    fn computer_keyboard_plays_the_chosen_manual() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
         let note = state.get_keyboard_midi_note(4);
         assert_eq!(note, 52);
         state.handle_keyboard_note(note, 100, &tx);
         assert_eq!(drain(&rx), ["on 52 Stop A"]);
-        assert!(state.active_midi_notes.contains_key(&(0, 52)));
         state.handle_keyboard_note(note, 0, &tx);
         assert_eq!(drain(&rx), ["off 52 Stop A"]);
-        assert_eq!(state.finished_notes_display.len(), 1);
+        assert!(state.active_midi_notes.is_empty());
     }
-
-    // --- Organ mode ---
 
     /// The fixture organ with a console: manual 0 (channel 1) plays Stop A,
     /// manual 1 (channel 2) plays Stop B, and a coupler adds B to manual 0.
@@ -3055,14 +2507,13 @@ mod tests {
         let mut state =
             AppState::new(Arc::new(organ), "test-console", 0.5, 64, KeyboardLayout::Qwerty)
                 .unwrap();
-        state.midi_control_map = MidiControlMap::new();
+        state.midi_control_map = MidiControlMap::default();
         state.combinations = Combinations::default();
         state.combinations_tx = mpsc::channel().0;
         state.midi_control_map_tx = mpsc::channel().0;
         state.organ_state_tx = mpsc::channel().0;
         state.console_settings_path = None;
         state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
-        state.organ_mode = false;
         let (tx, rx) = mpsc::channel();
         (dir, state, rx, tx)
     }
@@ -3080,14 +2531,8 @@ mod tests {
     }
 
     #[test]
-    fn organ_mode_routes_channels_to_manuals() {
+    fn channels_play_their_manuals() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
-        assert!(state.organ_mode);
-        assert_eq!(drain(&rx), ["AllNotesOff"]);
-
-        // The direct-mode channel mapping is ignored in organ mode.
-        state.stop_channels.entry(1).or_default().insert(0);
         note_on(&mut state, &tx, 60, 0);
         assert!(drain(&rx).is_empty(), "no stop drawn yet");
 
@@ -3107,32 +2552,8 @@ mod tests {
     }
 
     #[test]
-    fn switching_mode_releases_everything() {
-        let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
-        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
-        note_on(&mut state, &tx, 62, 0);
-        drain(&rx);
-
-        state.set_organ_mode(false, &tx);
-        assert_eq!(drain(&rx), ["AllNotesOff"]);
-        assert!(!state.organ_mode);
-        // Back in direct mode the channel mapping decides again.
-        state.toggle_stop_channel(1, 0, &tx).unwrap();
-        note_on(&mut state, &tx, 62, 0);
-        assert_eq!(drain(&rx), ["on 62 Stop B"]);
-
-        // An organ without console data cannot enter organ mode.
-        let (_d2, mut plain, _rx2, tx2) = setup();
-        plain.set_organ_mode(true, &tx2);
-        assert!(!plain.organ_mode);
-        assert!(!plain.console_view().available);
-    }
-
-    #[test]
     fn combinations_cancel_and_capture() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         note_on(&mut state, &tx, 64, 0);
         drain(&rx);
 
@@ -3171,7 +2592,6 @@ mod tests {
     #[test]
     fn enclosures_perspectives_and_channels() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         drain(&rx);
 
         state.console_action(ConsoleAction::SetEnclosure { index: 0, position: 0.0 }, &tx);
@@ -3206,7 +2626,6 @@ mod tests {
         organ.ranks.get_mut("001").unwrap().enclosures = [0].into();
         organ.ranks.get_mut("002").unwrap().enclosures = [0, 1].into();
         state.console.enclosure_positions.push(1.0);
-        state.set_organ_mode(true, &tx);
         drain(&rx);
         for (channel, moved) in [
             (0, "SetEnclosureLevel(0, 0.5)"),
@@ -3221,7 +2640,6 @@ mod tests {
     #[test]
     fn presets_carry_the_organ_registration() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
         state.console_action(ConsoleAction::SetCoupler { index: 0, on: true }, &tx);
         // Build the preset by hand: `save_preset` would write the user's preset file.
@@ -3238,7 +2656,7 @@ mod tests {
         assert_eq!(drain(&rx), ["on 67 Stop B"]);
         assert_eq!(state.console.engaged_couplers, BTreeSet::from([0]));
 
-        // A preset for the channels of direct mode turns on the stops that were played
+        // One that an older version saved for channels turns on the stops that were played
         state.combinations.numbered.insert(3, SavedCombination {
             name: "Channels".into(),
             stop_channels: [(0, [3].into()), (1, BTreeSet::new())].into(),
@@ -3283,7 +2701,6 @@ mod tests {
     #[test]
     fn midi_learn_binds_console_elements() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         drain(&rx);
         let learn = |target, index, enable| ConsoleAction::Learn {
             target,
@@ -3341,7 +2758,7 @@ mod tests {
         assert_eq!(state.console.engaged_stops, BTreeSet::from([0, 1]));
         assert!(state.console_view().generals[0].binding.is_some());
 
-        // Cleared bindings and direct mode do nothing.
+        // Cleared bindings do nothing.
         state.console_action(
             ConsoleAction::ClearBinding {
                 target: ConsoleTargetKind::Combination,
@@ -3352,12 +2769,8 @@ mod tests {
         state.console_action(ConsoleAction::Cancel, &tx);
         note_on(&mut state, &tx, 23, 15);
         assert!(state.console.engaged_stops.is_empty());
-        state.set_organ_mode(false, &tx);
-        note_on(&mut state, &tx, 20, 15);
-        assert!(state.console.engaged_stops.is_empty());
 
         // Cancelling a learn request leaves events alone.
-        state.set_organ_mode(true, &tx);
         state.console_action(learn(ConsoleTargetKind::Stop, 1, true), &tx);
         state.console_action(ConsoleAction::CancelLearn, &tx);
         assert!(state.console_view().learning.is_none());
@@ -3408,7 +2821,6 @@ mod tests {
         let (_d, mut state, _rx, tx) = setup();
         state.organ = Arc::new(organ);
         state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
-        state.organ_mode = true;
         // The coupler is drawn, but silent without the blower
         state.console.engaged_switches = [2].into();
         state.console.engaged_couplers.clear();
@@ -3476,7 +2888,6 @@ mod tests {
         ));
         let (tx, rx) = mpsc::channel();
         let mut state = AppState::for_tests(organ);
-        state.organ_mode = true;
         let is_moving = |state: &AppState| state.console_is_moving.load(Ordering::Relaxed);
         assert!(!is_moving(&state));
 
@@ -3510,7 +2921,6 @@ mod tests {
         });
         let (tx, _rx) = mpsc::channel();
         let mut state = AppState::for_tests(organ);
-        state.organ_mode = true;
         let press = |state: &mut AppState, index: usize| {
             state.console_action(ConsoleAction::SetSwitch { index, on: true }, &tx);
         };
@@ -3545,7 +2955,6 @@ mod tests {
     #[test]
     fn one_event_or_key_presses_what_learned_it() {
         let (_d, mut state, _rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         let console = |target: ConsoleTargetKind, id: &str| Control::Console {
             target,
             id: id.to_string(),
@@ -3604,7 +3013,6 @@ mod tests {
     #[test]
     fn controllers_and_programs_press_like_notes() {
         let (_d, mut state, _rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         let source = || MidiSource {
             keyboard: Some(KeyboardInput::new("Console", 3)),
             ..3.into()
@@ -3668,7 +3076,6 @@ mod tests {
     #[test]
     fn a_pedal_that_moves_a_box_is_no_button() {
         let (_d, mut state, _rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         let button = CombinationButton::Next;
         state.start_control_learning(Control::Button { button });
         let press = |state: &mut AppState, controller| {
@@ -3691,13 +3098,12 @@ mod tests {
         let mut save = |number: u16, stop: Option<usize>| {
             let combination = SavedCombination {
                 stop_channels: stop.map(|stop| (stop, [0].into())).into_iter().collect(),
-                console: stop.is_none().then(SavedRegistration::default),
                 ..Default::default()
             };
             state.combinations.numbered.insert(number, combination);
         };
         save(1, Some(0));
-        save(2, None); // Only for organ mode
+        save(2, None); // Without stops
         save(3, Some(1));
         save(4, None);
         state
@@ -3719,7 +3125,6 @@ mod tests {
     fn set_ends_with_what_is_saved() {
         use CombinationButton::*;
         let (_d, mut state, _rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         for number in [1, 3, 4] {
             state.save_combination(number, None);
         }
@@ -3749,98 +3154,75 @@ mod tests {
     }
 
     #[test]
-    fn stops_without_channels_are_not_saved() {
-        let (_d, mut state, _rx, tx) = console_setup();
-        state.set_stop_channel_state(0, 0, true, &tx).unwrap();
-        state.set_stop_channel_state(0, 0, false, &tx).unwrap();
-        state.set_organ_mode(true, &tx);
-        state.save_combination(5, None);
-        state.set_organ_mode(false, &tx);
-        state.set_stop_channel_state(1, 0, true, &tx).unwrap();
-        assert!(state.call_combination(5, &tx).is_err());
-        assert!(!state.stop_channels[&1].is_empty());
-    }
-
-    #[test]
     fn numbers_are_typed_saved_and_called() {
-        for organ_mode in [false, true] {
-            let (_d, mut state, _rx, tx) = console_setup();
-            state.set_organ_mode(organ_mode, &tx);
-            let turn_on = |state: &mut AppState, on: bool| match organ_mode {
-                true => state.console_action(ConsoleAction::SetStop { index: 1, on }, &tx),
-                false => state.set_stop_channel_state(1, 0, on, &tx).unwrap(),
-            };
-            let is_on = |state: &AppState| match organ_mode {
-                true => state.console.engaged_stops.contains(&1),
-                false => state.stop_channels.get(&1).is_some_and(|c| !c.is_empty()),
-            };
-            let press = |state: &mut AppState, buttons: &[CombinationButton]| {
-                for button in buttons {
-                    state.press_button(*button, &tx).unwrap();
-                }
-            };
-            use CombinationButton::*;
-            let digits = [0, 2, 3].map(|digit| Digit { digit });
+        let (_d, mut state, _rx, tx) = console_setup();
+        let turn_on = |state: &mut AppState, on: bool| {
+            state.console_action(ConsoleAction::SetStop { index: 1, on }, &tx);
+        };
+        let is_on = |state: &AppState| state.console.engaged_stops.contains(&1);
+        let press = |state: &mut AppState, buttons: &[CombinationButton]| {
+            for button in buttons {
+                state.press_button(*button, &tx).unwrap();
+            }
+        };
+        use CombinationButton::*;
+        let digits = [0, 2, 3].map(|digit| Digit { digit });
 
-            turn_on(&mut state, true);
-            press(
-                &mut state,
-                &[Set, digits[0], digits[0], Backspace, digits[1]],
-            );
-            let view = state.combinations_view();
-            assert!(view.is_setting && view.typed == "02");
-            press(&mut state, &[digits[2]]);
-            let view = state.combinations_view();
-            assert!(!view.is_setting && view.typed.is_empty());
-            assert_eq!(view.current, Some(23));
+        turn_on(&mut state, true);
+        press(
+            &mut state,
+            &[Set, digits[0], digits[0], Backspace, digits[1]],
+        );
+        let view = state.combinations_view();
+        assert!(view.is_setting && view.typed == "02");
+        press(&mut state, &[digits[2]]);
+        let view = state.combinations_view();
+        assert!(!view.is_setting && view.typed.is_empty());
+        assert_eq!(view.current, Some(23));
 
-            // "Cancel" first leaves what was started, then it turns everything off
-            press(&mut state, &[Set, Cancel]);
-            assert!(is_on(&state) && !state.console.capture_armed);
-            press(&mut state, &[Cancel]);
-            assert!(!is_on(&state) && state.current_combination.is_none());
-            press(&mut state, &digits);
-            assert!(is_on(&state) && !state.combinations_view().is_changed);
-            turn_on(&mut state, false);
-            assert!(state.combinations_view().is_changed);
+        // "Cancel" first leaves what was started, then it turns everything off
+        press(&mut state, &[Set, Cancel]);
+        assert!(is_on(&state) && !state.console.capture_armed);
+        press(&mut state, &[Cancel]);
+        assert!(!is_on(&state) && state.current_combination.is_none());
+        press(&mut state, &digits);
+        assert!(is_on(&state) && !state.combinations_view().is_changed);
+        turn_on(&mut state, false);
+        assert!(state.combinations_view().is_changed);
 
-            // A number without a combination changes nothing
-            press(&mut state, &[Number { number: 24 }]);
-            assert_eq!(state.current_combination, Some(23));
-            assert!(state.press_button(Number { number: 1000 }, &tx).is_err());
+        // A number without a combination changes nothing
+        press(&mut state, &[Number { number: 24 }]);
+        assert_eq!(state.current_combination, Some(23));
+        assert!(state.press_button(Number { number: 1000 }, &tx).is_err());
 
-            // Saving again keeps the name
-            assert!(state.rename_combination(23, "Flutes".to_string()));
-            press(
-                &mut state,
-                &[Set, Number { number: 23 }, Number { number: 23 }],
-            );
-            assert!(!is_on(&state));
-            assert_eq!(state.combinations_view().numbered[0].name, "Flutes");
-            assert!(state.delete_combination(23) && !state.delete_combination(23));
-            assert_eq!(state.current_combination, None);
-        }
+        // Saving again keeps the name
+        assert!(state.rename_combination(23, "Flutes".to_string()));
+        press(
+            &mut state,
+            &[Set, Number { number: 23 }, Number { number: 23 }],
+        );
+        assert!(!is_on(&state));
+        assert_eq!(state.combinations_view().numbered[0].name, "Flutes");
+        assert!(state.delete_combination(23) && !state.delete_combination(23));
+        assert_eq!(state.current_combination, None);
     }
 
     #[test]
     fn midi_events_press_buttons_for_combinations() {
-        for organ_mode in [false, true] {
-            let (_d, mut state, _rx, tx) = console_setup();
-            state.set_organ_mode(organ_mode, &tx);
-            let event = |note| MidiEventSpec::Note {
-                channel: 0,
-                note,
-                is_note_off: false,
-            };
-            let number = CombinationButton::Number { number: 0 };
-            for (note, button) in [(20, CombinationButton::Set), (21, number)] {
-                state.midi_control_map.learn_button(button, event(note));
-                note_on(&mut state, &tx, note, 0);
-            }
-            let view = state.combinations_view();
-            let learned = state.midi_control_map.list_controls();
-            assert_eq!((view.current, learned.len()), (Some(0), 2));
+        let (_d, mut state, _rx, tx) = console_setup();
+        let event = |note| MidiEventSpec::Note {
+            channel: 0,
+            note,
+            is_note_off: false,
+        };
+        let number = CombinationButton::Number { number: 0 };
+        for (note, button) in [(20, CombinationButton::Set), (21, number)] {
+            state.midi_control_map.learn_button(button, event(note));
+            note_on(&mut state, &tx, note, 0);
         }
+        let view = state.combinations_view();
+        let learned = state.midi_control_map.list_controls();
+        assert_eq!((view.current, learned.len()), (Some(0), 2));
     }
 
     #[test]
@@ -3855,7 +3237,6 @@ mod tests {
         organ.shared_switches.push(2);
         let (tx, _rx) = mpsc::channel();
         let mut state = AppState::for_tests(organ);
-        state.organ_mode = true;
         for (index, note) in [(1, 20), (2, 21)] {
             let learn = ConsoleAction::Learn {
                 target: ConsoleTargetKind::Switch,
@@ -3880,7 +3261,6 @@ mod tests {
     fn stops_and_tremulants_follow_switches() {
         let (tx, _rx) = mpsc::channel();
         let mut state = AppState::for_tests(organ_with_switches());
-        state.organ_mode = true;
         let stops = |state: &AppState| state.console.engaged_stops.clone();
         let has_tremulant = |state: &AppState| state.active_tremulants.contains("001");
         assert_eq!(stops(&state), BTreeSet::from([1]));
@@ -3906,20 +3286,6 @@ mod tests {
         // A stop without a knob can't be switched
         state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
         assert_eq!(stops(&state), BTreeSet::from([0]));
-
-        // Direct mode doesn't need the blower
-        state.console_action(
-            ConsoleAction::SetSwitch {
-                index: 0,
-                on: false,
-            },
-            &tx,
-        );
-        state.organ_mode = false;
-        state.set_tremulant_active("001".to_string(), true, &tx);
-        assert!(has_tremulant(&state) && state.is_tremulant_shown("001"));
-        state.organ_mode = true;
-        state.console_action(ConsoleAction::SetSwitch { index: 0, on: true }, &tx);
 
         // The cancel button leaves the blower on
         state.console_action(ConsoleAction::Cancel, &tx);
@@ -4013,7 +3379,6 @@ mod tests {
         });
         let (tx, _rx) = mpsc::channel();
         let mut state = AppState::for_tests(organ);
-        state.organ_mode = true;
         state.console_action(
             ConsoleAction::SetSwitch {
                 index: 0,
@@ -4135,7 +3500,6 @@ mod tests {
         organ.assign_knobs();
         let (tx, _rx) = mpsc::channel();
         let mut state = AppState::for_tests(organ);
-        state.organ_mode = true;
         assert!(state.console.engaged_stops.contains(&0));
         assert!(!state.panel_state().stops.contains(&0));
         state.console_action(ConsoleAction::ToggleStop { index: 0 }, &tx);
@@ -4144,15 +3508,14 @@ mod tests {
     }
 
     #[test]
-    fn the_console_plays_tremulants_in_direct_mode() {
+    fn the_console_switches_tremulants() {
         let (tx, _rx) = mpsc::channel();
-        let (ws_tx, mut ws_rx) = tokio::sync::broadcast::channel(16);
+        let (ws_tx, mut ws_rx) = tokio::sync::broadcast::channel(64);
         let mut state = AppState::for_tests(organ_with_switches());
         state.ws_broadcaster = Some(ws_tx);
         let toggle = || ConsoleAction::ToggleTremulant {
             id: "001".to_string(),
         };
-        assert!(!state.organ_mode);
         state.console_action(toggle(), &tx);
         assert!(state.active_tremulants.contains("001"));
         state.console_action(toggle(), &tx);
@@ -4162,7 +3525,6 @@ mod tests {
         assert!(state.active_tremulants.is_empty());
 
         // The pages hear of a knob that turns without the blower
-        state.organ_mode = true;
         let blower_off = ConsoleAction::SetSwitch {
             index: 0,
             on: false,
@@ -4178,7 +3540,6 @@ mod tests {
     #[test]
     fn a_key_press_assigns_the_keyboard_to_a_manual() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         drain(&rx);
         let key = |state: &mut AppState, port: &str, note: u8, is_down: bool| {
             let source = MidiSource {
@@ -4261,7 +3622,6 @@ mod tests {
         second.id = "second".to_string();
         organ.enclosures.push(second);
         state.console = ConsoleState::new(&state.organ, &ConsoleSettings::default());
-        state.set_organ_mode(true, &tx);
         let source = MidiSource {
             channel: 1,
             keyboard: Some(KeyboardInput::new("Pedals 20:0", 3)),
@@ -4368,7 +3728,6 @@ mod tests {
         state.console_action(clear, &tx);
         assert_eq!(pedals(&state), [None, None]);
 
-        state.set_organ_mode(false, &tx);
         assign(&mut state, 1);
         move_pedal(&mut state, 4, 0, &source);
         move_pedal(&mut state, 4, 127, &source);
@@ -4405,7 +3764,6 @@ mod tests {
     #[test]
     fn a_stopped_midi_file_leaves_no_keys_held() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
         play_file(&mut state, true, &tx);
         send_from_file(&mut state, TuiMessage::MidiNoteOn(60, 100, 0.into()), &tx);
@@ -4428,7 +3786,6 @@ mod tests {
     #[test]
     fn stopping_a_midi_file_keeps_the_keys_of_the_player() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
         let piano = MidiSource {
             keyboard: Some(KeyboardInput::new("Piano 20:0", 0)),
@@ -4449,7 +3806,6 @@ mod tests {
     #[test]
     fn manuals_can_be_chosen_for_the_channels_of_a_midi_file() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         for index in [0, 1] {
             state.console_action(ConsoleAction::SetStop { index, on: true }, &tx);
         }
@@ -4498,7 +3854,6 @@ mod tests {
     #[test]
     fn a_jump_releases_what_the_midi_file_holds() {
         let (_d, mut state, rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
         assert!(state.seek_midi_file(10, &tx).is_err());
         play_file(&mut state, true, &tx);
@@ -4570,7 +3925,6 @@ mod tests {
     #[test]
     fn recordings_keep_the_manuals_of_assigned_keyboards() {
         let (_d, mut state, _rx, tx) = console_setup();
-        state.set_organ_mode(true, &tx);
         let recorded = |state: &AppState| state.assigned_inputs.lock().unwrap().keyboards.clone();
         let piano = KeyboardInput::new("Console 20:0", 1);
         state.assign_keyboard(1, piano.clone());
@@ -4625,8 +3979,5 @@ mod tests {
         state.console_action(set_channel, &tx);
         assert_eq!(state.console.manual_channels, [Some(1), Some(15)]);
         assert_eq!(recorded(&state)[0].1, 15);
-
-        state.set_organ_mode(false, &tx);
-        assert!(recorded(&state).is_empty());
     }
 }

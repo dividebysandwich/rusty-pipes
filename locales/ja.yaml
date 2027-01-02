@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "ヒント: F1-F12 呼び出し, Shift+F1-F12 保存, 'P' パニック, 矢印 移動, 1-0 切替, E/R オクターブ, +/- ゲイン, [ / ] 同時発音数"
+  footer_tip: "ヒント: F1-F12 呼び出し, Shift+F1-F12 保存, 'P' パニック, E/R オクターブ, +/- ゲイン, [ / ] 同時発音数"
   recording_active: "録音中"
   rec_midi_start: "⏺ MIDI録音"
   rec_midi_stop: "⏹ MIDI停止"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "発音数: %{voices}/%{poly}"
   cpu_load_fmt: "CPU負荷: %{load}%"
 
-  selected_stop_label: "選択中のストップ:"
-  no_selection: "なし"
-  btn_all_channels: "全チャンネル"
-  btn_no_channels: "チャンネルなし"
   btn_panic: "パニック (全音停止)"
   panic_tooltip: "鳴っているすべての音を停止します"
-  no_stops_loaded: "ストップが読み込まれていません。"
 
   midi_log_heading: "MIDIログ"
   midi_activity_heading: "MIDIアクティビティ"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDIラーン (学習): %{name}"
-  description_1: "外部MIDIイベントがこのストップを制御する方法を設定します。"
   description_2: "「学習」をクリックしてから、MIDIキーボードのキーを押してください。"
   
-  col_internal_channel: "内部チャンネル"
   col_enable_event: "有効化イベント"
   col_disable_event: "無効化イベント"
   col_actions: "アクション"
   
-  channel_fmt: "チャンネル %{num}"
   status_listening: "待機中..."
   btn_learn: "学習"
   btn_clear: "クリア"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "エラー: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "内部"
   hdr_action: "動作"
   
-  fmt_ch_short: "Ch %{num}"
   cell_dash: "-"
   
   footer_help: "矢印: 移動 | Enter: 学習/クリア | Esc: 閉じる"
@@ -308,8 +298,6 @@ web:
   status_connected: "接続済み"
   status_reconnecting_fmt: "%{secs}秒後に再接続します…"
 
-  tab_stops: "ストップ"
-  tab_tremulants: "トレモロ"
   tab_audio: "オーディオ"
   tab_recording: "再生と録音"
   tab_organs: "オルガン"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "詳細"
 
-  stops_channel_label: "チャンネル:"
-  stops_channel_hint: "すべての切替操作はこのチャンネルに作用します。"
   channel_fmt: "チャンネル %{num}"
-  default_division_heading: "ストップ"
-  tremulants_hint: "タップで切り替え。長押しで有効化/無効化トリガーを学習します。"
-  no_tremulants: "このオルガンにはトレモロがありません。"
 
   audio_master_gain: "マスターゲイン"
   audio_polyphony: "ポリフォニー"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "読み込み"
 
   modal_stop_title: "ストップ"
-  stop_actions_channel_fmt: "チャンネル %{num}"
 
   modal_tremulant_title: "トレモロ"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "オーディオ録音を保存しました"
   toast_learned_fmt: "学習: %{event}"
 
-  err_stop_toggle_fmt: "ストップ切替に失敗しました: %{err}"
   err_load_fmt: "読み込みに失敗しました: %{err}"
   err_save_fmt: "保存に失敗しました: %{err}"
   err_clear_fmt: "クリアに失敗しました: %{err}"
-  err_tremulant_fmt: "トレモロ切替に失敗しました: %{err}"
   err_recording_fmt: "録音に失敗しました: %{err}"
   err_panic_fmt: "パニックに失敗しました: %{err}"
   err_learn_fmt: "学習に失敗しました: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "オルガン"
-  mode_direct: "ダイレクト"
-  mode_organ: "オルガン"
-  mode_label: "モード:"
-  mode_hint: "オルガンモードでは、楽器本来の鍵盤・ストップ・カプラーを使って演奏します。ダイレクトモードでは、各ストップを MIDI チャンネルに割り当てます。"
   view_label: "表示:"
   view_controls: "コントロール"
   view_console: "コンソール"
@@ -487,7 +463,7 @@ console:
   view_both: "2 つのウィンドウ"
   view_both_hint: "コントロールはここに残し、オルガンのコンソールを別のウィンドウに表示します。"
   window_title: "%{name} – コンソール"
-  unavailable: "このオルガンの定義にはコンソール情報がないため、ダイレクトモードのみ使用できます。"
+  unavailable: "ストップが読み込まれていません。"
   manual_default: "鍵盤"
   channel: "MIDI チャンネル"
   channel_none: "なし"
@@ -512,7 +488,7 @@ console:
   reload_hint: "パースペクティブの選択を反映するには、オルガンを再読み込みしてください。"
   not_loaded: "未読み込み"
   keyboard_manual: "コンピューターのキーボードで演奏する鍵盤:"
-  help_tui: "Home: ダイレクト/オルガン | ←↑↓→: 移動 | Enter: 切り替え | PgUp/PgDn: 調整 | Ins: セット | Del: キャンセル（すべてオフ） | Shift+Tab: MIDI 学習 | Backspace: MIDI 割り当てを消去 | End: オルガンを再読み込み"
+  help_tui: "←↑↓→: 移動 | Enter: 切り替え | PgUp/PgDn: 調整 | Ins: セット | Del: キャンセル（すべてオフ） | Shift+Tab: MIDI 学習 | Backspace: MIDI 割り当てを消去 | End: オルガンを再読み込み"
   extras: "コンソール"
   err_fmt: "コンソール操作に失敗しました: %{err}"
   learn_on: "MIDI 学習: オン"

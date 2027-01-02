@@ -3,8 +3,7 @@
 
 use crate::shared::api::{
     AudioSettings, CombinationItem, Combinations, Config, Console, Control, LearnedControl,
-    LearningState, MidiFile, Mode, OrganEntry, Panels, Recording, Reverb, Stop, Translations,
-    Tremulant,
+    LearningState, MidiFile, Mode, OrganEntry, Panels, Recording, Reverb, Translations, Tremulant,
 };
 use crate::shared::format::file_title;
 use crate::shared::media;
@@ -109,10 +108,7 @@ pub struct Store {
     pub mode: RwSignal<Mode>,
     pub play_tab: RwSignal<String>,
     pub config_tab: RwSignal<String>,
-    /// The channel that the Stops tab switches stops for.
-    pub channel: RwSignal<u8>,
     pub organ_name: RwSignal<String>,
-    pub stops: RwSignal<Vec<Stop>>,
     pub combinations: RwSignal<Option<Combinations>>,
     pub tremulants: RwSignal<Option<Vec<Tremulant>>>,
     pub console: RwSignal<Option<Console>>,
@@ -172,7 +168,7 @@ impl Store {
 
     /// Has to be called once, where the page is built, before anything else here is used.
     pub fn create() -> Self {
-        // Deep link, e.g. /ui/#stops opens the Stops tab.
+        // Deep link, e.g. /ui/#audio opens the Audio tab.
         let wanted = window().location().hash().unwrap_or_default();
         let wanted = wanted.trim_start_matches('#');
         let graphical = local_storage()
@@ -187,9 +183,7 @@ impl Store {
             mode: RwSignal::new(Mode::Unknown),
             play_tab: RwSignal::new(wanted.to_string()),
             config_tab: RwSignal::new("organ".to_string()),
-            channel: RwSignal::new(0),
             organ_name: RwSignal::new(String::new()),
-            stops: RwSignal::new(Vec::new()),
             combinations: RwSignal::new(None),
             tremulants: RwSignal::new(None),
             console: RwSignal::new(None),
@@ -217,7 +211,6 @@ impl Store {
     /// Forgets everything that belongs to the organ or the settings shown.
     pub fn clear(&self) {
         self.organ_name.set(String::new());
-        self.stops.set(Vec::new());
         self.combinations.set(None);
         self.controls.set(Vec::new());
         self.tremulants.set(None);

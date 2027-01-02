@@ -1,8 +1,7 @@
-//! The organ-mode view of the terminal UI.
+//! The console in the terminal UI.
 //!
 //! Only keys that are not used for playing notes are bound here: arrows to
-//! move, Enter/Space to toggle, PageUp/PageDown to adjust, Home to switch
-//! between direct and organ mode, Insert for Set, Delete for Cancel and End
+//! move, Enter/Space to toggle, PageUp/PageDown to adjust, Insert for Set, Delete for Cancel and End
 //! to reload the organ.
 
 use crossterm::event::KeyCode;
@@ -29,7 +28,6 @@ pub struct ConsoleTuiState {
 #[derive(Debug, PartialEq)]
 pub enum ConsoleCommand {
     Action(ConsoleAction),
-    ToggleMode,
     Reload,
 }
 
@@ -214,20 +212,7 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ConsoleView, state: &mut Conso
         .constraints([Constraint::Length(2), Constraint::Min(1)])
         .split(area);
 
-    let mode = if view.organ_mode {
-        t!("console.mode_organ")
-    } else {
-        t!("console.mode_direct")
-    };
-    let mut header = vec![
-        Span::raw(format!("{} ", t!("console.mode_label"))),
-        Span::styled(
-            mode.to_string(),
-            Style::default()
-                .fg(if view.organ_mode { Color::Green } else { Color::Yellow })
-                .add_modifier(Modifier::BOLD),
-        ),
-    ];
+    let mut header = Vec::new();
     if let Some(learning) = &view.learning {
         header.push(Span::styled(
             format!("  {}", learning.instruction()),
@@ -316,7 +301,6 @@ pub fn handle_key(
     state: &mut ConsoleTuiState,
 ) -> Option<ConsoleCommand> {
     match code {
-        KeyCode::Home => return Some(ConsoleCommand::ToggleMode),
         KeyCode::End if view.needs_reload => return Some(ConsoleCommand::Reload),
         KeyCode::Insert => {
             return Some(ConsoleCommand::Action(ConsoleAction::SetCapture {
@@ -451,7 +435,7 @@ mod tests {
     fn view() -> ConsoleView {
         let organ = test_organ();
         let state = ConsoleState::new(&organ, &ConsoleSettings::default());
-        state.view(&organ, true, &BTreeSet::new())
+        state.view(&organ, &BTreeSet::new())
     }
 
     #[test]
@@ -499,10 +483,6 @@ mod tests {
             }))
         );
 
-        assert_eq!(
-            handle_key(KeyCode::Home, &view, &mut state),
-            Some(ConsoleCommand::ToggleMode)
-        );
         assert_eq!(
             handle_key(KeyCode::Delete, &view, &mut state),
             Some(ConsoleCommand::Action(ConsoleAction::Cancel))

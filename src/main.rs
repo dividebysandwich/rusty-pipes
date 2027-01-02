@@ -572,7 +572,7 @@ fn main() -> Result<()> {
 
             // We need to move the config and is_finished Arc into the loading thread
             let load_config = config.clone();
-            // Which perspectives to load was chosen in organ mode the last
+            // Which perspectives to load was chosen on the console the last
             // time this organ was used.
             let load_perspectives = console_state::ConsoleSettings::load(
                 &console_state::ConsoleSettings::file_path(&organ_library::register_organ(
@@ -665,7 +665,7 @@ fn main() -> Result<()> {
             }
 
             let load_config = config.clone();
-            // Which perspectives to load was chosen in organ mode the last
+            // Which perspectives to load was chosen on the console the last
             // time this organ was used.
             let load_perspectives = console_state::ConsoleSettings::load(
                 &console_state::ConsoleSettings::file_path(&organ_library::register_organ(

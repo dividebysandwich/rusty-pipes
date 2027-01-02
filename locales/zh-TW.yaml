@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "提示: F1-F12 讀取, Shift+F1-F12 存檔, 'P' 緊急靜音, 方向鍵 導航, 1-0 切換, E/R 八度, +/- 增益, [ / ] 複音數"
+  footer_tip: "提示: F1-F12 讀取, Shift+F1-F12 存檔, 'P' 緊急靜音, E/R 八度, +/- 增益, [ / ] 複音數"
   recording_active: "錄音中"
   rec_midi_start: "⏺ 錄製 MIDI"
   rec_midi_stop: "⏹ 停止 MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "發音數: %{voices}/%{poly}"
   cpu_load_fmt: "CPU 負載: %{load}%"
 
-  selected_stop_label: "目前音栓:"
-  no_selection: "無"
-  btn_all_channels: "所有頻道"
-  btn_no_channels: "無頻道"
   btn_panic: "緊急靜音 (關閉所有音符)"
   panic_tooltip: "停止所有正在發聲的音符"
-  no_stops_loaded: "未載入音栓。"
 
   midi_log_heading: "MIDI 日誌"
   midi_activity_heading: "MIDI 活動"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI 學習 (Learn): %{name}"
-  description_1: "配置外部 MIDI 事件如何控制此音栓。"
   description_2: "點擊「學習」，然後按下 MIDI 鍵盤上的按鍵。"
   
-  col_internal_channel: "內部頻道"
   col_enable_event: "啟用事件"
   col_disable_event: "停用事件"
   col_actions: "動作"
   
-  channel_fmt: "頻道 %{num}"
   status_listening: "正在監聽..."
   btn_learn: "學習"
   btn_clear: "清除"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "錯誤: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "內部"
   hdr_action: "動作"
   
-  fmt_ch_short: "頻道 %{num}"
   cell_dash: "-"
   
   footer_help: "方向鍵: 導航 | Enter: 學習/清除 | Esc: 關閉"
@@ -308,8 +298,6 @@ web:
   status_connected: "已連接"
   status_reconnecting_fmt: "%{secs}秒後重新連接…"
 
-  tab_stops: "音栓"
-  tab_tremulants: "顫音"
   tab_audio: "音訊"
   tab_recording: "播放與錄製"
   tab_organs: "管風琴"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "進階"
 
-  stops_channel_label: "通道:"
-  stops_channel_hint: "所有切換操作都作用於此通道。"
   channel_fmt: "通道 %{num}"
-  default_division_heading: "音栓"
-  tremulants_hint: "點擊切換。長按可學習啟用/停用觸發器。"
-  no_tremulants: "此管風琴沒有顫音。"
 
   audio_master_gain: "主音量"
   audio_polyphony: "複音數"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "載入"
 
   modal_stop_title: "音栓"
-  stop_actions_channel_fmt: "通道 %{num}"
 
   modal_tremulant_title: "顫音"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "音訊錄製已儲存"
   toast_learned_fmt: "已學習: %{event}"
 
-  err_stop_toggle_fmt: "音栓切換失敗: %{err}"
   err_load_fmt: "載入失敗: %{err}"
   err_save_fmt: "儲存失敗: %{err}"
   err_clear_fmt: "清除失敗: %{err}"
-  err_tremulant_fmt: "顫音切換失敗: %{err}"
   err_recording_fmt: "錄製失敗: %{err}"
   err_panic_fmt: "緊急失敗: %{err}"
   err_learn_fmt: "學習失敗: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "管風琴"
-  mode_direct: "直接"
-  mode_organ: "管風琴"
-  mode_label: "模式："
-  mode_hint: "管風琴模式透過樂器本身的鍵盤、音栓和聯鍵器演奏。直接模式將每個音栓對應到 MIDI 通道。"
   view_label: "檢視："
   view_controls: "控制項"
   view_console: "演奏台"
@@ -487,7 +463,7 @@ console:
   view_both: "兩個視窗"
   view_both_hint: "控制項保留在此處，並在獨立的視窗中顯示管風琴的演奏台。"
   window_title: "%{name} – 演奏台"
-  unavailable: "此管風琴的定義不含演奏台資訊，因此只能使用直接模式。"
+  unavailable: "未載入音栓。"
   manual_default: "鍵盤"
   channel: "MIDI 通道"
   channel_none: "無"
@@ -512,7 +488,7 @@ console:
   reload_hint: "重新載入管風琴以套用視角選擇。"
   not_loaded: "未載入"
   keyboard_manual: "電腦鍵盤演奏："
-  help_tui: "Home: 直接/管風琴 | ←↑↓→: 移動 | Enter: 切換 | PgUp/PgDn: 調整 | Ins: 設定 | Del: 取消（全部關閉） | Shift+Tab: MIDI 學習 | Backspace: 清除 MIDI 綁定 | End: 重新載入管風琴"
+  help_tui: "←↑↓→: 移動 | Enter: 切換 | PgUp/PgDn: 調整 | Ins: 設定 | Del: 取消（全部關閉） | Shift+Tab: MIDI 學習 | Backspace: 清除 MIDI 綁定 | End: 重新載入管風琴"
   extras: "演奏台"
   err_fmt: "演奏台操作失敗：%{err}"
   learn_on: "MIDI 學習：開啟"

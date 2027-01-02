@@ -27,6 +27,4 @@ pub mod rename_combination_dialog;
 pub mod rename_recording_dialog;
 pub mod reverb_card;
 pub mod select_organ;
-pub mod stops;
 pub mod toaster;
-pub mod tremulants;

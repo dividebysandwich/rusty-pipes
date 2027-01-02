@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
 
-  footer_tip: "Tip: F1-F12 Cargar, Shift+F1-F12 Guardar, 'P' Pánico, Flechas para Navegar, 1-0 Alternar, E/R Octava, +/- Ganancia, [ / ] Polifonía"
+  footer_tip: "Tip: F1-F12 Cargar, Shift+F1-F12 Guardar, 'P' Pánico, E/R Octava, +/- Ganancia, [ / ] Polifonía"
   recording_active: "GRABANDO"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Parar Rec MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Voces: %{voices}/%{poly}"
   cpu_load_fmt: "Carga CPU: %{load}%"
 
-  selected_stop_label: "Registro Seleccionado:"
-  no_selection: "Ninguno"
-  btn_all_channels: "Todos los Canales"
-  btn_no_channels: "Ningún Canal"
   btn_panic: "PÁNICO (Apagar Notas)"
   panic_tooltip: "Detiene todas las notas que suenan"
-  no_stops_loaded: "No hay registros cargados."
 
   midi_log_heading: "Registro MIDI"
   midi_activity_heading: "Actividad MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Aprender MIDI: %{name}"
-  description_1: "Configura cómo los eventos MIDI externos controlan este registro."
   description_2: "Haz clic en 'Aprender', luego presiona una tecla en tu teclado MIDI."
 
-  col_internal_channel: "Canal Interno"
   col_enable_event: "Evento Activar"
   col_disable_event: "Evento Desactivar"
   col_actions: "Acciones"
 
-  channel_fmt: "Canal %{num}"
   status_listening: "Escuchando..."
   btn_learn: "Aprender"
   btn_clear: "Limpiar"
@@ -253,9 +245,7 @@ tui_picker:
   err_generic: "Error: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Interno"
   hdr_action: "Acción"
-  fmt_ch_short: "Can %{num}"
   cell_dash: "-"
   footer_help: "Flechas: Navegar | Enter: Aprender/Limpiar | Esc: Cerrar"
 
@@ -301,8 +291,6 @@ web:
   status_connected: "Conectado"
   status_reconnecting_fmt: "Reconectando en %{secs}s…"
 
-  tab_stops: "Registros"
-  tab_tremulants: "Trémolos"
   tab_audio: "Audio"
   tab_recording: "Reproductor y grabación"
   tab_organs: "Órganos"
@@ -312,12 +300,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avanzado"
 
-  stops_channel_label: "Canal:"
-  stops_channel_hint: "Todas las acciones afectan a este canal."
   channel_fmt: "Canal %{num}"
-  default_division_heading: "Registros"
-  tremulants_hint: "Toca para alternar. Pulsación larga para aprender un disparador de activar/desactivar."
-  no_tremulants: "Este órgano no tiene trémolos."
 
   audio_master_gain: "Volumen general"
   audio_polyphony: "Polifonía"
@@ -406,7 +389,6 @@ web:
   preset_action_load: "Cargar"
 
   modal_stop_title: "Registro"
-  stop_actions_channel_fmt: "Canal %{num}"
 
   modal_tremulant_title: "Trémolo"
 
@@ -429,11 +411,9 @@ web:
   toast_rec_audio_saved: "Grabación de audio guardada"
   toast_learned_fmt: "Aprendido: %{event}"
 
-  err_stop_toggle_fmt: "Error al alternar el registro: %{err}"
   err_load_fmt: "Error al cargar: %{err}"
   err_save_fmt: "Error al guardar: %{err}"
   err_clear_fmt: "Error al borrar: %{err}"
-  err_tremulant_fmt: "Error al alternar trémolo: %{err}"
   err_recording_fmt: "Error de grabación: %{err}"
   err_panic_fmt: "Error de pánico: %{err}"
   err_learn_fmt: "Error de aprendizaje: %{err}"
@@ -469,10 +449,6 @@ web:
 
 console:
   tab: "Órgano"
-  mode_direct: "Directo"
-  mode_organ: "Órgano"
-  mode_label: "Modo:"
-  mode_hint: "El modo órgano toca el instrumento con sus propios teclados, registros y acoplamientos. El modo directo asigna cada registro a canales MIDI."
   view_label: "Vista:"
   view_controls: "Controles"
   view_console: "Consola"
@@ -480,7 +456,7 @@ console:
   view_both: "Dos ventanas"
   view_both_hint: "Mantiene los controles aquí y muestra la consola del órgano en una ventana propia."
   window_title: "%{name} – Consola"
-  unavailable: "La definición de este órgano no contiene información de consola, por lo que solo está disponible el modo directo."
+  unavailable: "No hay registros cargados."
   manual_default: "Teclado"
   channel: "Canal MIDI"
   channel_none: "Ninguno"
@@ -505,7 +481,7 @@ console:
   reload_hint: "Recarga el órgano para aplicar la selección de perspectivas."
   not_loaded: "no cargada"
   keyboard_manual: "El teclado del ordenador toca:"
-  help_tui: "Home: Directo/Órgano | ←↑↓→: mover | Enter: alternar | PgUp/PgDn: ajustar | Ins: Fijar | Del: Anulador (todo apagado) | Shift+Tab: Aprender MIDI | Backspace: Borrar asignación MIDI | End: Recargar órgano"
+  help_tui: "←↑↓→: mover | Enter: alternar | PgUp/PgDn: ajustar | Ins: Fijar | Del: Anulador (todo apagado) | Shift+Tab: Aprender MIDI | Backspace: Borrar asignación MIDI | End: Recargar órgano"
   extras: "Consola"
   err_fmt: "Falló la acción de consola: %{err}"
   learn_on: "Aprender MIDI: encender"

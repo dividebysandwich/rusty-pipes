@@ -1,4 +1,4 @@
-//! The organ-mode view of the desktop UI: the console grouped by manual.
+//! The console in the desktop UI: the console grouped by manual.
 
 use eframe::egui;
 use rust_i18n::t;

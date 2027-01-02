@@ -20,7 +20,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Tip: F1-F12 to Recall, Shift+F1-F12 to Save, 'P' for Panic, Arrows to Navigate, 1-0 to Toggle, E/R for Octave, +/- for Gain, [ / ] for Polyphony"
+  footer_tip: "Tip: F1-F12 to Recall, Shift+F1-F12 to Save, 'P' for Panic, E/R for Octave, +/- for Gain, [ / ] for Polyphony"
   recording_active: "RECORDING"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stop MIDI Rec"
@@ -51,13 +51,8 @@ gui:
   voices_fmt: "Voices: %{voices}/%{poly}"
   cpu_load_fmt: "CPU Load: %{load}%"
 
-  selected_stop_label: "Selected Stop:"
-  no_selection: "None"
-  btn_all_channels: "All Channels"
-  btn_no_channels: "No Channels"
   btn_panic: "PANIC (All Notes Off)"
   panic_tooltip: "Stops all sounding notes"
-  no_stops_loaded: "No stops loaded."
 
   midi_log_heading: "MIDI Log"
   midi_activity_heading: "MIDI Activity"
@@ -115,15 +110,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI Learn: %{name}"
-  description_1: "Configure how external MIDI events control this stop's assignment to internal channels."
   description_2: "Click 'Learn', then press a key on your MIDI keyboard."
   
-  col_internal_channel: "Internal Channel"
   col_enable_event: "Enable Event"
   col_disable_event: "Disable Event"
   col_actions: "Actions"
   
-  channel_fmt: "Channel %{num}"
   status_listening: "Listening..."
   btn_learn: "Learn"
   btn_clear: "Clear"
@@ -265,11 +257,9 @@ tui_picker:
 
 tui_midi_learn:
   # Short table headers
-  hdr_internal: "Internal"
   hdr_action: "Action"
   
   # Short formats
-  fmt_ch_short: "Ch %{num}"
   cell_dash: "-"
   
   # Footer
@@ -327,8 +317,6 @@ web:
   status_reconnecting_fmt: "Reconnecting in %{secs}s…"
 
   # Play-mode tabs
-  tab_stops: "Stops"
-  tab_tremulants: "Tremulants"
   tab_audio: "Audio"
   tab_recording: "Player & recording"
   tab_organs: "Organs"
@@ -340,12 +328,7 @@ web:
   config_tab_advanced: "Advanced"
 
   # Panel headers / hints
-  stops_channel_label: "Channel:"
-  stops_channel_hint: "All toggle actions affect this channel."
   channel_fmt: "Channel %{num}"
-  default_division_heading: "Stops"
-  tremulants_hint: "Tap to toggle. Long-press to learn an enable/disable trigger."
-  no_tremulants: "This organ has no tremulants."
 
   # Audio panel
   audio_master_gain: "Master Gain"
@@ -460,7 +443,6 @@ web:
 
   # Modal: stop actions
   modal_stop_title: "Stop"
-  stop_actions_channel_fmt: "Channel %{num}"
 
   # Modal: tremulant actions
   modal_tremulant_title: "Tremulant"
@@ -487,11 +469,9 @@ web:
   toast_learned_fmt: "Learned: %{event}"
 
   # Toast errors
-  err_stop_toggle_fmt: "Stop toggle failed: %{err}"
   err_load_fmt: "Load failed: %{err}"
   err_save_fmt: "Save failed: %{err}"
   err_clear_fmt: "Clear failed: %{err}"
-  err_tremulant_fmt: "Tremulant toggle failed: %{err}"
   err_recording_fmt: "Recording failed: %{err}"
   err_panic_fmt: "Panic failed: %{err}"
   err_learn_fmt: "Learn failed: %{err}"
@@ -513,10 +493,6 @@ web:
 
 console:
   tab: "Organ"
-  mode_direct: "Direct"
-  mode_organ: "Organ"
-  mode_label: "Mode:"
-  mode_hint: "Organ mode plays the instrument through its own manuals, stops and couplers. Direct mode maps every stop to MIDI channels."
   view_label: "View:"
   view_controls: "Controls"
   view_console: "Console"
@@ -524,7 +500,7 @@ console:
   view_both: "Two windows"
   view_both_hint: "Keeps the controls here and shows the organ's console in a window of its own."
   window_title: "%{name} – Console"
-  unavailable: "This organ's definition has no console information, so only direct mode is available."
+  unavailable: "No stops loaded."
   manual_default: "Manual"
   channel: "MIDI channel"
   channel_none: "None"
@@ -549,7 +525,7 @@ console:
   reload_hint: "Reload the organ to apply the perspective selection."
   not_loaded: "not loaded"
   keyboard_manual: "Computer keyboard plays:"
-  help_tui: "Home: Direct/Organ | Arrows: move | Enter: toggle | PgUp/PgDn: adjust | Ins: Set | Del: Cancel | Shift+Tab: MIDI learn | Backspace: clear binding | End: reload"
+  help_tui: "Arrows: move | Enter: toggle | PgUp/PgDn: adjust | Ins: Set | Del: Cancel | Shift+Tab: MIDI learn | Backspace: clear binding | End: reload"
   extras: "Console"
   err_fmt: "Console action failed: %{err}"
   learn_on: "MIDI learn: switch on"

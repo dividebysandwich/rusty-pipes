@@ -4,42 +4,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::organ::Organ;
-
 /// How an organ was left, saved per organ and restored when it is loaded again.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct OrganState {
-    /// Number of stops of the organ, to notice that its definition has changed.
-    pub stop_count: usize,
-    pub stops: Vec<SavedStop>,
     pub tremulants: BTreeSet<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct SavedStop {
-    pub index: usize,
-    /// Finds the stop again if the organ definition has changed.
-    pub name: String,
-    pub channels: BTreeSet<u8>,
-}
-
-impl SavedStop {
-    /// Returns the current index of the stop. If the organ has changed, only a
-    /// unique name is accepted, because several stops can have the same one.
-    pub fn find_in(&self, organ: &Organ, saved_stop_count: usize) -> Option<usize> {
-        let is_match = |index: &usize| organ.stops[*index].name == self.name;
-        if saved_stop_count == organ.stops.len() && self.index < saved_stop_count {
-            if is_match(&self.index) {
-                return Some(self.index);
-            }
-        }
-        let mut matches = (0..organ.stops.len()).filter(is_match);
-        match (matches.next(), matches.next()) {
-            (Some(index), None) => Some(index),
-            _ => None,
-        }
-    }
 }
 
 impl OrganState {
@@ -69,43 +38,6 @@ impl OrganState {
 mod tests {
     use super::*;
     use crate::json_file;
-    use crate::organ::Stop;
-
-    fn organ(stops: &[&str]) -> Organ {
-        Organ {
-            stops: stops
-                .iter()
-                .map(|name| Stop {
-                    name: name.to_string(),
-                    id_str: String::new(),
-                    rank_ids: Vec::new(),
-                    division_id: String::new(),
-                    ..Default::default()
-                })
-                .collect(),
-            ..Default::default()
-        }
-    }
-
-    fn saved(index: usize, name: &str) -> SavedStop {
-        SavedStop {
-            index,
-            name: name.to_string(),
-            channels: BTreeSet::from([0, 3]),
-        }
-    }
-
-    #[test]
-    fn finds_stops_after_the_organ_has_changed() {
-        let organ = organ(&["Principal 8'", "Flute 4'", "Flute 4'"]);
-        assert_eq!(saved(0, "Principal 8'").find_in(&organ, 3), Some(0));
-        // Two stops with the same name: the index decides, if nothing has changed
-        assert_eq!(saved(2, "Flute 4'").find_in(&organ, 3), Some(2));
-        assert_eq!(saved(2, "Flute 4'").find_in(&organ, 4), None);
-        // Moved, and removed
-        assert_eq!(saved(5, "Principal 8'").find_in(&organ, 6), Some(0));
-        assert_eq!(saved(0, "Trumpet 8'").find_in(&organ, 3), None);
-    }
 
     #[test]
     fn saves_and_loads_the_state() {
@@ -115,8 +47,6 @@ mod tests {
         assert_eq!(OrganState::load(&path), OrganState::default());
 
         let state = OrganState {
-            stop_count: 3,
-            stops: vec![saved(1, "Flute 4'")],
             tremulants: BTreeSet::from(["001".to_string()]),
         };
         json_file::write(&path, &state).unwrap();

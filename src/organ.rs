@@ -37,7 +37,7 @@ pub struct Organ {
     pub sample_cache: Option<HashMap<PathBuf, Arc<Vec<f32>>>>, // Cache for loaded samples
     pub metadata_cache: Option<HashMap<PathBuf, Arc<SampleMetadata>>>, // Cache for loop points etc.
 
-    // --- Console model (used by organ mode; may be empty) ---
+    // --- Console model (may be empty) ---
     pub manuals: Vec<Manual>,
     pub divisions: Vec<Division>,
     pub couplers: Vec<Coupler>,
@@ -694,7 +694,7 @@ impl Organ {
     }
 
     /// True when the definition carried enough information to play the
-    /// organ through its own manuals (organ mode).
+    /// organ through its own manuals.
     /// Retunes the pipes that are in equal temperament to another one.
     /// Those that keep the tuning of their recording are left alone.
     pub fn apply_temperament(&mut self, name: &str) {

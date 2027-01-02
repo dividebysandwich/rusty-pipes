@@ -1,4 +1,4 @@
-//! Organ mode: as lists of controls, or as the organ draws its console.
+//! The console of the organ: as lists of controls, or as the organ draws its console.
 
 use crate::atoms::button::{Button, Variant};
 use crate::atoms::segment::segment;
@@ -7,7 +7,7 @@ use crate::molecules::segments::Segments;
 use crate::organisms::console_controls::{Shape, controls};
 use crate::organisms::console_panel::ConsolePanel;
 use crate::shared::api::Console;
-use crate::shared::connection::{operate, set_organ_mode};
+use crate::shared::connection::operate;
 use crate::shared::store::{save_console_view, store, t, tf};
 use leptos::prelude::*;
 use serde_json::json;
@@ -20,8 +20,13 @@ pub fn ConsoleSection() -> impl IntoView {
     };
     let is_known = Memo::new(move |_| s.console.with(Option::is_some));
     let is_available = flag(|c| c.available);
-    let is_organ_mode = flag(|c| c.organ_mode);
-    let shape = Memo::new(move |_| s.console.with(|c| c.as_ref().map(Shape::of)));
+    let shape = Memo::new(move |_| {
+        s.tremulants.with(|tremulants| {
+            let tremulants = tremulants.as_deref().unwrap_or_default();
+            s.console
+                .with(|c| c.as_ref().map(|c| Shape::of(c, tremulants)))
+        })
+    });
     let learning = Memo::new(move |_| {
         s.console.with(|c| {
             c.as_ref()
@@ -32,7 +37,6 @@ pub fn ConsoleSection() -> impl IntoView {
     // The graphical console, if the organ draws one.
     let has_panels = Memo::new(move |_| {
         is_available.get()
-            && is_organ_mode.get()
             && s.panels.with(|p| {
                 p.as_ref()
                     .is_some_and(|p| p.available && !p.panels.is_empty())
@@ -70,23 +74,9 @@ pub fn ConsoleSection() -> impl IntoView {
     };
 
     view! {
-        <SectionHead title=t("console_tab") hint=t("console_mode_hint") />
+        <SectionHead title=t("console_tab") />
         <Show when=move || is_known.get()>
             <div class="mb-4 flex flex-wrap gap-x-6 gap-y-2">
-                <Segments title=t("console_mode_label")>
-                    {segment(
-                        t("console_mode_organ"),
-                        is_organ_mode.into(),
-                        Signal::derive(move || !is_available.get()),
-                        || set_organ_mode(true),
-                    )}
-                    {segment(
-                        t("console_mode_direct"),
-                        Signal::derive(move || !is_organ_mode.get()),
-                        false.into(),
-                        || set_organ_mode(false),
-                    )}
-                </Segments>
                 <Show when=move || has_panels.get()>
                     <Segments title=t("console_view_label")>
                         {segment(

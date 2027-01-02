@@ -13,8 +13,7 @@ use crate::recordings::{RecordingFormat, RecordingKind};
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type")]
 pub enum WsMessage {
-    StopsChanged,
-    PresetsChanged,
+    CombinationsChanged,
     TremulantsChanged,
     AudioChanged,
     /// Files were added to the reverb folder or removed.
@@ -42,16 +41,11 @@ pub enum WsMessage {
         position: u32,
         duration: u32,
     },
-    /// Organ-mode console state changed (stops, couplers, enclosures, mode…).
+    /// Console state changed (stops, couplers, enclosures…).
     ConsoleChanged,
     /// Instructs the web client to reload all state. Pushed by the server
     /// to every newly-connected WebSocket and on every mode change.
     Refetch,
-    MidiLearn {
-        state: String,
-        target_name: Option<String>,
-        event_description: Option<String>,
-    },
     /// What the MIDI events and keys press
     ControlsChanged,
     /// How far learning an input for a control is

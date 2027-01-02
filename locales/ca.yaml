@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Consell: F1-F12 Carregar, Shift+F1-F12 Desar, 'P' Pànic, Fletxes Navegar, 1-0 Commutar, E/R Octava, +/- Guany, [ / ] Polifonia"
+  footer_tip: "Consell: F1-F12 Carregar, Shift+F1-F12 Desar, 'P' Pànic, E/R Octava, +/- Guany, [ / ] Polifonia"
   recording_active: "ENREGISTRANT"
   rec_midi_start: "⏺ Enr. MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Veus: %{voices}/%{poly}"
   cpu_load_fmt: "Càrrega CPU: %{load}%"
 
-  selected_stop_label: "Registre Seleccionat:"
-  no_selection: "Cap"
-  btn_all_channels: "Tots els Canals"
-  btn_no_channels: "Cap Canal"
   btn_panic: "PÀNIC (Apagar Notes)"
   panic_tooltip: "Atura totes les notes que sonen"
-  no_stops_loaded: "No hi ha registres carregats."
 
   midi_log_heading: "Registre MIDI"
   midi_activity_heading: "Activitat MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Aprendre MIDI: %{name}"
-  description_1: "Configura com els esdeveniments MIDI externs controlen aquest registre."
   description_2: "Fes clic a 'Aprendre', després prem una tecla al teu teclat MIDI."
   
-  col_internal_channel: "Canal Intern"
   col_enable_event: "Esdeveniment Activar"
   col_disable_event: "Esdeveniment Desactivar"
   col_actions: "Accions"
   
-  channel_fmt: "Canal %{num}"
   status_listening: "Escoltant..."
   btn_learn: "Aprendre"
   btn_clear: "Netejar"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Error: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Intern"
   hdr_action: "Acció"
   
-  fmt_ch_short: "Can %{num}"
   cell_dash: "-"
   
   footer_help: "Fletxes: Navegar | Enter: Aprendre/Netejar | Esc: Tancar"
@@ -308,8 +298,6 @@ web:
   status_connected: "Connectat"
   status_reconnecting_fmt: "Reconnectant en %{secs}s…"
 
-  tab_stops: "Registres"
-  tab_tremulants: "Trèmols"
   tab_audio: "Àudio"
   tab_recording: "Reproductor i gravació"
   tab_organs: "Orgues"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avançat"
 
-  stops_channel_label: "Canal:"
-  stops_channel_hint: "Totes les accions afecten aquest canal."
   channel_fmt: "Canal %{num}"
-  default_division_heading: "Registres"
-  tremulants_hint: "Toca per alternar. Pulsació llarga per aprendre un disparador d'activar/desactivar."
-  no_tremulants: "Aquest orgue no té trèmols."
 
   audio_master_gain: "Volum principal"
   audio_polyphony: "Polifonia"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Carrega"
 
   modal_stop_title: "Registre"
-  stop_actions_channel_fmt: "Canal %{num}"
 
   modal_tremulant_title: "Trèmol"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Gravació d'àudio desada"
   toast_learned_fmt: "Après: %{event}"
 
-  err_stop_toggle_fmt: "Error en alternar registre: %{err}"
   err_load_fmt: "Error en carregar: %{err}"
   err_save_fmt: "Error en desar: %{err}"
   err_clear_fmt: "Error en esborrar: %{err}"
-  err_tremulant_fmt: "Error en alternar trèmol: %{err}"
   err_recording_fmt: "Error de gravació: %{err}"
   err_panic_fmt: "Error de pànic: %{err}"
   err_learn_fmt: "Error d'aprenentatge: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Orgue"
-  mode_direct: "Directe"
-  mode_organ: "Orgue"
-  mode_label: "Mode:"
-  mode_hint: "El mode orgue toca l'instrument amb els seus propis teclats, registres i acoblaments. El mode directe assigna cada registre a canals MIDI."
   view_label: "Vista:"
   view_controls: "Controls"
   view_console: "Consola"
@@ -487,7 +463,7 @@ console:
   view_both: "Dues finestres"
   view_both_hint: "Manté els controls aquí i mostra la consola de l'orgue en una finestra pròpia."
   window_title: "%{name} – Consola"
-  unavailable: "La definició d'aquest orgue no conté informació de consola; només hi ha disponible el mode directe."
+  unavailable: "No hi ha registres carregats."
   manual_default: "Teclat"
   channel: "Canal MIDI"
   channel_none: "Cap"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Recarrega l'orgue per aplicar la selecció de perspectives."
   not_loaded: "no carregada"
   keyboard_manual: "El teclat de l'ordinador toca:"
-  help_tui: "Home: Directe/Orgue | ←↑↓→: moure | Enter: commutar | PgUp/PgDn: ajustar | Ins: Fixar | Del: Anul·lador (tot apagat) | Shift+Tab: Aprèn MIDI | Backspace: Esborra l'assignació MIDI | End: Recarrega l'orgue"
+  help_tui: "←↑↓→: moure | Enter: commutar | PgUp/PgDn: ajustar | Ins: Fixar | Del: Anul·lador (tot apagat) | Shift+Tab: Aprèn MIDI | Backspace: Esborra l'assignació MIDI | End: Recarrega l'orgue"
   extras: "Consola"
   err_fmt: "L'acció de consola ha fallat: %{err}"
   learn_on: "Aprèn MIDI: encendre"

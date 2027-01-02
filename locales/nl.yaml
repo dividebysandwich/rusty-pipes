@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Tip: F1-F12 Oproepen, Shift+F1-F12 Opslaan, 'P' Paniek, Pijltjes om te navigeren, 1-0 Schakelen, E/R Octaaf, +/- Versterking, [ / ] Polyfonie"
+  footer_tip: "Tip: F1-F12 Oproepen, Shift+F1-F12 Opslaan, 'P' Paniek, E/R Octaaf, +/- Versterking, [ / ] Polyfonie"
   recording_active: "OPNEMEN"
   rec_midi_start: "⏺ Opname MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Stemmen: %{voices}/%{poly}"
   cpu_load_fmt: "CPU-belasting: %{load}%"
 
-  selected_stop_label: "Geselecteerd Register:"
-  no_selection: "Geen"
-  btn_all_channels: "Alle Kanalen"
-  btn_no_channels: "Geen Kanalen"
   btn_panic: "PANIEK (Alle Noten Uit)"
   panic_tooltip: "Stopt alle klinkende noten"
-  no_stops_loaded: "Geen registers geladen."
 
   midi_log_heading: "MIDI Log"
   midi_activity_heading: "MIDI Activiteit"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI Leren: %{name}"
-  description_1: "Configureer hoe externe MIDI-events dit register bedienen."
   description_2: "Klik op 'Leren' en druk vervolgens op een toets op uw MIDI-toetsenbord."
   
-  col_internal_channel: "Intern Kanaal"
   col_enable_event: "Event Inschakelen"
   col_disable_event: "Event Uitschakelen"
   col_actions: "Acties"
   
-  channel_fmt: "Kanaal %{num}"
   status_listening: "Luisteren..."
   btn_learn: "Leren"
   btn_clear: "Wissen"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Fout: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Intern"
   hdr_action: "Actie"
   
-  fmt_ch_short: "Kan %{num}"
   cell_dash: "-"
   
   footer_help: "Pijltjes: Navigeren | Enter: Leren/Wissen | Esc: Sluiten"
@@ -308,8 +298,6 @@ web:
   status_connected: "Verbonden"
   status_reconnecting_fmt: "Opnieuw verbinden over %{secs}s…"
 
-  tab_stops: "Registers"
-  tab_tremulants: "Tremulanten"
   tab_audio: "Audio"
   tab_recording: "Speler en opname"
   tab_organs: "Orgels"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Geavanceerd"
 
-  stops_channel_label: "Kanaal:"
-  stops_channel_hint: "Alle wisselacties gelden voor dit kanaal."
   channel_fmt: "Kanaal %{num}"
-  default_division_heading: "Registers"
-  tremulants_hint: "Tik om te schakelen. Lang ingedrukt houden om een aan/uit-trigger te leren."
-  no_tremulants: "Dit orgel heeft geen tremulanten."
 
   audio_master_gain: "Hoofdvolume"
   audio_polyphony: "Polyfonie"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Laden"
 
   modal_stop_title: "Register"
-  stop_actions_channel_fmt: "Kanaal %{num}"
 
   modal_tremulant_title: "Tremulant"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Audio-opname opgeslagen"
   toast_learned_fmt: "Geleerd: %{event}"
 
-  err_stop_toggle_fmt: "Register schakelen mislukt: %{err}"
   err_load_fmt: "Laden mislukt: %{err}"
   err_save_fmt: "Opslaan mislukt: %{err}"
   err_clear_fmt: "Wissen mislukt: %{err}"
-  err_tremulant_fmt: "Tremulant schakelen mislukt: %{err}"
   err_recording_fmt: "Opname mislukt: %{err}"
   err_panic_fmt: "Paniek mislukt: %{err}"
   err_learn_fmt: "Leren mislukt: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Orgel"
-  mode_direct: "Direct"
-  mode_organ: "Orgel"
-  mode_label: "Modus:"
-  mode_hint: "In de orgelmodus wordt het instrument bespeeld via zijn eigen manualen, registers en koppels. In de directe modus wordt elk register aan MIDI-kanalen toegewezen."
   view_label: "Weergave:"
   view_controls: "Bediening"
   view_console: "Speeltafel"
@@ -487,7 +463,7 @@ console:
   view_both: "Twee vensters"
   view_both_hint: "Houdt de bediening hier en toont de speeltafel van het orgel in een eigen venster."
   window_title: "%{name} – Speeltafel"
-  unavailable: "De definitie van dit orgel bevat geen speeltafelinformatie; alleen de directe modus is beschikbaar."
+  unavailable: "Geen registers geladen."
   manual_default: "Manuaal"
   channel: "MIDI-kanaal"
   channel_none: "Geen"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Laad het orgel opnieuw om de perspectiefkeuze toe te passen."
   not_loaded: "niet geladen"
   keyboard_manual: "Computertoetsenbord bespeelt:"
-  help_tui: "Home: Direct/Orgel | ←↑↓→: verplaatsen | Enter: schakelen | PgUp/PgDn: aanpassen | Ins: Zetter | Del: Annuleur (alles uit) | Shift+Tab: MIDI leren | Backspace: MIDI-toewijzing wissen | End: Orgel opnieuw laden"
+  help_tui: "←↑↓→: verplaatsen | Enter: schakelen | PgUp/PgDn: aanpassen | Ins: Zetter | Del: Annuleur (alles uit) | Shift+Tab: MIDI leren | Backspace: MIDI-toewijzing wissen | End: Orgel opnieuw laden"
   extras: "Speeltafel"
   err_fmt: "Speeltafelactie mislukt: %{err}"
   learn_on: "MIDI leren: inschakelen"

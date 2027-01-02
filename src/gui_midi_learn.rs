@@ -7,14 +7,13 @@ use std::time::Instant;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum LearnTarget {
-    Stop(usize),
     Tremulant(String),
     Preset(usize),
 }
 
 impl Default for LearnTarget {
     fn default() -> Self {
-        LearnTarget::Stop(0)
+        LearnTarget::Preset(0)
     }
 }
 
@@ -23,9 +22,8 @@ pub struct MidiLearnState {
     pub target: LearnTarget,
     pub target_name: String,
 
-    // If Some, we are waiting for a MIDI event to assign to (internal_channel, is_enable_slot)
-    // For Tremulants, internal_channel is ignored (passed as 0)
-    pub learning_slot: Option<(u8, bool)>,
+    // If Some, we are waiting for a MIDI event, which switches the target on or off
+    pub learning_slot: Option<bool>,
     pub last_interaction: Instant,
 }
 
@@ -53,7 +51,7 @@ pub fn draw_midi_learn_modal(
     let mut is_open = learn_state.is_open;
 
     // We check for new MIDI events if we are in learning mode
-    if let Some((target_internal, is_enable)) = learn_state.learning_slot {
+    if let Some(is_enable) = learn_state.learning_slot {
         let mut state = app_state.lock().unwrap();
         if let Some((event, time)) = &state.last_midi_event_received {
             if *time > learn_state.last_interaction {
@@ -61,14 +59,6 @@ pub fn draw_midi_learn_modal(
                 let event_clone = event.clone();
 
                 match &learn_state.target {
-                    LearnTarget::Stop(idx) => {
-                        state.midi_control_map.learn_stop(
-                            *idx,
-                            target_internal,
-                            event_clone.clone(),
-                            is_enable,
-                        );
-                    }
                     LearnTarget::Tremulant(id) => {
                         state.midi_control_map.learn_tremulant(
                             id.clone(),
@@ -127,7 +117,6 @@ pub fn draw_midi_learn_modal(
         .default_height(420.0)
         .show(ctx, |ui| {
             let palette = theme::current(ui);
-            ui.label(egui::RichText::new(t!("midi_learn.description_1")).color(palette.text_muted));
             ui.label(egui::RichText::new(t!("midi_learn.description_2")).color(palette.text_muted));
             ui.add_space(8.0);
 
@@ -135,19 +124,6 @@ pub fn draw_midi_learn_modal(
             let target = learn_state.target.clone();
 
             match target {
-                LearnTarget::Stop(idx) => {
-                    // Fetch current map for rendering
-                    let control_map = {
-                        let state = app_state.lock().unwrap();
-                        state
-                            .midi_control_map
-                            .stops
-                            .get(&idx)
-                            .cloned()
-                            .unwrap_or_default()
-                    };
-                    draw_stop_grid(ui, learn_state, &control_map, app_state.clone(), idx);
-                }
                 LearnTarget::Tremulant(id) => {
                     let control = {
                         let state = app_state.lock().unwrap();
@@ -179,8 +155,6 @@ pub fn draw_midi_learn_modal(
 fn slot_row(
     ui: &mut egui::Ui,
     learn_state: &mut MidiLearnState,
-    channel: u8,
-    label: Option<String>,
     enable: Option<String>,
     disable: Option<Option<String>>,
 ) -> bool {
@@ -189,13 +163,10 @@ fn slot_row(
     let listening = t!("midi_learn.status_listening").to_string();
     let mut cleared = false;
     ui.horizontal(|ui| {
-        if let Some(label) = label {
-            ui.add_sized([90.0, 24.0], egui::Label::new(label).halign(egui::Align::Min));
-        }
         if theme::learn_slot(
             ui,
             enable.as_deref(),
-            learn_state.learning_slot == Some((channel, true)),
+            learn_state.learning_slot == Some(true),
             &learn,
             &listening,
             theme::Tone::Sounding,
@@ -203,7 +174,7 @@ fn slot_row(
         .clicked()
         {
             learn_state.last_interaction = Instant::now();
-            learn_state.learning_slot = Some((channel, true));
+            learn_state.learning_slot = Some(true);
         }
         let mut has_binding = enable.is_some();
         if let Some(disable) = disable {
@@ -211,7 +182,7 @@ fn slot_row(
             if theme::learn_slot(
                 ui,
                 disable.as_deref(),
-                learn_state.learning_slot == Some((channel, false)),
+                learn_state.learning_slot == Some(false),
                 &learn,
                 &listening,
                 theme::Tone::Linking,
@@ -219,7 +190,7 @@ fn slot_row(
             .clicked()
             {
                 learn_state.last_interaction = Instant::now();
-                learn_state.learning_slot = Some((channel, false));
+                learn_state.learning_slot = Some(false);
             }
         }
         if has_binding {
@@ -229,7 +200,7 @@ fn slot_row(
     cleared
 }
 
-fn slot_headers(ui: &mut egui::Ui, with_channel: bool, with_disable: bool) {
+fn slot_headers(ui: &mut egui::Ui, with_disable: bool) {
     let palette = crate::gui_theme::current(ui);
     let header = |ui: &mut egui::Ui, width: f32, text: String| {
         ui.add_sized(
@@ -243,9 +214,6 @@ fn slot_headers(ui: &mut egui::Ui, with_channel: bool, with_disable: bool) {
         );
     };
     ui.horizontal(|ui| {
-        if with_channel {
-            header(ui, 90.0, t!("midi_learn.col_internal_channel").to_string());
-        }
         header(ui, 170.0, t!("midi_learn.col_enable_event").to_string());
         if with_disable {
             header(ui, 170.0, t!("midi_learn.col_disable_event").to_string());
@@ -257,15 +225,13 @@ fn draw_tremulant_row(
     ui: &mut egui::Ui,
     learn_state: &mut MidiLearnState,
     trem_id: &str,
-    control: &crate::midi_control::StopChannelControl,
+    control: &crate::midi_control::SwitchEvents,
     app_state: Arc<Mutex<AppState>>,
 ) {
-    slot_headers(ui, false, true);
+    slot_headers(ui, true);
     let cleared = slot_row(
         ui,
         learn_state,
-        0,
-        None,
         control.enable_event.as_ref().map(|e| e.to_string()),
         Some(control.disable_event.as_ref().map(|e| e.to_string())),
     );
@@ -283,12 +249,10 @@ fn draw_preset_row(
     trigger: Option<crate::config::MidiEventSpec>,
     app_state: Arc<Mutex<AppState>>,
 ) {
-    slot_headers(ui, false, false);
+    slot_headers(ui, false);
     let cleared = slot_row(
         ui,
         learn_state,
-        0, // presets only have a trigger
-        None,
         trigger.map(|e| e.to_string()),
         None,
     );
@@ -297,40 +261,4 @@ fn draw_preset_row(
         state.midi_control_map.clear_button(&function_key_button(slot));
         state.controls_changed();
     }
-}
-
-fn draw_stop_grid(
-    ui: &mut egui::Ui,
-    learn_state: &mut MidiLearnState,
-    control_map: &std::collections::HashMap<u8, crate::midi_control::StopChannelControl>,
-    app_state: Arc<Mutex<AppState>>,
-    stop_idx: usize,
-) {
-    slot_headers(ui, true, true);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for channel in 0..16u8 {
-                let config = control_map.get(&channel);
-                let cleared = slot_row(
-                    ui,
-                    learn_state,
-                    channel,
-                    Some(t!("midi_learn.channel_fmt", num = channel + 1).to_string()),
-                    config
-                        .and_then(|c| c.enable_event.as_ref())
-                        .map(|e| e.to_string()),
-                    Some(
-                        config
-                            .and_then(|c| c.disable_event.as_ref())
-                            .map(|e| e.to_string()),
-                    ),
-                );
-                if cleared {
-                    let mut state = app_state.lock().unwrap();
-                    state.midi_control_map.clear_stop(stop_idx, channel);
-                    state.controls_changed();
-                }
-            }
-        });
 }

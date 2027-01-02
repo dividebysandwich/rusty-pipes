@@ -41,28 +41,22 @@ Cesar Franck - Chorale No. 3 - Friesach organ: [[FLAC](https://playspoon.com/fil
 * Polyphony limited only by CPU power
 * MIDI controlled
 * Multiple MIDI input device support with flexible channel mapping
-* On-the-fly configurable MIDI channel mapping
-* MIDI mappings can be quickly saved into one of 10 slots and recalled
-* MIDI mappings are saved to disk for each organ (by name)
+* Registrations can be saved under numbers from 0 to 999 and recalled
 * MIDI file playback
 * MIDI and Audio recording of performances
 * MIDI-learning for control of stops, saved to file for each organ
 * Graphical and text mode (TUI) user interface
 * REST API for remote control and physical organ consoles
 * Web UI for desktop, tablet and phone
-* Organ mode: play the organ through the manuals, stops, couplers, swell boxes and combinations of its definition
+* Play the organ through the manuals, stops, couplers, swell boxes and combinations of its definition
 * Graphical console: the organ's own console as its sample set draws it, in the main window or in a window of its own
 * Perspective mixer for sample sets recorded from several positions
 
-## Direct mode and organ mode
+## Playing the organ
 
-Rusty Pipes can be played in two ways. Organ mode is the default whenever the organ definition describes its console. Switch with the Organ/Direct selector at the top of the desktop window, the Home key on the Organ tab of the terminal UI, or the Organ tab of the web UI. The choice is remembered per organ.
+Rusty Pipes uses the console described in the organ definition file. An organ whose definition has no manuals gets one for each division that its stops name.
 
-**Direct mode** is how Rusty Pipes has always worked: every stop is mapped to one or more MIDI channels, and whatever arrives on a channel sounds on the stops mapped to it. The organ's manuals and couplers play no part.
-
-**Organ mode** uses the console described in the organ definition file:
-
-* Each manual (and the pedal) listens to one MIDI channel. The channels suggested by the definition are used at first and can be changed per manual.
+* Each manual (and the pedal) is played by the keyboard that you assign to it: choose "Assign keyboard" and press one of its keys. A manual without a keyboard listens to a MIDI channel, which suits sequencers.
 * Stops are drawn per manual. A key sounds the drawn stops of its own manual.
 * Couplers add another manual's stops, including octave couplers.
 * Swell boxes are controlled with a slider, or with an expression or volume pedal (MIDI CC 11 or CC 7) on the channel of the enclosed manual.
@@ -73,13 +67,11 @@ Rusty Pipes can be played in two ways. Organ mode is the default whenever the or
 * Hauptwerk sets also have a registration stepper with frames 0 to 999: "Stepper next" and "Stepper previous" (the buttons of the console for it, or two buttons in the lists if it has none) move from frame to frame and recall the registration stored there. With "Set" armed, they store the current registration in the frame they move to instead. The number of the current frame is shown on the "next" button.
 * Hauptwerk sets that describe their wind are played with it: the blower fills the bellows and chests, every sounding pipe takes its share, and large chords make the pipes of a chest a little softer, lower and duller. Turning the blower off lets the organ run out of wind. Ranks that were recorded with a tremulant fade in and out under held keys when the tremulant is switched, and what a definition lets follow the keys does so, for example pipes that waver in pitch as they are played. Where a definition says so, the wind of each pipe and the speed and depth of a tremulant waver a little at random, and a key that goes down slowly lets the wind into its pipes more slowly, so that they speak more softly at first.
 * With "original tuning" off, the pipes of a Hauptwerk set whose definition gives the pitch of its samples are tuned to a temperament while they sound, each with the small random tuning error that the definition asks for. It is the same every time the organ is loaded. With "original tuning" on, the pipes keep the tuning that they were recorded with. The temperament is chosen in the configuration next to "original tuning" (or with `--temperament`): equal, Werckmeister III, Kirnberger III, Vallotti, Young, Kellner, 1/6 and 1/4 comma meantone, or Pythagorean. The A keeps its pitch in all of them, and a pipe that sounds an overtone of its key (a quint or a tierce) is tuned pure to that key.
-* The F1-F12 presets also remember the organ-mode registration.
-
-Organ mode is available when the definition describes the console. GrandOrgue definitions and Hauptwerk version 4 and later definitions do.
+* F1 to F12 recall the combinations with the numbers 1 to 12.
 
 ### Graphical console
 
-Most sample sets come with pictures of their console: the stop jambs, the keyboards, the swell pedals. In organ mode the desktop UI can show them. Choose with the "View" selector at the top of the window:
+Most sample sets come with pictures of their console: the stop jambs, the keyboards, the swell pedals. The desktop UI can show them. Choose with the "View" selector at the top of the window:
 
 * **Controls** shows the stops and couplers as lists per manual.
 * **Console** shows the graphical console in place of the lists.
@@ -96,11 +88,11 @@ Both GrandOrgue and Hauptwerk sets are supported:
 
 The web UI shows the graphical console too: on its Organ tab, choose "Console" next to "View". It works the same way, with a tap for a click and a long press for the MIDI-learn menu, and several keys can be held at once on a touch screen. The sound still comes from the computer running Rusty Pipes. The choice is remembered per browser.
 
-The terminal UI shows organ mode as lists only.
+The terminal UI shows the console as lists only.
 
 ### Perspectives
 
-Some sample sets contain the same pipes recorded from several positions (for example close, front and rear). They are listed under "Perspectives" in organ mode. Tick the ones to load and reload the organ; their levels can then be mixed while playing, in both modes. Only ticked perspectives use memory. By default the perspective that previous versions played is loaded alone.
+Some sample sets contain the same pipes recorded from several positions (for example close, front and rear). They are listed under "Perspectives" on the console. Tick the ones to load and reload the organ; their levels can then be mixed while playing. Only ticked perspectives use memory. By default the perspective that previous versions played is loaded alone.
 
 ## Missing features / Limitations / Known Issues
 

@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Tip: F1-F12 Panggil, Shift+F1-F12 Simpan, 'P' Panik, Panah Navigasi, 1-0 Beralih, E/R Oktaf, +/- Gain, [ / ] Polifoni"
+  footer_tip: "Tip: F1-F12 Panggil, Shift+F1-F12 Simpan, 'P' Panik, E/R Oktaf, +/- Gain, [ / ] Polifoni"
   recording_active: "MEREKAM"
   rec_midi_start: "⏺ Rekam MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Suara: %{voices}/%{poly}"
   cpu_load_fmt: "Beban CPU: %{load}%"
 
-  selected_stop_label: "Stop Terpilih:"
-  no_selection: "Tidak Ada"
-  btn_all_channels: "Semua Saluran"
-  btn_no_channels: "Tanpa Saluran"
   btn_panic: "PANIK (Matikan Nada)"
   panic_tooltip: "Hentikan semua nada yang berbunyi"
-  no_stops_loaded: "Tidak ada stop dimuat."
 
   midi_log_heading: "Log MIDI"
   midi_activity_heading: "Aktivitas MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Belajar MIDI: %{name}"
-  description_1: "Konfigurasikan bagaimana peristiwa MIDI eksternal mengontrol stop ini."
   description_2: "Klik 'Belajar', lalu tekan tombol pada keyboard MIDI Anda."
   
-  col_internal_channel: "Saluran Internal"
   col_enable_event: "Event Aktifkan"
   col_disable_event: "Event Nonaktifkan"
   col_actions: "Aksi"
   
-  channel_fmt: "Saluran %{num}"
   status_listening: "Mendengarkan..."
   btn_learn: "Belajar"
   btn_clear: "Bersihkan"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Error: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Internal"
   hdr_action: "Aksi"
   
-  fmt_ch_short: "Sal %{num}"
   cell_dash: "-"
   
   footer_help: "Panah: Navigasi | Enter: Belajar/Bersihkan | Esc: Tutup"
@@ -308,8 +298,6 @@ web:
   status_connected: "Terhubung"
   status_reconnecting_fmt: "Menghubungkan ulang dalam %{secs}d…"
 
-  tab_stops: "Stop"
-  tab_tremulants: "Tremulan"
   tab_audio: "Audio"
   tab_recording: "Pemutar & rekaman"
   tab_organs: "Organ"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Lanjutan"
 
-  stops_channel_label: "Saluran:"
-  stops_channel_hint: "Semua tindakan pengalihan memengaruhi saluran ini."
   channel_fmt: "Saluran %{num}"
-  default_division_heading: "Stop"
-  tremulants_hint: "Ketuk untuk mengalihkan. Tekan lama untuk mempelajari pemicu aktifkan/nonaktifkan."
-  no_tremulants: "Organ ini tidak memiliki tremulan."
 
   audio_master_gain: "Volume Utama"
   audio_polyphony: "Polifoni"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Muat"
 
   modal_stop_title: "Stop"
-  stop_actions_channel_fmt: "Saluran %{num}"
 
   modal_tremulant_title: "Tremulan"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Rekaman audio disimpan"
   toast_learned_fmt: "Dipelajari: %{event}"
 
-  err_stop_toggle_fmt: "Pengalihan stop gagal: %{err}"
   err_load_fmt: "Pemuatan gagal: %{err}"
   err_save_fmt: "Penyimpanan gagal: %{err}"
   err_clear_fmt: "Penghapusan gagal: %{err}"
-  err_tremulant_fmt: "Pengalihan tremulan gagal: %{err}"
   err_recording_fmt: "Perekaman gagal: %{err}"
   err_panic_fmt: "Panik gagal: %{err}"
   err_learn_fmt: "Pembelajaran gagal: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Organ"
-  mode_direct: "Langsung"
-  mode_organ: "Organ"
-  mode_label: "Mode:"
-  mode_hint: "Mode organ memainkan instrumen melalui manual, register, dan kopelnya sendiri. Mode langsung memetakan setiap register ke kanal MIDI."
   view_label: "Tampilan:"
   view_controls: "Kontrol"
   view_console: "Konsol"
@@ -487,7 +463,7 @@ console:
   view_both: "Dua jendela"
   view_both_hint: "Kontrol tetap di sini dan konsol organ ditampilkan di jendela tersendiri."
   window_title: "%{name} – Konsol"
-  unavailable: "Definisi organ ini tidak memuat informasi konsol, sehingga hanya mode langsung yang tersedia."
+  unavailable: "Tidak ada stop dimuat."
   manual_default: "Manual"
   channel: "Kanal MIDI"
   channel_none: "Tidak ada"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Muat ulang organ untuk menerapkan pilihan perspektif."
   not_loaded: "belum dimuat"
   keyboard_manual: "Papan ketik komputer memainkan:"
-  help_tui: "Home: Langsung/Organ | ←↑↓→: pindah | Enter: alihkan | PgUp/PgDn: atur | Ins: Setel | Del: Batalkan (semua mati) | Shift+Tab: Belajar MIDI | Backspace: Hapus pengikatan MIDI | End: Muat ulang organ"
+  help_tui: "←↑↓→: pindah | Enter: alihkan | PgUp/PgDn: atur | Ins: Setel | Del: Batalkan (semua mati) | Shift+Tab: Belajar MIDI | Backspace: Hapus pengikatan MIDI | End: Muat ulang organ"
   extras: "Konsol"
   err_fmt: "Tindakan konsol gagal: %{err}"
   learn_on: "Belajar MIDI: nyalakan"

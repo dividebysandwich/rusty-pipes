@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Tips: F1-F12 Hämta, Shift+F1-F12 Spara, 'P' Panik, Pilar Navigera, 1-0 Växla, E/R Oktav, +/- Gain, [ / ] Polyfoni"
+  footer_tip: "Tips: F1-F12 Hämta, Shift+F1-F12 Spara, 'P' Panik, E/R Oktav, +/- Gain, [ / ] Polyfoni"
   recording_active: "SPELAR IN"
   rec_midi_start: "⏺ Spela in MIDI"
   rec_midi_stop: "⏹ Stoppa MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Röster: %{voices}/%{poly}"
   cpu_load_fmt: "CPU-belastning: %{load}%"
 
-  selected_stop_label: "Valt Register:"
-  no_selection: "Inget"
-  btn_all_channels: "Alla Kanaler"
-  btn_no_channels: "Inga Kanaler"
   btn_panic: "PANIK (Stäng av ljud)"
   panic_tooltip: "Stoppar alla ljudande toner"
-  no_stops_loaded: "Inga register laddade."
 
   midi_log_heading: "MIDI Logg"
   midi_activity_heading: "MIDI Aktivitet"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI Learn: %{name}"
-  description_1: "Konfigurera hur externa MIDI-händelser styr detta register."
   description_2: "Klicka på 'Lär', tryck sedan på en tangent på ditt MIDI-keyboard."
   
-  col_internal_channel: "Intern Kanal"
   col_enable_event: "Aktivera Händelse"
   col_disable_event: "Inaktivera Händelse"
   col_actions: "Åtgärder"
   
-  channel_fmt: "Kanal %{num}"
   status_listening: "Lyssnar..."
   btn_learn: "Lär (Learn)"
   btn_clear: "Rensa"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Fel: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Intern"
   hdr_action: "Åtgärd"
   
-  fmt_ch_short: "Kan %{num}"
   cell_dash: "-"
   
   footer_help: "Pilar: Navigera | Enter: Lär/Rensa | Esc: Stäng"
@@ -308,8 +298,6 @@ web:
   status_connected: "Ansluten"
   status_reconnecting_fmt: "Återansluter om %{secs}s…"
 
-  tab_stops: "Stämmor"
-  tab_tremulants: "Tremulanter"
   tab_audio: "Ljud"
   tab_recording: "Spelare och inspelning"
   tab_organs: "Orglar"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avancerat"
 
-  stops_channel_label: "Kanal:"
-  stops_channel_hint: "Alla växlingsåtgärder gäller denna kanal."
   channel_fmt: "Kanal %{num}"
-  default_division_heading: "Stämmor"
-  tremulants_hint: "Tryck för att växla. Långt tryck för att lära in en aktivera/inaktivera-utlösare."
-  no_tremulants: "Denna orgel har inga tremulanter."
 
   audio_master_gain: "Huvudvolym"
   audio_polyphony: "Polyfoni"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Ladda"
 
   modal_stop_title: "Stämma"
-  stop_actions_channel_fmt: "Kanal %{num}"
 
   modal_tremulant_title: "Tremulant"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Ljudinspelning sparad"
   toast_learned_fmt: "Inlärd: %{event}"
 
-  err_stop_toggle_fmt: "Stämmaväxling misslyckades: %{err}"
   err_load_fmt: "Laddning misslyckades: %{err}"
   err_save_fmt: "Sparande misslyckades: %{err}"
   err_clear_fmt: "Rensning misslyckades: %{err}"
-  err_tremulant_fmt: "Tremulantväxling misslyckades: %{err}"
   err_recording_fmt: "Inspelning misslyckades: %{err}"
   err_panic_fmt: "Panik misslyckades: %{err}"
   err_learn_fmt: "Inlärning misslyckades: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Orgel"
-  mode_direct: "Direkt"
-  mode_organ: "Orgel"
-  mode_label: "Läge:"
-  mode_hint: "I orgelläget spelas instrumentet genom sina egna manualer, stämmor och koppel. I direktläget knyts varje stämma till MIDI-kanaler."
   view_label: "Vy:"
   view_controls: "Reglage"
   view_console: "Spelbord"
@@ -487,7 +463,7 @@ console:
   view_both: "Två fönster"
   view_both_hint: "Behåller reglagen här och visar orgelns spelbord i ett eget fönster."
   window_title: "%{name} – Spelbord"
-  unavailable: "Definitionen av denna orgel saknar spelbordsinformation, så endast direktläget är tillgängligt."
+  unavailable: "Inga register laddade."
   manual_default: "Manual"
   channel: "MIDI-kanal"
   channel_none: "Ingen"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Ladda om orgeln för att tillämpa valet av perspektiv."
   not_loaded: "inte laddad"
   keyboard_manual: "Datorns tangentbord spelar:"
-  help_tui: "Home: Direkt/Orgel | ←↑↓→: flytta | Enter: växla | PgUp/PgDn: justera | Ins: Sättare | Del: Annullator (allt av) | Shift+Tab: MIDI-inlärning | Backspace: Rensa MIDI-koppling | End: Ladda om orgeln"
+  help_tui: "←↑↓→: flytta | Enter: växla | PgUp/PgDn: justera | Ins: Sättare | Del: Annullator (allt av) | Shift+Tab: MIDI-inlärning | Backspace: Rensa MIDI-koppling | End: Ladda om orgeln"
   extras: "Spelbord"
   err_fmt: "Spelbordsåtgärden misslyckades: %{err}"
   learn_on: "MIDI-inlärning: slå på"

@@ -6,7 +6,6 @@ pub enum Variant {
     Secondary,
     Outline,
     Ghost,
-    Destructive,
     /// Takes something away, but isn't what the dialog is for.
     Warning,
 }
@@ -20,9 +19,6 @@ impl Variant {
             Self::Secondary => "bg-secondary font-medium hover:enabled:brightness-110",
             Self::Outline => "border-input bg-input/30 font-medium hover:enabled:brightness-110",
             Self::Ghost => "border-transparent font-medium hover:enabled:bg-secondary",
-            Self::Destructive => {
-                "border-transparent bg-destructive font-bold tracking-wider text-white hover:enabled:brightness-110"
-            }
             Self::Warning => {
                 "border-destructive bg-secondary font-medium text-destructive-text hover:enabled:bg-destructive hover:enabled:text-white"
             }

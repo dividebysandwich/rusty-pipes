@@ -76,9 +76,6 @@ impl AppState {
                     ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure
                 ) && self.find_console_index(target, id).is_some()
             }
-            Control::StopChannel { index, channel } => {
-                *index < self.organ.stops.len() && *channel < 16 // Number of MIDI channels
-            }
             Control::Tremulant { id } => self.organ.tremulants.contains_key(id),
             Control::Button { .. } => true,
         }
@@ -281,12 +278,6 @@ impl AppState {
                 let name = index.and_then(|index| self.console_target_name(target, index));
                 name.unwrap_or_else(|| id.clone())
             }
-            Control::StopChannel { index, channel } => {
-                let stop = organ.stops.get(*index);
-                let name = stop.map_or("?", |stop| stop.name.as_str());
-                let channel = t!("midi_learn.channel_fmt", num = channel + 1);
-                format!("{} ({})", name, channel)
-            }
             Control::Tremulant { id } => {
                 let tremulant = organ.tremulants.get(id);
                 let name = tremulant.map(|t| t.name.clone());
@@ -305,16 +296,10 @@ impl AppState {
     pub fn press_control(&mut self, control: Control, audio_tx: &Sender<AppMessage>) -> Result<()> {
         match control {
             Control::Console { target, id } => {
-                ensure!(self.organ_mode, "{} is only for organ mode", id);
                 if let Some(action) = self.find_console_action(&target, &id, None) {
                     self.console_action(action, audio_tx);
                 }
                 Ok(())
-            }
-            // The channels are left alone in organ mode
-            Control::StopChannel { .. } if self.organ_mode => Ok(()),
-            Control::StopChannel { index, channel } => {
-                self.toggle_stop_channel(index, channel, audio_tx)
             }
             Control::Tremulant { id } => {
                 let active = !self.is_tremulant_shown(&id);

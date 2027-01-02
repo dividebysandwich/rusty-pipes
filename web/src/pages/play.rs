@@ -1,4 +1,4 @@
-use crate::atoms::button::{Button, Variant};
+use crate::atoms::button::{Button, Size, Variant};
 use crate::organisms::audio::AudioSection;
 use crate::organisms::combination_panel::CombinationPanel;
 use crate::organisms::console::ConsoleSection;
@@ -6,41 +6,29 @@ use crate::organisms::organs::OrgansSection;
 use crate::organisms::player_bar::PlayerBar;
 use crate::organisms::recording::RecordingSection;
 use crate::organisms::recording_bar::RecordingBar;
-use crate::organisms::stops::StopsSection;
-use crate::organisms::tremulants::TremulantsSection;
 use crate::shared::api;
 use crate::shared::learned_keys::listen_to_learned_keys;
 use crate::shared::store::{attempt_spawn, store, t};
 use crate::templates::shell::Shell;
 use leptos::prelude::*;
+use lucide_leptos::VolumeX;
 
 #[component]
 pub fn PlayPage() -> impl IntoView {
     let s = store();
-    // Its channels do nothing in organ mode
-    let has_stops = Memo::new(move |_| {
-        s.console
-            .with(|console| console.as_ref().is_some_and(|console| !console.organ_mode))
-    });
     let tabs = Signal::derive(move || {
-        let mut tabs = vec![
+        vec![
             ("console", t("console_tab")),
-            ("stops", t("tab_stops")),
-            ("tremulants", t("tab_tremulants")),
             ("audio", t("tab_audio")),
             ("recording", t("tab_recording")),
             ("organs", t("tab_organs")),
-        ];
-        tabs.retain(|(id, _)| *id != "stops" || has_stops.get());
-        tabs
+        ]
     });
     // The address may name a tab that doesn't exist.
     Effect::new(move |_| {
         let is_known =
             tabs.with(|tabs| tabs.iter().any(|(id, _)| s.play_tab.with(|tab| tab == id)));
-        // Whether there are stops is only known with the console
-        let is_early = s.console.with(Option::is_none) && s.play_tab.with(|tab| tab == "stops");
-        if !is_known && !is_early {
+        if !is_known {
             s.play_tab.set("console".to_string());
         }
     });
@@ -61,8 +49,15 @@ pub fn PlayPage() -> impl IntoView {
         )
     };
     let actions = view! {
-        <Button variant=Variant::Destructive on:click=panic>
-            {t("topbar_panic")}
+        <Button
+            variant=Variant::Outline
+            size=Size::Icon
+            class="hover:enabled:bg-destructive hover:enabled:text-white focus-visible:bg-destructive focus-visible:text-white active:bg-destructive"
+            attr:title=t("topbar_panic")
+            attr:aria-label=t("topbar_panic")
+            on:click=panic
+        >
+            <VolumeX size=18 />
         </Button>
     }
     .into_any();
@@ -96,8 +91,6 @@ pub fn PlayPage() -> impl IntoView {
     view! {
         <Shell title=title tabs=tabs tab=s.play_tab actions=actions footer=footer has_footer=has_footer panel=panel has_panel=has_panel>
             {move || match s.play_tab.get().as_str() {
-                "stops" => view! { <StopsSection /> }.into_any(),
-                "tremulants" => view! { <TremulantsSection /> }.into_any(),
                 "audio" => view! { <AudioSection /> }.into_any(),
                 "recording" => view! { <RecordingSection /> }.into_any(),
                 "organs" => view! { <OrgansSection /> }.into_any(),

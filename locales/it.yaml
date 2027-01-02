@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Suggerimento: F1-F12 Richiama, Shift+F1-F12 Salva, 'P' Panico, Frecce Navigazione, 1-0 Attiva/Disattiva, E/R Ottava, +/- Guadagno, [ / ] Polifonia"
+  footer_tip: "Suggerimento: F1-F12 Richiama, Shift+F1-F12 Salva, 'P' Panico, E/R Ottava, +/- Guadagno, [ / ] Polifonia"
   recording_active: "REGISTRAZIONE"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Voci: %{voices}/%{poly}"
   cpu_load_fmt: "Carico CPU: %{load}%"
 
-  selected_stop_label: "Registro Selezionato:"
-  no_selection: "Nessuno"
-  btn_all_channels: "Tutti i Canali"
-  btn_no_channels: "Nessun Canale"
   btn_panic: "PANICO (Spegni Note)"
   panic_tooltip: "Interrompe tutte le note attive"
-  no_stops_loaded: "Nessun registro caricato."
 
   midi_log_heading: "Log MIDI"
   midi_activity_heading: "Attività MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI Learn: %{name}"
-  description_1: "Configura come gli eventi MIDI esterni controllano questo registro."
   description_2: "Clicca 'Impara', poi premi un tasto sulla tua tastiera MIDI."
   
-  col_internal_channel: "Canale Interno"
   col_enable_event: "Evento Abilita"
   col_disable_event: "Evento Disabilita"
   col_actions: "Azioni"
   
-  channel_fmt: "Canale %{num}"
   status_listening: "In ascolto..."
   btn_learn: "Impara"
   btn_clear: "Pulisci"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Errore: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Interno"
   hdr_action: "Azione"
   
-  fmt_ch_short: "Ch %{num}"
   cell_dash: "-"
   
   footer_help: "Frecce: Naviga | Invio: Impara/Pulisci | Esc: Chiudi"
@@ -308,8 +298,6 @@ web:
   status_connected: "Connesso"
   status_reconnecting_fmt: "Riconnessione tra %{secs}s…"
 
-  tab_stops: "Registri"
-  tab_tremulants: "Tremoli"
   tab_audio: "Audio"
   tab_recording: "Lettore e registrazione"
   tab_organs: "Organi"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avanzate"
 
-  stops_channel_label: "Canale:"
-  stops_channel_hint: "Tutte le azioni si applicano a questo canale."
   channel_fmt: "Canale %{num}"
-  default_division_heading: "Registri"
-  tremulants_hint: "Tocca per attivare/disattivare. Pressione lunga per apprendere un trigger di attivazione/disattivazione."
-  no_tremulants: "Questo organo non ha tremoli."
 
   audio_master_gain: "Volume principale"
   audio_polyphony: "Polifonia"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Carica"
 
   modal_stop_title: "Registro"
-  stop_actions_channel_fmt: "Canale %{num}"
 
   modal_tremulant_title: "Tremolo"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Registrazione audio salvata"
   toast_learned_fmt: "Appreso: %{event}"
 
-  err_stop_toggle_fmt: "Cambio registro fallito: %{err}"
   err_load_fmt: "Caricamento fallito: %{err}"
   err_save_fmt: "Salvataggio fallito: %{err}"
   err_clear_fmt: "Cancellazione fallita: %{err}"
-  err_tremulant_fmt: "Cambio tremolo fallito: %{err}"
   err_recording_fmt: "Registrazione fallita: %{err}"
   err_panic_fmt: "Panico fallito: %{err}"
   err_learn_fmt: "Apprendimento fallito: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Organo"
-  mode_direct: "Diretto"
-  mode_organ: "Organo"
-  mode_label: "Modalità:"
-  mode_hint: "La modalità organo suona lo strumento con i suoi manuali, registri e unioni. La modalità diretta assegna ogni registro a canali MIDI."
   view_label: "Vista:"
   view_controls: "Controlli"
   view_console: "Consolle"
@@ -487,7 +463,7 @@ console:
   view_both: "Due finestre"
   view_both_hint: "Tiene qui i controlli e mostra la consolle dell'organo in una finestra propria."
   window_title: "%{name} – Consolle"
-  unavailable: "La definizione di questo organo non contiene informazioni sulla consolle; è disponibile solo la modalità diretta."
+  unavailable: "Nessun registro caricato."
   manual_default: "Manuale"
   channel: "Canale MIDI"
   channel_none: "Nessuno"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Ricarica l'organo per applicare la selezione delle prospettive."
   not_loaded: "non caricata"
   keyboard_manual: "La tastiera del computer suona:"
-  help_tui: "Home: Diretto/Organo | ←↑↓→: sposta | Enter: commuta | PgUp/PgDn: regola | Ins: Fissatore | Del: Annullatore (tutto spento) | Shift+Tab: Apprendi MIDI | Backspace: Cancella assegnazione MIDI | End: Ricarica organo"
+  help_tui: "←↑↓→: sposta | Enter: commuta | PgUp/PgDn: regola | Ins: Fissatore | Del: Annullatore (tutto spento) | Shift+Tab: Apprendi MIDI | Backspace: Cancella assegnazione MIDI | End: Ricarica organo"
   extras: "Consolle"
   err_fmt: "Azione della consolle non riuscita: %{err}"
   learn_on: "Apprendi MIDI: accendi"

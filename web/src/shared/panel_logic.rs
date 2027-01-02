@@ -221,7 +221,6 @@ mod tests {
     fn organ() -> Console {
         Console {
             available: true,
-            organ_mode: true,
             manuals: vec![Manual {
                 index: 0,
                 name: "Great".to_string(),

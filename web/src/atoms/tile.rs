@@ -9,7 +9,6 @@ const MAX_MOVE_PX: f64 = 8.0;
 /// How a tile looks, apart from what its `class` adds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    Large,
     Small,
     /// A button of the panel for the combinations.
     Key,
@@ -29,7 +28,6 @@ impl Look {
         const RED: &str =
             "aria-pressed:border-destructive aria-pressed:bg-destructive aria-pressed:text-white";
         match self {
-            Self::Large => [FRAME, "rounded-lg bg-card p-3", ON],
             Self::Small => [FRAME, SMALL, ON],
             Self::Key => [FRAME, KEY, ""],
             Self::RedKey => [FRAME, KEY, RED],

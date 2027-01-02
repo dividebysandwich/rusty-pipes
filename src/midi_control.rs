@@ -1,16 +1,15 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::BufReader;
 use std::path::PathBuf;
 use utoipa::ToSchema;
 
 use crate::combinations::{CombinationButton, function_key_button};
 use crate::config::MidiEventSpec;
+use crate::json_file;
 
-// Defines how a control (Stop channel or Tremulant) is toggled
+/// The events that switch a control on and off.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
-pub struct StopChannelControl {
+pub struct SwitchEvents {
     pub enable_event: Option<MidiEventSpec>,
     pub disable_event: Option<MidiEventSpec>,
     /// The "off" event was taken for something else, which doesn't turn the "on" event into
@@ -19,7 +18,7 @@ pub struct StopChannelControl {
     pub only_enables: bool,
 }
 
-impl StopChannelControl {
+impl SwitchEvents {
     /// One event for both can only mean the other state.
     fn is_toggled_by(&self, event: &MidiEventSpec) -> bool {
         self.enable_event.as_ref() == Some(event) && self.disable_event.as_ref() == Some(event)
@@ -41,11 +40,6 @@ pub enum Control {
     Console {
         target: ConsoleTargetKind,
         id: String,
-    },
-    /// A stop on a channel of direct mode
-    StopChannel {
-        index: usize,
-        channel: u8,
     },
     Tremulant {
         id: String,
@@ -74,11 +68,6 @@ pub struct LearnedControl {
 /// Unified action type returned when checking events
 #[derive(Debug, PartialEq)]
 pub enum ControlAction {
-    SetStop {
-        index: usize,
-        internal_channel: u8,
-        active: bool,
-    },
     SetTremulant {
         id: String,
         active: bool,
@@ -86,21 +75,21 @@ pub enum ControlAction {
     PressButton(CombinationButton),
     /// Switches it to the other state
     Toggle(Control),
-    /// Organ mode: switch a stop on or off, or toggle it (`active` None).
+    /// Switch a stop on or off, or toggle it (`active` None).
     ConsoleStop {
         id: String,
         active: Option<bool>,
     },
-    /// Organ mode: switch a coupler on or off, or toggle it (`active` None).
+    /// Switch a coupler on or off, or toggle it (`active` None).
     ConsoleCoupler {
         id: String,
         active: Option<bool>,
     },
-    /// Organ mode: press a combination.
+    /// Press a combination.
     ConsoleCombination {
         id: String,
     },
-    /// Organ mode: turn a switch on or off, or toggle or press it (`active` None).
+    /// Turn a switch on or off, or toggle or press it (`active` None).
     ConsoleSwitch {
         id: String,
         active: Option<bool>,
@@ -132,12 +121,9 @@ impl ConsoleTargetKind {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct MidiControlMap {
-    // Map<StopIndex, Map<InternalChannel, Control>>
-    pub stops: HashMap<usize, HashMap<u8, StopChannelControl>>,
-
     // Map<TremulantID, Control>
     #[serde(default)]
-    pub tremulants: HashMap<String, StopChannelControl>,
+    pub tremulants: HashMap<String, SwitchEvents>,
 
     /// Those of older versions, for the presets from 0 to 11
     #[serde(default, skip_serializing)]
@@ -146,35 +132,34 @@ pub struct MidiControlMap {
     #[serde(default)]
     buttons: Vec<(CombinationButton, MidiEventSpec)>,
 
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_known_keys")]
     keys: Vec<LearnedKey>,
 
-    // --- Organ mode (keyed by the ids of the organ definition) ---
+    // --- Keyed by the ids of the organ definition ---
     #[serde(default)]
-    pub console_stops: HashMap<String, StopChannelControl>,
+    pub console_stops: HashMap<String, SwitchEvents>,
     #[serde(default)]
-    pub console_couplers: HashMap<String, StopChannelControl>,
+    pub console_couplers: HashMap<String, SwitchEvents>,
     #[serde(default)]
     pub console_combinations: HashMap<String, MidiEventSpec>,
     #[serde(default)]
-    pub console_switches: HashMap<String, StopChannelControl>,
+    pub console_switches: HashMap<String, SwitchEvents>,
+}
+
+/// Leaves out the keys of controls that only other versions have.
+fn read_known_keys<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<LearnedKey>, D::Error> {
+    let saved = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    let keys = saved.into_iter().map(serde_json::from_value);
+    let known = keys.filter_map(|key| {
+        key.inspect_err(|e| log::warn!("Left out a learned key: {}", e))
+            .ok()
+    });
+    Ok(known.collect())
 }
 
 impl MidiControlMap {
-    pub fn new() -> Self {
-        Self {
-            stops: HashMap::new(),
-            tremulants: HashMap::new(),
-            presets: HashMap::new(),
-            buttons: Vec::new(),
-            keys: Vec::new(),
-            console_stops: HashMap::new(),
-            console_couplers: HashMap::new(),
-            console_combinations: HashMap::new(),
-            console_switches: HashMap::new(),
-        }
-    }
-
     /// Binds a MIDI event to a console element. Combinations only have a
     /// trigger; for them `is_enable_action` is ignored.
     pub fn learn_console(
@@ -254,11 +239,11 @@ impl MidiControlMap {
         }
     }
 
-    /// Checks incoming MIDI against the organ-mode bindings. An element with
+    /// Checks incoming MIDI against the bindings of the console. An element with
     /// only an "on" event is toggled by it, which suits a single push button.
     pub fn check_console_event(&self, incoming: &MidiEventSpec) -> Vec<ControlAction> {
         let mut actions = Vec::new();
-        let mut check = |controls: &HashMap<String, StopChannelControl>,
+        let mut check = |controls: &HashMap<String, SwitchEvents>,
                          make: &dyn Fn(String, Option<bool>) -> ControlAction| {
             for (id, control) in controls {
                 if control.enable_event.as_ref() == Some(incoming) {
@@ -306,15 +291,9 @@ impl MidiControlMap {
                 .collect();
             path.set_file_name(format!("{}.midi_map.json", safe_name));
         }
-        if path.exists() {
-            if let Ok(file) = File::open(&path) {
-                let reader = BufReader::new(file);
-                if let Ok(map) = serde_json::from_reader::<_, Self>(reader) {
-                    return map.with_buttons_of_presets();
-                }
-            }
-        }
-        Self::new()
+        json_file::read(&path)
+            .map(Self::with_buttons_of_presets)
+            .unwrap_or_default()
     }
 
     fn with_buttons_of_presets(mut self) -> Self {
@@ -325,23 +304,6 @@ impl MidiControlMap {
             }
         }
         self
-    }
-
-    pub fn learn_stop(
-        &mut self,
-        stop_index: usize,
-        internal_channel: u8,
-        event: MidiEventSpec,
-        is_enable_action: bool,
-    ) {
-        let stop_entry = self.stops.entry(stop_index).or_default();
-        let ch_entry = stop_entry.entry(internal_channel).or_default();
-
-        if is_enable_action {
-            ch_entry.enable_event = Some(event);
-        } else {
-            ch_entry.disable_event = Some(event);
-        }
     }
 
     pub fn learn_tremulant(
@@ -368,12 +330,6 @@ impl MidiControlMap {
         buttons.find(|(b, _)| b == button).map(|(_, event)| event)
     }
 
-    pub fn clear_stop(&mut self, stop_index: usize, internal_channel: u8) {
-        if let Some(stop_entry) = self.stops.get_mut(&stop_index) {
-            stop_entry.remove(&internal_channel);
-        }
-    }
-
     pub fn clear_tremulant(&mut self, trem_id: &str) {
         self.tremulants.remove(trem_id);
     }
@@ -384,15 +340,11 @@ impl MidiControlMap {
 
     /// Lists all controls that something was learned for.
     pub fn list_controls(&self) -> Vec<LearnedControl> {
-        let channels = self.stops.iter().flat_map(|(&index, channels)| {
-            let channels = channels.keys();
-            channels.map(move |&channel| Control::StopChannel { index, channel })
-        });
         let tremulants = self.tremulants.keys();
         let tremulants = tremulants.map(|id| Control::Tremulant { id: id.clone() });
         let buttons = self.buttons.iter();
         let buttons = buttons.map(|(button, _)| Control::Button { button: *button });
-        let mut controls: Vec<Control> = channels.chain(tremulants).chain(buttons).collect();
+        let mut controls: Vec<Control> = tremulants.chain(buttons).collect();
         let mut add_console = |target: ConsoleTargetKind, ids: Vec<&String>| {
             controls.extend(ids.into_iter().map(|id| Control::Console {
                 target: target.clone(),
@@ -429,10 +381,6 @@ impl MidiControlMap {
 
     fn list_events(&self, control: &Control) -> Vec<MidiEventSpec> {
         let pair = match control {
-            Control::StopChannel { index, channel } => self
-                .stops
-                .get(index)
-                .and_then(|channels| channels.get(channel)),
             Control::Tremulant { id } => self.tremulants.get(id),
             Control::Button { button } => {
                 return self
@@ -456,7 +404,7 @@ impl MidiControlMap {
                 ConsoleTargetKind::Manual | ConsoleTargetKind::Enclosure => None,
             },
         };
-        pair.map(StopChannelControl::list_events)
+        pair.map(SwitchEvents::list_events)
             .unwrap_or_default()
     }
 
@@ -480,8 +428,7 @@ impl MidiControlMap {
 
     /// Lets the event press this control and nothing else.
     pub fn learn_event(&mut self, control: Control, event: MidiEventSpec) {
-        let pairs = self.stops.values_mut().flat_map(HashMap::values_mut);
-        let pairs = pairs.chain(self.tremulants.values_mut());
+        let pairs = self.tremulants.values_mut();
         let pairs = pairs.chain(self.console_stops.values_mut());
         let pairs = pairs.chain(self.console_couplers.values_mut());
         for pair in pairs.chain(self.console_switches.values_mut()) {
@@ -498,15 +445,12 @@ impl MidiControlMap {
 
         self.clear_events(&control);
         // The same event for both switches to the other state
-        let pair = StopChannelControl {
+        let pair = SwitchEvents {
             enable_event: Some(event.clone()),
             disable_event: Some(event.clone()),
             only_enables: false,
         };
         match control {
-            Control::StopChannel { index, channel } => {
-                self.stops.entry(index).or_default().insert(channel, pair);
-            }
             Control::Tremulant { id } => {
                 self.tremulants.insert(id, pair);
             }
@@ -525,7 +469,6 @@ impl MidiControlMap {
 
     pub fn clear_events(&mut self, control: &Control) {
         match control {
-            Control::StopChannel { index, channel } => self.clear_stop(*index, *channel),
             Control::Tremulant { id } => self.clear_tremulant(id),
             Control::Button { button } => self.clear_button(button),
             Control::Console { target, id } => self.clear_console(target, id),
@@ -539,37 +482,6 @@ impl MidiControlMap {
     /// Checks incoming MIDI against the map and returns a list of actions to take.
     pub fn check_event(&self, incoming: &MidiEventSpec) -> Vec<ControlAction> {
         let mut actions = Vec::new();
-
-        // Check Stops
-        for (stop_idx, channel_map) in &self.stops {
-            for (internal_channel, control) in channel_map {
-                if control.is_toggled_by(incoming) {
-                    actions.push(ControlAction::Toggle(Control::StopChannel {
-                        index: *stop_idx,
-                        channel: *internal_channel,
-                    }));
-                    continue;
-                }
-                if let Some(trigger) = &control.enable_event {
-                    if trigger == incoming {
-                        actions.push(ControlAction::SetStop {
-                            index: *stop_idx,
-                            internal_channel: *internal_channel,
-                            active: true,
-                        });
-                    }
-                }
-                if let Some(trigger) = &control.disable_event {
-                    if trigger == incoming {
-                        actions.push(ControlAction::SetStop {
-                            index: *stop_idx,
-                            internal_channel: *internal_channel,
-                            active: false,
-                        });
-                    }
-                }
-            }
-        }
 
         // Check Tremulants
         for (trem_id, control) in &self.tremulants {
@@ -621,8 +533,19 @@ mod tests {
     }
 
     #[test]
+    fn keys_of_unknown_controls_do_not_spoil_the_others() {
+        let saved = r#"{"keys": [
+            {"control": {"kind": "stop_channel", "index": 2, "channel": 0}, "key": "K"},
+            {"control": {"kind": "tremulant", "id": "001"}, "key": "Q"}
+        ]}"#;
+        let map: MidiControlMap = serde_json::from_str(saved).unwrap();
+        let keys: Vec<&str> = map.keys.iter().map(|k| k.key.as_str()).collect();
+        assert_eq!(keys, ["Q"]);
+    }
+
+    #[test]
     fn an_event_keeps_its_meaning_when_the_other_one_is_taken() {
-        let mut map = MidiControlMap::new();
+        let mut map = MidiControlMap::default();
         map.learn_console(&ConsoleTargetKind::Stop, "007", note(20, false), true);
         map.learn_console(&ConsoleTargetKind::Stop, "007", note(21, false), false);
         let coupler = Control::Console {
@@ -643,7 +566,7 @@ mod tests {
 
     #[test]
     fn console_bindings_switch_toggle_and_trigger() {
-        let mut map = MidiControlMap::new();
+        let mut map = MidiControlMap::default();
         map.learn_console(&ConsoleTargetKind::Stop, "007", note(10, false), true);
         // Only an "on" event: it toggles.
         assert_eq!(
@@ -677,8 +600,6 @@ mod tests {
             [ControlAction::ConsoleCombination { id: "G001".into() }]
         );
         assert!(map.check_console_event(&note(99, false)).is_empty());
-        // Direct-mode bindings are a separate table.
-        assert!(map.check_event(&note(10, false)).is_empty());
 
         assert!(map
             .describe_console(&ConsoleTargetKind::Stop, "007")

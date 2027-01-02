@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "팁: F1-F12 불러오기, Shift+F1-F12 저장, 'P' 패닉, 화살표 탐색, 1-0 토글, E/R 옥타브, +/- 게인, [ / ] 동시발음수"
+  footer_tip: "팁: F1-F12 불러오기, Shift+F1-F12 저장, 'P' 패닉, E/R 옥타브, +/- 게인, [ / ] 동시발음수"
   recording_active: "녹음 중"
   rec_midi_start: "⏺ MIDI 녹음"
   rec_midi_stop: "⏹ MIDI 중지"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "보이스: %{voices}/%{poly}"
   cpu_load_fmt: "CPU 부하: %{load}%"
 
-  selected_stop_label: "선택된 스톱:"
-  no_selection: "없음"
-  btn_all_channels: "모든 채널"
-  btn_no_channels: "채널 없음"
   btn_panic: "패닉 (모든 음 끄기)"
   panic_tooltip: "모든 소리를 즉시 중단합니다"
-  no_stops_loaded: "로드된 스톱이 없습니다."
 
   midi_log_heading: "MIDI 로그"
   midi_activity_heading: "MIDI 활동"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI 런 (학습): %{name}"
-  description_1: "외부 MIDI 이벤트가 이 스톱을 제어하는 방식을 구성합니다."
   description_2: "'학습'을 클릭한 다음 MIDI 키보드의 건반/버튼을 누르세요."
   
-  col_internal_channel: "내부 채널"
   col_enable_event: "활성화 이벤트"
   col_disable_event: "비활성화 이벤트"
   col_actions: "동작"
   
-  channel_fmt: "채널 %{num}"
   status_listening: "수신 대기 중..."
   btn_learn: "학습 (Learn)"
   btn_clear: "지우기"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "오류: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "내부"
   hdr_action: "동작"
   
-  fmt_ch_short: "Ch %{num}"
   cell_dash: "-"
   
   footer_help: "화살표: 탐색 | Enter: 학습/지우기 | Esc: 닫기"
@@ -308,8 +298,6 @@ web:
   status_connected: "연결됨"
   status_reconnecting_fmt: "%{secs}초 후 재연결…"
 
-  tab_stops: "스톱"
-  tab_tremulants: "트레뮬런트"
   tab_audio: "오디오"
   tab_recording: "재생 및 녹음"
   tab_organs: "오르간"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "고급"
 
-  stops_channel_label: "채널:"
-  stops_channel_hint: "모든 토글 작업이 이 채널에 적용됩니다."
   channel_fmt: "채널 %{num}"
-  default_division_heading: "스톱"
-  tremulants_hint: "탭하여 토글합니다. 길게 눌러 활성화/비활성화 트리거를 학습합니다."
-  no_tremulants: "이 오르간에는 트레뮬런트가 없습니다."
 
   audio_master_gain: "마스터 게인"
   audio_polyphony: "폴리포니"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "로드"
 
   modal_stop_title: "스톱"
-  stop_actions_channel_fmt: "채널 %{num}"
 
   modal_tremulant_title: "트레뮬런트"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "오디오 녹음 저장됨"
   toast_learned_fmt: "학습됨: %{event}"
 
-  err_stop_toggle_fmt: "스톱 토글 실패: %{err}"
   err_load_fmt: "로드 실패: %{err}"
   err_save_fmt: "저장 실패: %{err}"
   err_clear_fmt: "지우기 실패: %{err}"
-  err_tremulant_fmt: "트레뮬런트 토글 실패: %{err}"
   err_recording_fmt: "녹음 실패: %{err}"
   err_panic_fmt: "패닉 실패: %{err}"
   err_learn_fmt: "학습 실패: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "오르간"
-  mode_direct: "다이렉트"
-  mode_organ: "오르간"
-  mode_label: "모드:"
-  mode_hint: "오르간 모드에서는 악기 고유의 건반, 스톱, 커플러로 연주합니다. 다이렉트 모드에서는 각 스톱을 MIDI 채널에 지정합니다."
   view_label: "보기:"
   view_controls: "컨트롤"
   view_console: "콘솔"
@@ -487,7 +463,7 @@ console:
   view_both: "두 개의 창"
   view_both_hint: "컨트롤은 여기에 두고 오르간의 콘솔을 별도의 창에 표시합니다."
   window_title: "%{name} – 콘솔"
-  unavailable: "이 오르간의 정의에는 콘솔 정보가 없어 다이렉트 모드만 사용할 수 있습니다."
+  unavailable: "로드된 스톱이 없습니다."
   manual_default: "건반"
   channel: "MIDI 채널"
   channel_none: "없음"
@@ -512,7 +488,7 @@ console:
   reload_hint: "퍼스펙티브 선택을 적용하려면 오르간을 다시 불러오세요."
   not_loaded: "불러오지 않음"
   keyboard_manual: "컴퓨터 키보드로 연주할 건반:"
-  help_tui: "Home: 다이렉트/오르간 | ←↑↓→: 이동 | Enter: 전환 | PgUp/PgDn: 조정 | Ins: 세트 | Del: 캔슬 (모두 끄기) | Shift+Tab: MIDI 학습 | Backspace: MIDI 지정 지우기 | End: 오르간 다시 불러오기"
+  help_tui: "←↑↓→: 이동 | Enter: 전환 | PgUp/PgDn: 조정 | Ins: 세트 | Del: 캔슬 (모두 끄기) | Shift+Tab: MIDI 학습 | Backspace: MIDI 지정 지우기 | End: 오르간 다시 불러오기"
   extras: "콘솔"
   err_fmt: "콘솔 동작 실패: %{err}"
   learn_on: "MIDI 학습: 켜기"

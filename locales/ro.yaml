@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Sfat: F1-F12 Încarcă, Shift+F1-F12 Salvează, 'P' Panică, Săgeți Navigare, 1-0 Comutare, E/R Octavă, +/- Câștig, [ / ] Polifonie"
+  footer_tip: "Sfat: F1-F12 Încarcă, Shift+F1-F12 Salvează, 'P' Panică, E/R Octavă, +/- Câștig, [ / ] Polifonie"
   recording_active: "ÎNREGISTRARE"
   rec_midi_start: "⏺ Înreg MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Voci: %{voices}/%{poly}"
   cpu_load_fmt: "Încărcare CPU: %{load}%"
 
-  selected_stop_label: "Registru Selectat:"
-  no_selection: "Niciunul"
-  btn_all_channels: "Toate Canalele"
-  btn_no_channels: "Niciun Canal"
   btn_panic: "PANICĂ (Oprește Sunetul)"
   panic_tooltip: "Oprește toate notele care sună"
-  no_stops_loaded: "Nu sunt registre încărcate."
 
   midi_log_heading: "Jurnal MIDI"
   midi_activity_heading: "Activitate MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Învățare MIDI: %{name}"
-  description_1: "Configurați modul în care evenimentele MIDI externe controlează acest registru."
   description_2: "Faceți clic pe 'Învață', apoi apăsați o tastă pe claviatura MIDI."
   
-  col_internal_channel: "Canal Intern"
   col_enable_event: "Eveniment Activare"
   col_disable_event: "Eveniment Dezactivare"
   col_actions: "Acțiuni"
   
-  channel_fmt: "Canal %{num}"
   status_listening: "Se ascultă..."
   btn_learn: "Învață"
   btn_clear: "Șterge"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Eroare: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Intern"
   hdr_action: "Acțiune"
   
-  fmt_ch_short: "Can %{num}"
   cell_dash: "-"
   
   footer_help: "Săgeți: Navigare | Enter: Învață/Șterge | Esc: Închide"
@@ -308,8 +298,6 @@ web:
   status_connected: "Conectat"
   status_reconnecting_fmt: "Reconectare în %{secs}s…"
 
-  tab_stops: "Registre"
-  tab_tremulants: "Tremoluri"
   tab_audio: "Audio"
   tab_recording: "Player și înregistrare"
   tab_organs: "Orgi"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Avansat"
 
-  stops_channel_label: "Canal:"
-  stops_channel_hint: "Toate acțiunile afectează acest canal."
   channel_fmt: "Canal %{num}"
-  default_division_heading: "Registre"
-  tremulants_hint: "Atinge pentru a comuta. Apasă lung pentru a învăța un declanșator de activare/dezactivare."
-  no_tremulants: "Această orgă nu are tremoluri."
 
   audio_master_gain: "Volum principal"
   audio_polyphony: "Polifonie"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Încarcă"
 
   modal_stop_title: "Registru"
-  stop_actions_channel_fmt: "Canal %{num}"
 
   modal_tremulant_title: "Tremol"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Înregistrare audio salvată"
   toast_learned_fmt: "Învățat: %{event}"
 
-  err_stop_toggle_fmt: "Comutarea registrului a eșuat: %{err}"
   err_load_fmt: "Încărcarea a eșuat: %{err}"
   err_save_fmt: "Salvarea a eșuat: %{err}"
   err_clear_fmt: "Ștergerea a eșuat: %{err}"
-  err_tremulant_fmt: "Comutarea tremolului a eșuat: %{err}"
   err_recording_fmt: "Înregistrarea a eșuat: %{err}"
   err_panic_fmt: "Panica a eșuat: %{err}"
   err_learn_fmt: "Învățarea a eșuat: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Orgă"
-  mode_direct: "Direct"
-  mode_organ: "Orgă"
-  mode_label: "Mod:"
-  mode_hint: "Modul orgă cântă instrumentul prin propriile manuale, registre și cuple. Modul direct asociază fiecare registru cu canale MIDI."
   view_label: "Vizualizare:"
   view_controls: "Comenzi"
   view_console: "Consolă"
@@ -487,7 +463,7 @@ console:
   view_both: "Două ferestre"
   view_both_hint: "Păstrează comenzile aici și afișează consola orgii într-o fereastră proprie."
   window_title: "%{name} – Consolă"
-  unavailable: "Definiția acestei orgi nu conține informații despre consolă, deci este disponibil doar modul direct."
+  unavailable: "Nu sunt registre încărcate."
   manual_default: "Manual"
   channel: "Canal MIDI"
   channel_none: "Niciunul"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Reîncarcă orga pentru a aplica selecția perspectivelor."
   not_loaded: "neîncărcată"
   keyboard_manual: "Tastatura calculatorului cântă la:"
-  help_tui: "Home: Direct/Orgă | ←↑↓→: mută | Enter: comută | PgUp/PgDn: reglează | Ins: Fixare | Del: Anulare (totul oprit) | Shift+Tab: Învățare MIDI | Backspace: Șterge asocierea MIDI | End: Reîncarcă orga"
+  help_tui: "←↑↓→: mută | Enter: comută | PgUp/PgDn: reglează | Ins: Fixare | Del: Anulare (totul oprit) | Shift+Tab: Învățare MIDI | Backspace: Șterge asocierea MIDI | End: Reîncarcă orga"
   extras: "Consolă"
   err_fmt: "Acțiunea de consolă a eșuat: %{err}"
   learn_on: "Învățare MIDI: pornire"

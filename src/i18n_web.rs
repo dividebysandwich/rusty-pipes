@@ -124,8 +124,6 @@ pub fn web_translations() -> Value {
     s.insert("status_connected".into(), t!("web.status_connected").into());
 
     // Tabs
-    s.insert("tab_stops".into(), t!("web.tab_stops").into());
-    s.insert("tab_tremulants".into(), t!("web.tab_tremulants").into());
     s.insert("tab_audio".into(), t!("web.tab_audio").into());
     s.insert("tab_recording".into(), t!("web.tab_recording").into());
     s.insert("tab_organs".into(), t!("web.tab_organs").into());
@@ -138,23 +136,6 @@ pub fn web_translations() -> Value {
     );
 
     // Play view
-    s.insert(
-        "stops_channel_label".into(),
-        t!("web.stops_channel_label").into(),
-    );
-    s.insert(
-        "stops_channel_hint".into(),
-        t!("web.stops_channel_hint").into(),
-    );
-    s.insert(
-        "default_division_heading".into(),
-        t!("web.default_division_heading").into(),
-    );
-    s.insert(
-        "tremulants_hint".into(),
-        t!("web.tremulants_hint").into(),
-    );
-    s.insert("no_tremulants".into(), t!("web.no_tremulants").into());
     s.insert("console_tab".into(), t!("console.tab").into());
     s.insert(
         "console_keyboard_assign".into(),
@@ -201,13 +182,9 @@ pub fn web_translations() -> Value {
     s.insert("console_learn_waiting".into(), t!("console.learn_waiting").into());
     s.insert("console_learn_cancel".into(), t!("console.learn_cancel").into());
     s.insert("console_learn_hint".into(), t!("console.learn_hint").into());
-    s.insert("console_mode_direct".into(), t!("console.mode_direct").into());
-    s.insert("console_mode_organ".into(), t!("console.mode_organ").into());
-    s.insert("console_mode_label".into(), t!("console.mode_label").into());
     s.insert("console_view_label".into(), t!("console.view_label").into());
     s.insert("console_view_controls".into(), t!("console.view_controls").into());
     s.insert("console_view_console".into(), t!("console.view_console").into());
-    s.insert("console_mode_hint".into(), t!("console.mode_hint").into());
     s.insert("console_unavailable".into(), t!("console.unavailable").into());
     s.insert("console_channel".into(), t!("console.channel").into());
     s.insert("console_channel_none".into(), t!("console.channel_none").into());
@@ -546,10 +523,6 @@ pub fn web_translations() -> Value {
     );
     s.insert("channel_fmt".into(), t!("web.channel_fmt").into());
     s.insert(
-        "stop_actions_channel_fmt".into(),
-        t!("web.stop_actions_channel_fmt").into(),
-    );
-    s.insert(
         "midi_modal_title_fmt".into(),
         t!("web.midi_modal_title_fmt").into(),
     );
@@ -585,11 +558,9 @@ pub fn web_translations() -> Value {
 
     // Error toasts
     for (key, src) in [
-        ("err_stop_toggle_fmt", "web.err_stop_toggle_fmt"),
         ("err_load_fmt", "web.err_load_fmt"),
         ("err_save_fmt", "web.err_save_fmt"),
         ("err_clear_fmt", "web.err_clear_fmt"),
-        ("err_tremulant_fmt", "web.err_tremulant_fmt"),
         ("err_recording_fmt", "web.err_recording_fmt"),
         ("err_panic_fmt", "web.err_panic_fmt"),
         ("err_learn_fmt", "web.err_learn_fmt"),

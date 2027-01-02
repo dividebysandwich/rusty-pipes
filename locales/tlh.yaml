@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Tip: F1-F12 qaw, Shift+F1-F12 pol, 'P' Huj, Arrow SeH, 1-0 choH, E/R Octave, +/- HoS, [ / ] rogh"
+  footer_tip: "Tip: F1-F12 qaw, Shift+F1-F12 pol, 'P' Huj, E/R Octave, +/- HoS, [ / ] rogh"
   recording_active: "QON"
   rec_midi_start: "⏺ MIDI qon"
   rec_midi_stop: "⏹ MIDI mev"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "ghoghmey: %{voices}/%{poly}"
   cpu_load_fmt: "CPU Qap: %{load}%"
 
-  selected_stop_label: "Dol wIv:"
-  no_selection: "pagh"
-  btn_all_channels: "Hoch QIn"
-  btn_no_channels: "QIn pagh"
   btn_panic: "HUJ (mevHoch)"
   panic_tooltip: "Hoch QoywI' mev"
-  no_stops_loaded: "Dol lI'be'."
 
   midi_log_heading: "MIDI QIn"
   midi_activity_heading: "MIDI vang"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI Ghoj: %{name}"
-  description_1: "MIDI Hu' Dol SeH."
   description_2: "'Ghoj' yI'uy, vaj MIDI yI'uy."
   
-  col_internal_channel: "QIn qoD"
   col_enable_event: "wanI' chu'"
   col_disable_event: "wanI' Qotlh"
   col_actions: "vang"
   
-  channel_fmt: "QIn %{num}"
   status_listening: "Qoy..."
   btn_learn: "Ghoj"
   btn_clear: "teq"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Qagh: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "qoD"
   hdr_action: "vang"
   
-  fmt_ch_short: "QIn %{num}"
   cell_dash: "-"
   
   footer_help: "Nav: SeH | Enter: Ghoj/teq | Esc: SoQ"
@@ -308,8 +298,6 @@ web:
   status_connected: "rarlu'pu'"
   status_reconnecting_fmt: "%{secs}p tlhej rarchu'…"
 
-  tab_stops: "ghu'"
-  tab_tremulants: "tremulants"
   tab_audio: "wab"
   tab_recording: "QoQ chu'wI' ghItlh je"
   tab_organs: "'o'rghanmey"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "DubmeH"
 
-  stops_channel_label: "Hap:"
-  stops_channel_hint: "Hap vam taghlaH Hoch."
   channel_fmt: "Hap %{num}"
-  default_division_heading: "ghu'"
-  tremulants_hint: "yIqIp lan; nI' yIqIp lan vum/qul loQ yIghoj."
-  no_tremulants: "'o'rghan vam tremulants ghajbe'."
 
   audio_master_gain: "wabHom"
   audio_polyphony: "polyphony"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "lI'"
 
   modal_stop_title: "ghu'"
-  stop_actions_channel_fmt: "Hap %{num}"
 
   modal_tremulant_title: "tremulant"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "wab ghItlh pollu'pu'"
   toast_learned_fmt: "ghojlu'pu': %{event}"
 
-  err_stop_toggle_fmt: "ghu' choHmoH Qapbe': %{err}"
   err_load_fmt: "lI' Qapbe': %{err}"
   err_save_fmt: "pol Qapbe': %{err}"
   err_clear_fmt: "Qaw' Qapbe': %{err}"
-  err_tremulant_fmt: "tremulant choHmoH Qapbe': %{err}"
   err_recording_fmt: "ghItlh Qapbe': %{err}"
   err_panic_fmt: "QIHchu' Qapbe': %{err}"
   err_learn_fmt: "ghoj Qapbe': %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Organ"
-  mode_direct: "Dup"
-  mode_organ: "Organ"
-  mode_label: "lo'meH mIw:"
-  mode_hint: "Organ mIwDaq jan QoQ chu'lu'meH SeHlaw'a'mey, Stop, rarwI'mey je lo'lu'. Dup mIwDaq MIDI He'meyDaq Hoch Stop lurar."
   view_label: "leghmeH mIw:"
   view_controls: "SeHlaw"
   view_console: "SeHlaw'a'"
@@ -487,7 +463,7 @@ console:
   view_both: "cha' Qorwagh"
   view_both_hint: "naDev SeHlaw pol; latlh QorwaghDaq SeHlaw'a' 'ang."
   window_title: "%{name} – SeHlaw'a'"
-  unavailable: "Organvam QIjmeH De' tu'lu'be'; Dup mIw neH lo'laH."
+  unavailable: "Dol lI'be'."
   manual_default: "SeHlaw"
   channel: "MIDI He"
   channel_none: "pagh"
@@ -512,7 +488,7 @@ console:
   reload_hint: "leghmeH Daq wIv lo'meH Organ yIlI'qa'."
   not_loaded: "lI'lu'be'"
   keyboard_manual: "De'wI' SeHlaw chu'wI':"
-  help_tui: "Home: Dup/Organ | ←↑↓→: vIH | Enter: choH | PgUp/PgDn: lIS | Ins: choq | Del: qIl (Hoch yIchu'Ha') | Shift+Tab: MIDI ghoj | Backspace: MIDI rarghach yIteq | End: Organ yIlI'qa'"
+  help_tui: "←↑↓→: vIH | Enter: choH | PgUp/PgDn: lIS | Ins: choq | Del: qIl (Hoch yIchu'Ha') | Shift+Tab: MIDI ghoj | Backspace: MIDI rarghach yIteq | End: Organ yIlI'qa'"
   extras: "SeHlaw'a'"
   err_fmt: "SeHlaw'a' ta' luj: %{err}"
   learn_on: "MIDI ghoj: chu'"

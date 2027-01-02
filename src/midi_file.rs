@@ -218,10 +218,6 @@ impl HeldFileKeys {
         keys.filter(|(c, _)| channel.is_none_or(|channel| channel == *c))
             .collect()
     }
-
-    pub fn clear(&mut self) {
-        self.0.clear();
-    }
 }
 
 #[cfg(test)]

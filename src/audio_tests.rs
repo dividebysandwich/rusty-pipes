@@ -1097,7 +1097,7 @@ fn a_recorded_tremulant_is_not_shared_with_a_calculated_one() {
     assert_eq!(count_voices_of_shared_pipe(organ), 2);
 }
 
-// --- Organ mode, end to end: MIDI -> console routing -> engine ---
+// --- Console, end to end: MIDI -> console routing -> engine ---
 
 use crate::app_state::AppState;
 use crate::console_state::ConsoleAction;
@@ -1135,11 +1135,10 @@ fn console_fixture(dir: &std::path::Path) -> Organ {
 }
 
 /// Plays one note through `AppState` (which routes it) into the engine.
-fn play_through_state(organ_mode: bool, setup: impl Fn(&mut AppState, &mpsc::Sender<AppMessage>)) -> Vec<f32> {
+fn play_through_state(setup: impl Fn(&mut AppState, &mpsc::Sender<AppMessage>)) -> Vec<f32> {
     let dir = TempDir::new("e2e");
     let mut state = AppState::for_tests(console_fixture(dir.path()));
     let (tx, rx) = mpsc::channel();
-    state.set_organ_mode(organ_mode, &tx);
     setup(&mut state, &tx);
 
     let mut h = Harness::new(console_fixture(dir.path()), FIXTURE_RATE, 0.5);
@@ -1162,19 +1161,14 @@ fn play_through_state(organ_mode: bool, setup: impl Fn(&mut AppState, &mpsc::Sen
 }
 
 #[test]
-fn organ_mode_sounds_like_the_same_stops_in_direct_mode() {
-    // Stop A drawn on manual I == Stop A mapped to channel 1.
-    let organ_mode = play_through_state(true, |state, tx| {
+fn drawn_stops_sound_like_their_pipes() {
+    let drawn = play_through_state(|state, tx| {
         state.console_action(ConsoleAction::SetStop { index: 0, on: true }, tx);
     });
-    let direct = play_through_state(false, |state, tx| {
-        state.set_stop_channel_state(0, 0, true, tx).unwrap();
-    });
-    assert_same(&organ_mode, &direct);
-    assert_same(&organ_mode, &plain("Stop A", 60));
+    assert_same(&drawn, &plain("Stop A", 60));
 
     // With the coupler, manual I also plays the stop of manual II.
-    let coupled = play_through_state(true, |state, tx| {
+    let coupled = play_through_state(|state, tx| {
         state.console_action(ConsoleAction::SetStop { index: 0, on: true }, tx);
         state.console_action(ConsoleAction::SetStop { index: 1, on: true }, tx);
         state.console_action(ConsoleAction::SetCoupler { index: 0, on: true }, tx);
@@ -1187,6 +1181,6 @@ fn organ_mode_sounds_like_the_same_stops_in_direct_mode() {
     assert_same(&coupled, &both);
 
     // Nothing drawn: silence.
-    let silent = play_through_state(true, |_, _| {});
+    let silent = play_through_state(|_, _| {});
     assert!(silent.iter().all(|s| *s == 0.0));
 }

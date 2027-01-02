@@ -8,7 +8,7 @@ use crate::atoms::tile::{Look, Tile};
 use crate::molecules::tile_group::TileGroup;
 use crate::organisms::input_assignment::{Assignable, InputAssignment};
 use crate::shared::api;
-use crate::shared::api::{Console, Item};
+use crate::shared::api::{Console, Control, Item, Tremulant};
 use crate::shared::connection::operate;
 use crate::shared::panel_logic::to_learnable;
 use crate::shared::store::{attempt_spawn, channel_choices, open_control_dialog, store, t};
@@ -25,14 +25,22 @@ pub struct Shape {
     manuals: Vec<[usize; 4]>,
     generals: usize,
     switches: usize,
+    /// Ids of the tremulants that no manual has.
+    other_tremulants: Vec<String>,
     /// Places of the swell boxes that are listed.
     enclosures: Vec<usize>,
     perspectives: usize,
 }
 
 impl Shape {
-    pub fn of(console: &Console) -> Self {
+    pub fn of(console: &Console, tremulants: &[Tremulant]) -> Self {
         let manuals = &console.manuals;
+        let is_on_manual = |id: &str| {
+            manuals
+                .iter()
+                .flat_map(|m| &m.tremulants)
+                .any(|t| t.id == id)
+        };
         Self {
             manuals: manuals
                 .iter()
@@ -47,6 +55,11 @@ impl Shape {
                 .collect(),
             generals: console.generals.len(),
             switches: console.switches.len(),
+            other_tremulants: tremulants
+                .iter()
+                .filter(|t| !is_on_manual(&t.id))
+                .map(|t| t.id.clone())
+                .collect(),
             enclosures: (0..console.enclosures.len())
                 .filter(|place| !console.enclosures[*place].unlisted)
                 .collect(),
@@ -102,6 +115,37 @@ fn item_tile(
     }
 }
 
+fn tremulant_name(tremulant: &Tremulant) -> String {
+    if tremulant.name.is_empty() {
+        tremulant.id.clone()
+    } else {
+        tremulant.name.clone()
+    }
+}
+
+fn tremulant_tile(tremulant: Memo<Option<Tremulant>>) -> impl IntoView {
+    let tap = move |_| {
+        if let Some(tremulant) = tremulant.get_untracked() {
+            operate(vec![
+                json!({ "action": "toggle_tremulant", "id": tremulant.id }),
+            ]);
+        }
+    };
+    let long = move |_| {
+        if let Some(tremulant) = tremulant.get_untracked() {
+            let name = tremulant_name(&tremulant);
+            open_control_dialog((Control::Tremulant { id: tremulant.id }, name));
+        }
+    };
+    let is_active =
+        Signal::derive(move || tremulant.with(|t| t.as_ref().is_some_and(|t| t.active)));
+    view! {
+        <Tile look=Look::Small active=is_active on_tap=Callback::new(tap) on_long=Some(Callback::new(long))>
+            {move || tremulant.with(|t| t.as_ref().map(tremulant_name))}
+        </Tile>
+    }
+}
+
 fn combination(item: &Item) -> Value {
     json!({ "action": "combination", "index": item.index })
 }
@@ -128,27 +172,6 @@ fn manual_card(
             ]);
         }
     });
-    let tremulant = move |at: usize| {
-        let tremulant = part(move |c| {
-            c.manuals
-                .get(place)
-                .and_then(|m| m.tremulants.get(at).cloned())
-        });
-        let tap = move |_| {
-            if let Some(tremulant) = tremulant.get_untracked() {
-                operate(vec![
-                    json!({ "action": "toggle_tremulant", "id": tremulant.id }),
-                ]);
-            }
-        };
-        let is_active =
-            Signal::derive(move || tremulant.with(|t| t.as_ref().is_some_and(|t| t.active)));
-        view! {
-            <Tile look=Look::Small active=is_active on_tap=Callback::new(tap)>
-                {move || tremulant.with(|t| t.as_ref().map(|t| t.name.clone()))}
-            </Tile>
-        }
-    };
     view! {
         <section class="flex flex-col gap-3 rounded-lg border bg-card p-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
@@ -205,7 +228,15 @@ fn manual_card(
             {(tremulants > 0)
                 .then(|| {
                     view! {
-                        <TileGroup title=t("console_tremulants")>{(0..tremulants).map(tremulant).collect_view()}</TileGroup>
+                        <TileGroup title=t("console_tremulants")>
+                            {(0..tremulants)
+                                .map(|at| {
+                                    tremulant_tile(part(move |c| {
+                                        c.manuals.get(place).and_then(|m| m.tremulants.get(at).cloned())
+                                    }))
+                                })
+                                .collect_view()}
+                        </TileGroup>
                     }
                 })}
             {(divisionals > 0)
@@ -311,17 +342,17 @@ pub fn controls(shape: Shape) -> impl IntoView {
         Signal::derive(move || console.with(|c| c.as_ref().is_some_and(pick)))
     };
     let needs_reload = flag(|c| c.needs_reload);
-    let is_direct = flag(|c| !c.organ_mode);
     let Shape {
         manuals,
         generals,
         switches,
+        other_tremulants,
         enclosures,
         perspectives,
     } = shape;
 
     view! {
-        <div class="flex flex-col gap-4" class:opacity-55=move || is_direct.get()>
+        <div class="flex flex-col gap-4">
             {(generals + switches > 0)
                 .then(|| {
                     view! {
@@ -336,6 +367,21 @@ pub fn controls(shape: Shape) -> impl IntoView {
                                         part(move |c| c.switches.get(at).cloned()),
                                         |item| json!({ "action": "set_switch", "index": item.index, "on": !item.active }),
                                     )
+                                })
+                                .collect_view()}
+                        </TileGroup>
+                    }
+                })}
+            {(!other_tremulants.is_empty())
+                .then(|| {
+                    view! {
+                        <TileGroup title=t("console_tremulants")>
+                            {other_tremulants
+                                .into_iter()
+                                .map(|id| {
+                                    tremulant_tile(Memo::new(move |_| {
+                                        store().tremulants.with(|all| all.iter().flatten().find(|t| t.id == id).cloned())
+                                    }))
                                 })
                                 .collect_view()}
                         </TileGroup>

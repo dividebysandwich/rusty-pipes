@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Tip: F1-F12 Načíst, Shift+F1-F12 Uložit, 'P' Panika, Šipky Navigace, 1-0 Přepínání, E/R Oktáva, +/- Zisk, [ / ] Polyfonie"
+  footer_tip: "Tip: F1-F12 Načíst, Shift+F1-F12 Uložit, 'P' Panika, E/R Oktáva, +/- Zisk, [ / ] Polyfonie"
   recording_active: "NÁHRÁVÁNÍ"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Hlasy: %{voices}/%{poly}"
   cpu_load_fmt: "Zátěž CPU: %{load}%"
 
-  selected_stop_label: "Vybraný rejstřík:"
-  no_selection: "Žádný"
-  btn_all_channels: "Všechny kanály"
-  btn_no_channels: "Žádné kanály"
   btn_panic: "PANIKA (Vypnout vše)"
   panic_tooltip: "Zastaví všechny znějící tóny"
-  no_stops_loaded: "Žádné rejstříky načteny."
 
   midi_log_heading: "MIDI Log"
   midi_activity_heading: "MIDI Aktivita"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI Learn: %{name}"
-  description_1: "Nastavte, jak externí MIDI události ovládají tento rejstřík."
   description_2: "Klikněte na 'Učit se' a poté stiskněte klávesu na MIDI klaviatuře."
   
-  col_internal_channel: "Interní kanál"
   col_enable_event: "Událost zapnutí"
   col_disable_event: "Událost vypnutí"
   col_actions: "Akce"
   
-  channel_fmt: "Kanál %{num}"
   status_listening: "Poslouchám..."
   btn_learn: "Učit se"
   btn_clear: "Vymazat"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Chyba: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Interní"
   hdr_action: "Akce"
   
-  fmt_ch_short: "Kan %{num}"
   cell_dash: "-"
   
   footer_help: "Šipky: Navigace | Enter: Učit/Vymazat | Esc: Zavřít"
@@ -308,8 +298,6 @@ web:
   status_connected: "Připojeno"
   status_reconnecting_fmt: "Opětovné připojení za %{secs}s…"
 
-  tab_stops: "Rejstříky"
-  tab_tremulants: "Tremulanty"
   tab_audio: "Zvuk"
   tab_recording: "Přehrávač a nahrávání"
   tab_organs: "Varhany"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Pokročilé"
 
-  stops_channel_label: "Kanál:"
-  stops_channel_hint: "Všechny přepínací akce ovlivňují tento kanál."
   channel_fmt: "Kanál %{num}"
-  default_division_heading: "Rejstříky"
-  tremulants_hint: "Klepnutím přepnete. Dlouhé stisknutí pro naučení spouštěče zapnout/vypnout."
-  no_tremulants: "Tyto varhany nemají žádné tremulanty."
 
   audio_master_gain: "Hlavní hlasitost"
   audio_polyphony: "Polyfonie"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Načíst"
 
   modal_stop_title: "Rejstřík"
-  stop_actions_channel_fmt: "Kanál %{num}"
 
   modal_tremulant_title: "Tremulant"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Nahrávání zvuku uloženo"
   toast_learned_fmt: "Naučeno: %{event}"
 
-  err_stop_toggle_fmt: "Přepnutí rejstříku selhalo: %{err}"
   err_load_fmt: "Načtení selhalo: %{err}"
   err_save_fmt: "Uložení selhalo: %{err}"
   err_clear_fmt: "Mazání selhalo: %{err}"
-  err_tremulant_fmt: "Přepnutí tremulantu selhalo: %{err}"
   err_recording_fmt: "Nahrávání selhalo: %{err}"
   err_panic_fmt: "Panika selhala: %{err}"
   err_learn_fmt: "Učení selhalo: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Varhany"
-  mode_direct: "Přímý"
-  mode_organ: "Varhany"
-  mode_label: "Režim:"
-  mode_hint: "Ve varhanním režimu se na nástroj hraje přes jeho vlastní manuály, rejstříky a spojky. V přímém režimu je každý rejstřík přiřazen MIDI kanálům."
   view_label: "Zobrazení:"
   view_controls: "Ovládací prvky"
   view_console: "Hrací stůl"
@@ -487,7 +463,7 @@ console:
   view_both: "Dvě okna"
   view_both_hint: "Ponechá ovládací prvky zde a hrací stůl varhan zobrazí ve vlastním okně."
   window_title: "%{name} – Hrací stůl"
-  unavailable: "Definice těchto varhan neobsahuje informace o hracím stole, proto je dostupný jen přímý režim."
+  unavailable: "Žádné rejstříky načteny."
   manual_default: "Manuál"
   channel: "MIDI kanál"
   channel_none: "Žádný"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Znovu načtěte varhany, aby se výběr perspektiv projevil."
   not_loaded: "nenačteno"
   keyboard_manual: "Klávesnice počítače hraje na:"
-  help_tui: "Home: Přímý/Varhany | ←↑↓→: pohyb | Enter: přepnout | PgUp/PgDn: upravit | Ins: Setzer | Del: Anulátor (vše vypnout) | Shift+Tab: Učení MIDI | Backspace: Smazat přiřazení MIDI | End: Znovu načíst varhany"
+  help_tui: "←↑↓→: pohyb | Enter: přepnout | PgUp/PgDn: upravit | Ins: Setzer | Del: Anulátor (vše vypnout) | Shift+Tab: Učení MIDI | Backspace: Smazat přiřazení MIDI | End: Znovu načíst varhany"
   extras: "Hrací stůl"
   err_fmt: "Akce hracího stolu selhala: %{err}"
   learn_on: "Učení MIDI: zapnout"

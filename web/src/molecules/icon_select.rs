@@ -12,7 +12,7 @@ pub fn IconSelect(
 ) -> impl IntoView {
     let title = label.clone();
     view! {
-        <div class="relative grid size-9 flex-none place-items-center rounded-md border border-input focus-within:outline-2 focus-within:outline-primary/60 hover:border-primary" title=title>
+        <div class="relative grid size-9 flex-none place-items-center rounded-md border border-input bg-input/30 focus-within:outline-2 focus-within:outline-primary/60 hover:border-primary" title=title>
             {children()}
             // The list itself lies invisibly above the icon and opens with a tap
             <SelectBox

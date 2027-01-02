@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Підказка: F1-F12 Завантажити, Shift+F1-F12 Зберегти, 'P' Паніка, Стрілки: Навігація, 1-0 Перемикання, E/R Октава, +/- Підсилення, [ / ] Поліфонія"
+  footer_tip: "Підказка: F1-F12 Завантажити, Shift+F1-F12 Зберегти, 'P' Паніка, E/R Октава, +/- Підсилення, [ / ] Поліфонія"
   recording_active: "ЗАПИС"
   rec_midi_start: "⏺ Запис MIDI"
   rec_midi_stop: "⏹ Стоп MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Голоси: %{voices}/%{poly}"
   cpu_load_fmt: "Завант. ЦП: %{load}%"
 
-  selected_stop_label: "Вибраний регістр:"
-  no_selection: "Немає"
-  btn_all_channels: "Всі канали"
-  btn_no_channels: "Жодного каналу"
   btn_panic: "ПАНІКА (Вимкнути звук)"
   panic_tooltip: "Зупиняє всі ноти, що звучать"
-  no_stops_loaded: "Регістри не завантажено."
 
   midi_log_heading: "Журнал MIDI"
   midi_activity_heading: "Активність MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Навчання MIDI: %{name}"
-  description_1: "Налаштуйте керування цим регістром зовнішніми MIDI-подіями."
   description_2: "Натисніть 'Навчити', потім натисніть клавішу на MIDI-клавіатурі."
   
-  col_internal_channel: "Внутрішній канал"
   col_enable_event: "Подія ввімкнення"
   col_disable_event: "Подія вимкнення"
   col_actions: "Дії"
   
-  channel_fmt: "Канал %{num}"
   status_listening: "Очікування..."
   btn_learn: "Навчити"
   btn_clear: "Очистити"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Помилка: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Внутр."
   hdr_action: "Дія"
   
-  fmt_ch_short: "Кан %{num}"
   cell_dash: "-"
   
   footer_help: "Стрілки: Навігація | Enter: Навчити/Очистити | Esc: Закрити"
@@ -308,8 +298,6 @@ web:
   status_connected: "Підключено"
   status_reconnecting_fmt: "Повторне підключення через %{secs}с…"
 
-  tab_stops: "Регістри"
-  tab_tremulants: "Тремулянти"
   tab_audio: "Звук"
   tab_recording: "Програвач і запис"
   tab_organs: "Органи"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Розширені"
 
-  stops_channel_label: "Канал:"
-  stops_channel_hint: "Усі дії перемикання застосовуються до цього каналу."
   channel_fmt: "Канал %{num}"
-  default_division_heading: "Регістри"
-  tremulants_hint: "Торкніться, щоб перемкнути. Довге натискання — навчання тригера увімк/вимк."
-  no_tremulants: "Цей орган не має тремулянтів."
 
   audio_master_gain: "Загальна гучність"
   audio_polyphony: "Поліфонія"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Завантажити"
 
   modal_stop_title: "Регістр"
-  stop_actions_channel_fmt: "Канал %{num}"
 
   modal_tremulant_title: "Тремулянт"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Запис аудіо збережено"
   toast_learned_fmt: "Навчено: %{event}"
 
-  err_stop_toggle_fmt: "Не вдалося перемкнути регістр: %{err}"
   err_load_fmt: "Не вдалося завантажити: %{err}"
   err_save_fmt: "Не вдалося зберегти: %{err}"
   err_clear_fmt: "Не вдалося очистити: %{err}"
-  err_tremulant_fmt: "Не вдалося перемкнути тремулянт: %{err}"
   err_recording_fmt: "Не вдалося записати: %{err}"
   err_panic_fmt: "Не вдалося виконати паніку: %{err}"
   err_learn_fmt: "Не вдалося навчити: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Орган"
-  mode_direct: "Прямий"
-  mode_organ: "Орган"
-  mode_label: "Режим:"
-  mode_hint: "У режимі органа на інструменті грають через його власні мануали, регістри та копули. У прямому режимі кожен регістр призначається на MIDI-канали."
   view_label: "Вигляд:"
   view_controls: "Елементи керування"
   view_console: "Пульт"
@@ -487,7 +463,7 @@ console:
   view_both: "Два вікна"
   view_both_hint: "Залишає елементи керування тут і показує пульт органа в окремому вікні."
   window_title: "%{name} – Пульт"
-  unavailable: "Опис цього органа не містить відомостей про пульт, тому доступний лише прямий режим."
+  unavailable: "Регістри не завантажено."
   manual_default: "Мануал"
   channel: "MIDI-канал"
   channel_none: "Немає"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Перезавантажте орган, щоб застосувати вибір перспектив."
   not_loaded: "не завантажено"
   keyboard_manual: "Клавіатура комп'ютера грає на:"
-  help_tui: "Home: Прямий/Орган | ←↑↓→: переміщення | Enter: перемкнути | PgUp/PgDn: змінити | Ins: Запис | Del: Скидання (усе вимкнути) | Shift+Tab: Навчання MIDI | Backspace: Видалити прив'язку MIDI | End: Перезавантажити орган"
+  help_tui: "←↑↓→: переміщення | Enter: перемкнути | PgUp/PgDn: змінити | Ins: Запис | Del: Скидання (усе вимкнути) | Shift+Tab: Навчання MIDI | Backspace: Видалити прив'язку MIDI | End: Перезавантажити орган"
   extras: "Пульт"
   err_fmt: "Дію пульта не виконано: %{err}"
   learn_on: "Навчання MIDI: увімкнути"

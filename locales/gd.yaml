@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Leid: F1-F12 Ath-ghairm, Shift+F1-F12 Sàbhail, 'P' Clisgeadh, Saighdean Seòl, 1-0 Toglaich, E/R Ochdamh, +/- Meudachadh, [ / ] Polafonaidh"
+  footer_tip: "Leid: F1-F12 Ath-ghairm, Shift+F1-F12 Sàbhail, 'P' Clisgeadh, E/R Ochdamh, +/- Meudachadh, [ / ] Polafonaidh"
   recording_active: "A' CLÀRADH"
   rec_midi_start: "⏺ Clàraich MIDI"
   rec_midi_stop: "⏹ Stad MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Guthan: %{voices}/%{poly}"
   cpu_load_fmt: "Eallach CPU: %{load}%"
 
-  selected_stop_label: "Stop Taghte:"
-  no_selection: "Chan eil gin"
-  btn_all_channels: "A h-uile Seanail"
-  btn_no_channels: "Gun Seanail"
   btn_panic: "CLISGEADH (A h-uile nòta dheth)"
   panic_tooltip: "Stadaidh seo gach nòta a tha a' seinn"
-  no_stops_loaded: "Chan eil stop air a luchdachadh."
 
   midi_log_heading: "Loga MIDI"
   midi_activity_heading: "Gnìomhachd MIDI"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "Foghlam MIDI: %{name}"
-  description_1: "Rèitich mar a bhios tachartasan MIDI taobh a-muigh a' cumail smacht air an stop seo."
   description_2: "Brùth 'Ionnsaich', an uairsin brùth iuchair air a' mheur-chlàr MIDI agad."
   
-  col_internal_channel: "Seanail Taobh a-staigh"
   col_enable_event: "Tachartas Comasachaidh"
   col_disable_event: "Tachartas Neo-chomasachaidh"
   col_actions: "Gnìomhan"
   
-  channel_fmt: "Seanail %{num}"
   status_listening: "Ag èisteachd..."
   btn_learn: "Ionnsaich"
   btn_clear: "Falamhaich"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Mearachd: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Taobh a-staigh"
   hdr_action: "Gnìomh"
   
-  fmt_ch_short: "Sean %{num}"
   cell_dash: "-"
   
   footer_help: "Saighdean: Seòl | Enter: Ionnsaich/Falamhaich | Esc: Dùin"
@@ -308,8 +298,6 @@ web:
   status_connected: "Ceangailte"
   status_reconnecting_fmt: "Ag ath-cheangal an ceann %{secs}d…"
 
-  tab_stops: "Stadan"
-  tab_tremulants: "Tremulants"
   tab_audio: "Fuaim"
   tab_recording: "Cluicheadair is clàradh"
   tab_organs: "Oarganan"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Adhartach"
 
-  stops_channel_label: "Seanail:"
-  stops_channel_hint: "Buinidh gach toglachadh ris an t-seanail seo."
   channel_fmt: "Seanail %{num}"
-  default_division_heading: "Stadan"
-  tremulants_hint: "Bean airson toglachadh. Brùth fada airson triogair cur an comas/à comas ionnsachadh."
-  no_tremulants: "Chan eil tremulants aig an oargan seo."
 
   audio_master_gain: "Prìomh-fhuaimneachd"
   audio_polyphony: "Iomafhuaim"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Luchdaich"
 
   modal_stop_title: "Stad"
-  stop_actions_channel_fmt: "Seanail %{num}"
 
   modal_tremulant_title: "Tremulant"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Chaidh clàradh fuaim a shàbhaladh"
   toast_learned_fmt: "Air ionnsachadh: %{event}"
 
-  err_stop_toggle_fmt: "Dh'fhàillig toglachadh stad: %{err}"
   err_load_fmt: "Dh'fhàillig luchdachadh: %{err}"
   err_save_fmt: "Dh'fhàillig sàbhaladh: %{err}"
   err_clear_fmt: "Dh'fhàillig glanadh: %{err}"
-  err_tremulant_fmt: "Dh'fhàillig toglachadh tremulant: %{err}"
   err_recording_fmt: "Dh'fhàillig clàradh: %{err}"
   err_panic_fmt: "Dh'fhàillig panaig: %{err}"
   err_learn_fmt: "Dh'fhàillig ionnsachadh: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Organ"
-  mode_direct: "Dìreach"
-  mode_organ: "Organ"
-  mode_label: "Modh:"
-  mode_hint: "Sa mhodh organ, thèid an t-inneal a chluich tro na meur-chlàran, na stadan agus na ceanglaichean aige fhèin. Sa mhodh dhìreach, thèid gach stad a mhapadh ri seanailean MIDI."
   view_label: "Sealladh:"
   view_controls: "Smachdan"
   view_console: "Consol"
@@ -487,7 +463,7 @@ console:
   view_both: "Dà uinneig"
   view_both_hint: "Cumaidh e na smachdan an seo agus seallaidh e consol an òrgain san uinneig aige fhèin."
   window_title: "%{name} – Consol"
-  unavailable: "Chan eil fiosrachadh consoil ann am mìneachadh an organ seo, mar sin chan eil ach am modh dìreach ri fhaighinn."
+  unavailable: "Chan eil stop air a luchdachadh."
   manual_default: "Meur-chlàr"
   channel: "Seanail MIDI"
   channel_none: "Chan eil gin"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Ath-luchdaich an t-organ gus taghadh nan seallaidhean a chur an sàs."
   not_loaded: "gun luchdadh"
   keyboard_manual: "Tha meur-chlàr a' choimpiutair a' cluich:"
-  help_tui: "Home: Dìreach/Organ | ←↑↓→: gluais | Enter: toglaich | PgUp/PgDn: atharraich | Ins: Suidhich | Del: Sguir dheth (a h-uile càil dheth) | Shift+Tab: Ionnsachadh MIDI | Backspace: Glan ceangal MIDI | End: Ath-luchdaich an t-organ"
+  help_tui: "←↑↓→: gluais | Enter: toglaich | PgUp/PgDn: atharraich | Ins: Suidhich | Del: Sguir dheth (a h-uile càil dheth) | Shift+Tab: Ionnsachadh MIDI | Backspace: Glan ceangal MIDI | End: Ath-luchdaich an t-organ"
   extras: "Consol"
   err_fmt: "Dh'fhàillig gnìomh a' chonsoil: %{err}"
   learn_on: "Ionnsachadh MIDI: cuir air"

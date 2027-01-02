@@ -1,7 +1,6 @@
-//! Organ mode: playing the organ through its own console.
+//! Playing the organ through its own console.
 //!
-//! In direct mode every stop is mapped straight to MIDI channels. In organ
-//! mode MIDI channels are assigned to the organ's manuals, and a key sounds
+//! Keyboards and MIDI channels are assigned to the organ's manuals, and a key sounds
 //! the engaged stops of that manual's divisions plus whatever the engaged
 //! couplers add. This module holds that state and the key routing; it knows
 //! nothing about audio or UI, which makes it easy to test.
@@ -135,8 +134,6 @@ impl LearnView {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ConsoleSettings {
-    /// Organ mode is the default; direct mode is what the user switches to.
-    pub organ_mode: bool,
     /// Show the console as the definition draws it instead of as lists.
     pub graphical: bool,
     /// Show the graphical console in a window of its own.
@@ -179,7 +176,6 @@ pub struct SavedRegistration {
 impl Default for ConsoleSettings {
     fn default() -> Self {
         Self {
-            organ_mode: true,
             graphical: false,
             separate_window: false,
             manual_channels: HashMap::new(),
@@ -746,16 +742,15 @@ impl ConsoleState {
         self.is_drawn(knob, self.engaged_couplers.contains(&index))
     }
 
-    /// `active` are the tremulants that are on. Direct mode plays them without the console.
+    /// `active` are the tremulants that are on.
     pub fn is_tremulant_drawn(
         &self,
         organ: &Organ,
-        organ_mode: bool,
         id: &str,
         active: &BTreeSet<String>,
     ) -> bool {
         let knob = organ.tremulants.get(id).and_then(|t| t.knob);
-        self.is_drawn(knob.filter(|_| organ_mode), active.contains(id))
+        self.is_drawn(knob, active.contains(id))
     }
 
     /// Lets a real keyboard play this manual and no other one.
@@ -901,12 +896,6 @@ impl ConsoleState {
         for keys in self.held.iter_mut().chain(&mut self.held_by_file) {
             keys.clear();
         }
-    }
-
-    /// Forgets what is sounding without producing note-offs (used after the
-    /// engine was told to silence everything).
-    pub fn forget_sounding(&mut self) {
-        self.sounding.clear();
     }
 
     pub fn held_keys(&self, manual: usize) -> impl Iterator<Item = u8> + '_ {
@@ -1449,7 +1438,6 @@ pub struct PerspectiveView {
 pub struct ConsoleView {
     /// False when the organ definition has no usable console information.
     pub available: bool,
-    pub organ_mode: bool,
     pub manuals: Vec<ManualView>,
     pub generals: Vec<ItemView>,
     pub enclosures: Vec<EnclosureView>,
@@ -1465,7 +1453,7 @@ pub struct ConsoleView {
 }
 
 impl ConsoleState {
-    pub fn view(&self, organ: &Organ, organ_mode: bool, tremulants: &BTreeSet<String>) -> ConsoleView {
+    pub fn view(&self, organ: &Organ, tremulants: &BTreeSet<String>) -> ConsoleView {
         let combination_item = |index: usize| ItemView {
             index,
             id: organ.combinations[index].id.clone(),
@@ -1525,7 +1513,7 @@ impl ConsoleState {
                             Some(TremulantView {
                                 id: id.clone(),
                                 name: organ.tremulants.get(id)?.name.clone(),
-                                active: self.is_tremulant_drawn(organ, organ_mode, id, tremulants),
+                                active: self.is_tremulant_drawn(organ, id, tremulants),
                             })
                         })
                         .collect(),
@@ -1542,7 +1530,6 @@ impl ConsoleState {
             .collect();
         ConsoleView {
             available: organ.has_console(),
-            organ_mode,
             manuals,
             generals: organ
                 .combinations
@@ -2155,8 +2142,8 @@ pub mod tests {
         let mut s = state(&organ);
         s.engaged_stops.insert(3);
         s.key_down(1, 60, 100);
-        let view = s.view(&organ, true, &BTreeSet::new());
-        assert!(view.available && view.organ_mode);
+        let view = s.view(&organ, &BTreeSet::new());
+        assert!(view.available);
         assert_eq!(view.manuals.len(), 3);
         let great = &view.manuals[1];
         assert_eq!(great.channel, Some(1));

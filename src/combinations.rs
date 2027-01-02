@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::{self, File};
-use std::io::{BufReader, ErrorKind};
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -28,9 +28,9 @@ type PresetBank = [Option<SavedCombination>; FUNCTION_KEY_COUNT];
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SavedCombination {
     pub name: String,
-    /// The channels of direct mode that play the stops
+    /// The MIDI channels that played the stops in older versions
     pub stop_channels: HashMap<usize, BTreeSet<u8>>,
-    /// The registration of organ mode, if it was saved there
+    /// Only missing if an older version saved the channels instead
     #[serde(default)]
     pub console: Option<SavedRegistration>,
 }
@@ -121,7 +121,7 @@ impl Combinations {
         captured: &HashMap<String, SavedRegistration>,
     ) -> Self {
         let path = Self::get_file_path(organ_id);
-        if let Some(saved) = Self::read(&path) {
+        if let Some(saved) = json_file::read(&path) {
             return saved;
         }
         let presets = load_presets(&get_settings_path(PRESET_FILE_NAME), organ_id, organ_name);
@@ -132,31 +132,6 @@ impl Combinations {
             log::error!("Failed to save {:?}: {}", path, e);
         }
         combinations
-    }
-
-    /// A file that can't be read is put aside, because the next one that is saved replaces it.
-    fn read(path: &Path) -> Option<Self> {
-        let saved = match fs::read(path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return None,
-            Err(e) => Err(anyhow::Error::from(e)),
-            Ok(json) => serde_json::from_slice(&json).map_err(anyhow::Error::from),
-        };
-        match saved {
-            Ok(saved) => Some(saved),
-            Err(e) => {
-                let aside = path.with_extension("json.unreadable");
-                log::error!(
-                    "Could not read {:?}, renaming it to {:?}: {}",
-                    path,
-                    aside,
-                    e
-                );
-                if let Err(e) = fs::rename(path, &aside) {
-                    log::error!("Could not rename {:?}: {}", path, e);
-                }
-                None
-            }
-        }
     }
 
     /// The presets keep their numbers. The frames of the stepper keep theirs as well, or all
@@ -266,6 +241,7 @@ impl TypedNumber {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use crate::test_support::TempDir;
 
     fn named(name: &str) -> SavedCombination {
@@ -365,7 +341,7 @@ mod tests {
         let mut saved = with_numbers(&[0, 23]);
         saved.numbered.insert(5, named("Plenum"));
         json_file::write(&path, &saved).unwrap();
-        assert_eq!(Combinations::read(&path), Some(saved));
+        assert_eq!(json_file::read(&path), Some(saved));
 
         let aside = dir.path().join("a.combinations.json.unreadable");
         for unreadable in [
@@ -373,7 +349,7 @@ mod tests {
             b"{\xff}",
         ] {
             fs::write(&path, unreadable).unwrap();
-            assert_eq!(Combinations::read(&path), None);
+            assert_eq!(json_file::read::<Combinations>(&path), None);
             assert!(!path.exists() && fs::read(&aside).unwrap() == unreadable);
         }
     }

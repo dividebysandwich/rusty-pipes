@@ -33,8 +33,6 @@ use crate::input::MusicCommand;
 use crate::tui_midi_learn::{MidiLearnTuiState, draw_midi_learn_modal};
 use crate::tui_organ_manager::{OrganManagerTuiState, draw_organ_manager};
 
-const NUM_COLUMNS: usize = 3; // Number of columns for the stop list
-
 #[derive(Clone, PartialEq, Eq)]
 enum AppMode {
     MainApp,
@@ -45,10 +43,9 @@ enum AppMode {
 
 #[derive(Clone, PartialEq, Eq, Default)]
 enum MainViewMode {
-    /// The organ's own console (organ mode). First, as it is the default way to play.
+    /// The organ's own console
     #[default]
     Organ,
-    Stops,
     Tremulants,
     Presets,
 }
@@ -56,10 +53,9 @@ enum MainViewMode {
 impl MainViewMode {
     fn next(&self) -> Self {
         match self {
-            MainViewMode::Stops => MainViewMode::Tremulants,
             MainViewMode::Tremulants => MainViewMode::Presets,
             MainViewMode::Presets => MainViewMode::Organ,
-            MainViewMode::Organ => MainViewMode::Stops,
+            MainViewMode::Organ => MainViewMode::Tremulants,
         }
     }
 }
@@ -69,17 +65,14 @@ struct TuiState {
     mode: AppMode,
     app_state: Arc<Mutex<AppState>>,
 
-    // Main View Mode (Stops, Tremulants, Presets)
+    // Main View Mode (Organ, Tremulants, Presets)
     main_view_mode: MainViewMode,
     console_state: crate::tui_console::ConsoleTuiState,
 
     // List States for each view
-    stop_list_state: ListState, // Renamed from list_state
     tremulant_list_state: ListState,
     preset_list_state: ListState,
 
-    items_per_column: usize,
-    stops_count: usize,
     midi_learn_state: MidiLearnTuiState,
     organ_manager_state: OrganManagerTuiState,
 }
@@ -87,13 +80,6 @@ struct TuiState {
 impl TuiState {
     fn new(app_state: Arc<Mutex<AppState>>) -> Result<Self> {
         let app_state_locked = app_state.lock().unwrap();
-
-        let mut stop_list_state = ListState::default();
-        let stops_count = app_state_locked.organ.stops.len();
-        if stops_count > 0 {
-            stop_list_state.select(Some(0)); // Select the first item
-        }
-        let items_per_column = (stops_count + NUM_COLUMNS - 1) / NUM_COLUMNS;
 
         // Tremulant list state
         let mut tremulant_list_state = ListState::default();
@@ -105,25 +91,15 @@ impl TuiState {
         let mut preset_list_state = ListState::default();
         preset_list_state.select(Some(0)); // Presets are always 12 slots
 
-        // Start on the console when it is what plays, else on the stop list.
-        let main_view_mode = if app_state_locked.organ_mode {
-            MainViewMode::Organ
-        } else {
-            MainViewMode::Stops
-        };
-
         drop(app_state_locked); // Explicitly drop the lock
 
         Ok(Self {
             mode: AppMode::MainApp, // Always start in MainApp
-            main_view_mode,
+            main_view_mode: MainViewMode::default(),
             console_state: Default::default(),
             app_state,
-            stop_list_state,
             tremulant_list_state,
             preset_list_state,
-            items_per_column,
-            stops_count, // Keeping this cached for Stops view
             midi_learn_state: MidiLearnTuiState::default(),
             organ_manager_state: OrganManagerTuiState::new(),
         })
@@ -134,16 +110,6 @@ impl TuiState {
     fn next_item(&mut self) {
         match self.main_view_mode {
             MainViewMode::Organ => {}
-            MainViewMode::Stops => {
-                if self.stops_count == 0 {
-                    return;
-                }
-                let i = match self.stop_list_state.selected() {
-                    Some(i) => (i + 1) % self.stops_count,
-                    None => 0,
-                };
-                self.stop_list_state.select(Some(i));
-            }
             MainViewMode::Tremulants => {
                 let count = self.app_state.lock().unwrap().organ.tremulants.len();
                 if count == 0 {
@@ -169,22 +135,6 @@ impl TuiState {
     fn prev_item(&mut self) {
         match self.main_view_mode {
             MainViewMode::Organ => {}
-            MainViewMode::Stops => {
-                if self.stops_count == 0 {
-                    return;
-                }
-                let i = match self.stop_list_state.selected() {
-                    Some(i) => {
-                        if i == 0 {
-                            self.stops_count - 1
-                        } else {
-                            i - 1
-                        }
-                    }
-                    None => 0,
-                };
-                self.stop_list_state.select(Some(i));
-            }
             MainViewMode::Tremulants => {
                 let count = self.app_state.lock().unwrap().organ.tremulants.len();
                 if count == 0 {
@@ -217,66 +167,6 @@ impl TuiState {
                 self.preset_list_state.select(Some(i));
             }
         }
-    }
-
-    fn next_col(&mut self) {
-        if let MainViewMode::Stops = self.main_view_mode {
-            if self.stops_count == 0 {
-                return;
-            }
-            let i = match self.stop_list_state.selected() {
-                Some(i) => (i + self.items_per_column).min(self.stops_count - 1),
-                None => 0,
-            };
-            self.stop_list_state.select(Some(i));
-        }
-    }
-
-    fn prev_col(&mut self) {
-        if let MainViewMode::Stops = self.main_view_mode {
-            let i = match self.stop_list_state.selected() {
-                Some(i) => i.saturating_sub(self.items_per_column),
-                None => 0,
-            };
-            self.stop_list_state.select(Some(i));
-        }
-    }
-
-    fn toggle_stop_channel(&mut self, channel: u8, audio_tx: &Sender<AppMessage>) -> Result<()> {
-        if let MainViewMode::Stops = self.main_view_mode {
-            if let Some(selected_index) = self.stop_list_state.selected() {
-                self.app_state.lock().unwrap().toggle_stop_channel(
-                    selected_index,
-                    channel,
-                    audio_tx,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    fn select_all_channels_for_stop(&mut self, audio_tx: &Sender<AppMessage>) -> Result<()> {
-        if let MainViewMode::Stops = self.main_view_mode {
-            if let Some(selected_index) = self.stop_list_state.selected() {
-                self.app_state
-                    .lock()
-                    .unwrap()
-                    .select_all_channels_for_stop(selected_index, audio_tx)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn select_none_channels_for_stop(&mut self, audio_tx: &Sender<AppMessage>) -> Result<()> {
-        if let MainViewMode::Stops = self.main_view_mode {
-            if let Some(selected_index) = self.stop_list_state.selected() {
-                self.app_state
-                    .lock()
-                    .unwrap()
-                    .select_none_channels_for_stop(selected_index, audio_tx)?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -415,10 +305,6 @@ pub fn run_tui_loop(
                                                 Some(crate::tui_console::ConsoleCommand::Action(a)) => {
                                                     state.console_action(a, &audio_tx)
                                                 }
-                                                Some(crate::tui_console::ConsoleCommand::ToggleMode) => {
-                                                    let on = !state.organ_mode;
-                                                    state.set_organ_mode(on, &audio_tx);
-                                                }
                                                 Some(crate::tui_console::ConsoleCommand::Reload) => {
                                                     *exit_action.lock().unwrap() =
                                                         MainLoopAction::ReloadOrgan {
@@ -448,21 +334,6 @@ pub fn run_tui_loop(
                                         KeyCode::Char('i') => {
                                             match tui_state.main_view_mode {
                                                 MainViewMode::Organ => {}
-                                                MainViewMode::Stops => {
-                                                    if let Some(idx) =
-                                                        tui_state.stop_list_state.selected()
-                                                    {
-                                                        let stop_name = {
-                                                            let state =
-                                                                tui_state.app_state.lock().unwrap();
-                                                            state.organ.stops[idx].name.clone()
-                                                        };
-                                                        tui_state
-                                                            .midi_learn_state
-                                                            .reset_stop(idx, stop_name);
-                                                        tui_state.mode = AppMode::MidiLearn;
-                                                    }
-                                                }
                                                 MainViewMode::Tremulants => {
                                                     // Need to get Tremulant ID by index
                                                     if let Some(idx) =
@@ -550,27 +421,6 @@ pub fn run_tui_loop(
                                             }
                                         }
 
-                                        // Standard Stop Toggles (Channels 1-9)
-                                        KeyCode::Char(c)
-                                            if c.is_ascii_digit()
-                                                && c != '0'
-                                                && matches!(
-                                                    tui_state.main_view_mode,
-                                                    MainViewMode::Stops
-                                                ) =>
-                                        {
-                                            let channel = c as u8 - b'1';
-                                            tui_state.toggle_stop_channel(channel, &audio_tx)?;
-                                        }
-                                        KeyCode::Char('0')
-                                            if matches!(
-                                                tui_state.main_view_mode,
-                                                MainViewMode::Stops
-                                            ) =>
-                                        {
-                                            tui_state.toggle_stop_channel(9, &audio_tx)?;
-                                        }
-
                                         // Passthrough to other keys
                                         _ => {
                                             match key.code {
@@ -582,10 +432,12 @@ pub fn run_tui_loop(
                                                 }
                                                 KeyCode::Down => tui_state.next_item(),
                                                 KeyCode::Up => tui_state.prev_item(),
-                                                KeyCode::Right => tui_state.next_col(),
-                                                KeyCode::Left => tui_state.prev_col(),
                                                 KeyCode::Char('p') => {
-                                                    audio_tx.send(AppMessage::AllNotesOff)?;
+                                                    tui_state
+                                                        .app_state
+                                                        .lock()
+                                                        .unwrap()
+                                                        .panic(&audio_tx);
                                                 }
                                                 KeyCode::Char('m')
                                                     if key
@@ -606,21 +458,6 @@ pub fn run_tui_loop(
                                                         tui_state.app_state.lock().unwrap();
                                                     let active = !state.is_recording_audio;
                                                     state.set_audio_recording(active, &audio_tx);
-                                                }
-                                                KeyCode::Char('a')
-                                                    if key
-                                                        .modifiers
-                                                        .contains(KeyModifiers::SHIFT) =>
-                                                {
-                                                    tui_state.select_all_channels_for_stop(&audio_tx)?;
-                                                }
-                                                KeyCode::Char('n')
-                                                    if key
-                                                        .modifiers
-                                                        .contains(KeyModifiers::SHIFT) =>
-                                                {
-                                                    tui_state
-                                                        .select_none_channels_for_stop(&audio_tx)?;
                                                 }
                                                 KeyCode::F(n)
                                                     if (1..=12).contains(&n)
@@ -769,7 +606,7 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),      // Tabs
-            Constraint::Percentage(70), // Content (Stops/Trems/Presets)
+            Constraint::Percentage(70), // Content (Organ/Trems/Presets)
             Constraint::Percentage(30), // MIDI Log
             Constraint::Length(1),      // Footer
         ])
@@ -777,12 +614,11 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
 
     // --- Tabs ---
     let organ_tab = t!("console.tab").to_string();
-    let titles = vec![organ_tab.as_str(), "Stops", "Tremulants", "Presets"];
+    let titles = vec![organ_tab.as_str(), "Tremulants", "Presets"];
     let selected_tab = match tui_state.main_view_mode {
         MainViewMode::Organ => 0,
-        MainViewMode::Stops => 1,
-        MainViewMode::Tremulants => 2,
-        MainViewMode::Presets => 3,
+        MainViewMode::Tremulants => 1,
+        MainViewMode::Presets => 2,
     };
 
     let tabs = ratatui::widgets::Tabs::new(titles)
@@ -803,12 +639,6 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
     // --- Content ---
     let content_area = main_layout[1];
     match tui_state.main_view_mode {
-        MainViewMode::Stops => draw_stops_view(
-            frame,
-            content_area,
-            app_state,
-            &mut tui_state.stop_list_state,
-        ),
         MainViewMode::Tremulants => draw_tremulants_view(
             frame,
             content_area,
@@ -975,89 +805,6 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
         Paragraph::new(status).alignment(Alignment::Center)
     };
     frame.render_widget(footer_widget, main_layout[3]);
-}
-
-fn draw_stops_view(
-    frame: &mut Frame,
-    area: Rect,
-    app_state: &AppState,
-    list_state: &mut ListState,
-) {
-    let stops_count = app_state.organ.stops.len();
-    if stops_count == 0 {
-        let msg = Paragraph::new("No Stops").alignment(Alignment::Center);
-        frame.render_widget(msg, area);
-        return;
-    }
-
-    let column_layout = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(34),
-            Constraint::Percentage(33),
-            Constraint::Percentage(33),
-        ])
-        .split(area);
-
-    let selected_index = list_state.selected().unwrap_or(0);
-    let items_per_column = (stops_count + NUM_COLUMNS - 1) / NUM_COLUMNS;
-    let all_stops: Vec<_> = app_state.organ.stops.iter().enumerate().collect();
-
-    for (col_idx, rect) in column_layout.iter().enumerate() {
-        let start_idx = col_idx * items_per_column;
-        let end_idx = (start_idx + items_per_column).min(stops_count);
-
-        if start_idx >= end_idx {
-            continue;
-        }
-
-        let column_items: Vec<ListItem> = all_stops[start_idx..end_idx]
-            .iter()
-            .map(|(global_idx, stop)| {
-                let active_channels = app_state
-                    .stop_channels
-                    .get(global_idx)
-                    .cloned()
-                    .unwrap_or_default();
-
-                let mut channel_spans: Vec<Span> = Vec::with_capacity(22);
-
-                for i in 0..10u8 {
-                    if active_channels.contains(&i) {
-                        let display_num = if i == 9 {
-                            "0".to_string()
-                        } else {
-                            format!("{}", i + 1)
-                        };
-                        channel_spans.push(Span::styled(
-                            display_num,
-                            Style::default()
-                                .fg(Color::Yellow)
-                                .add_modifier(Modifier::BOLD),
-                        ));
-                    } else {
-                        channel_spans.push(Span::styled("■", Style::default().fg(Color::DarkGray)));
-                    }
-                }
-
-                channel_spans.push(Span::raw(format!("    {}", stop.name)));
-                let line = Line::from(channel_spans);
-
-                let style = if selected_index == *global_idx {
-                    Style::default().fg(Color::Black).bg(Color::Cyan)
-                } else if !active_channels.is_empty() {
-                    Style::default().fg(Color::Green)
-                } else {
-                    Style::default()
-                };
-                ListItem::new(line).style(style)
-            })
-            .collect();
-        frame.render_widget(
-            List::new(column_items).block(Block::default().borders(Borders::LEFT)),
-            *rect,
-        );
-    }
 }
 
 fn draw_tremulants_view(

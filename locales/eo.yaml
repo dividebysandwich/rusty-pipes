@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Konsilo: F1-F12 Revoki, Shift+F1-F12 Konservi, 'P' Paniko, Sagoj Navigi, 1-0 Baskuli, E/R Oktavo, +/- Gajno, [ / ] Polifonio"
+  footer_tip: "Konsilo: F1-F12 Revoki, Shift+F1-F12 Konservi, 'P' Paniko, E/R Oktavo, +/- Gajno, [ / ] Polifonio"
   recording_active: "REGISTRANTE"
   rec_midi_start: "⏺ Reg MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Voĉoj: %{voices}/%{poly}"
   cpu_load_fmt: "CPU-Ŝarĝo: %{load}%"
 
-  selected_stop_label: "Elektita Registro:"
-  no_selection: "Neniu"
-  btn_all_channels: "Ĉiuj Kanaloj"
-  btn_no_channels: "Neniu Kanalo"
   btn_panic: "PANIKO (Ĉiuj Notoj For)"
   panic_tooltip: "Haltigas ĉiujn sonantajn notojn"
-  no_stops_loaded: "Neniu registro ŝarĝita."
 
   midi_log_heading: "MIDI-Loglibro"
   midi_activity_heading: "MIDI-Aktiveco"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI-Lernado: %{name}"
-  description_1: "Agordu kiel eksteraj MIDI-eventoj regas ĉi tiun registron."
   description_2: "Alklaku 'Lerni', tiam premu klavon sur via MIDI-klavaro."
   
-  col_internal_channel: "Interna Kanalo"
   col_enable_event: "Ebliga Evento"
   col_disable_event: "Malebliga Evento"
   col_actions: "Agoj"
   
-  channel_fmt: "Kanalo %{num}"
   status_listening: "Aŭskultante..."
   btn_learn: "Lerni"
   btn_clear: "Vakigi"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Eraro: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Interna"
   hdr_action: "Ago"
   
-  fmt_ch_short: "Kan %{num}"
   cell_dash: "-"
   
   footer_help: "Sagoj: Navigi | Eniro: Lerni/Vakigi | Esc: Fermi"
@@ -308,8 +298,6 @@ web:
   status_connected: "Konektita"
   status_reconnecting_fmt: "Rekonekto post %{secs}s…"
 
-  tab_stops: "Registroj"
-  tab_tremulants: "Tremoluloj"
   tab_audio: "Aŭdio"
   tab_recording: "Ludilo kaj registrado"
   tab_organs: "Orgenoj"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Altnivela"
 
-  stops_channel_label: "Kanalo:"
-  stops_channel_hint: "Ĉiuj baskulagoj efikas al ĉi tiu kanalo."
   channel_fmt: "Kanalo %{num}"
-  default_division_heading: "Registroj"
-  tremulants_hint: "Tuŝu por baskuli. Longa premo por lerni ŝalt/malŝalt-ekagilon."
-  no_tremulants: "Ĉi tiu orgeno ne havas tremolulojn."
 
   audio_master_gain: "Ĉefa Voĉlaŭto"
   audio_polyphony: "Polifonio"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Ŝarĝi"
 
   modal_stop_title: "Registro"
-  stop_actions_channel_fmt: "Kanalo %{num}"
 
   modal_tremulant_title: "Tremolulo"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Aŭd-registrado konservita"
   toast_learned_fmt: "Lernita: %{event}"
 
-  err_stop_toggle_fmt: "Registro-baskulo malsukcesis: %{err}"
   err_load_fmt: "Ŝargo malsukcesis: %{err}"
   err_save_fmt: "Konservo malsukcesis: %{err}"
   err_clear_fmt: "Forigo malsukcesis: %{err}"
-  err_tremulant_fmt: "Tremolula baskulo malsukcesis: %{err}"
   err_recording_fmt: "Registrado malsukcesis: %{err}"
   err_panic_fmt: "Paniko malsukcesis: %{err}"
   err_learn_fmt: "Lerno malsukcesis: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Orgeno"
-  mode_direct: "Rekta"
-  mode_organ: "Orgeno"
-  mode_label: "Reĝimo:"
-  mode_hint: "En la orgena reĝimo oni ludas la instrumenton per ĝiaj propraj manualoj, registroj kaj kupliloj. En la rekta reĝimo ĉiu registro estas ligita al MIDI-kanaloj."
   view_label: "Vido:"
   view_controls: "Regiloj"
   view_console: "Ludtablo"
@@ -487,7 +463,7 @@ console:
   view_both: "Du fenestroj"
   view_both_hint: "Tenas la regilojn ĉi tie kaj montras la ludtablon de la orgeno en propra fenestro."
   window_title: "%{name} – Ludtablo"
-  unavailable: "La difino de ĉi tiu orgeno ne enhavas informojn pri la ludtablo, do nur la rekta reĝimo disponeblas."
+  unavailable: "Neniu registro ŝarĝita."
   manual_default: "Manualo"
   channel: "MIDI-kanalo"
   channel_none: "Neniu"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Reŝargu la orgenon por apliki la elekton de perspektivoj."
   not_loaded: "ne ŝargita"
   keyboard_manual: "La komputila klavaro ludas:"
-  help_tui: "Home: Rekta/Orgeno | ←↑↓→: movi | Enter: baskuli | PgUp/PgDn: alĝustigi | Ins: Fiksi | Del: Nuligi (ĉio for) | Shift+Tab: MIDI-lernado | Backspace: Forigi MIDI-ligon | End: Reŝargi la orgenon"
+  help_tui: "←↑↓→: movi | Enter: baskuli | PgUp/PgDn: alĝustigi | Ins: Fiksi | Del: Nuligi (ĉio for) | Shift+Tab: MIDI-lernado | Backspace: Forigi MIDI-ligon | End: Reŝargi la orgenon"
   extras: "Ludtablo"
   err_fmt: "Ago de la ludtablo malsukcesis: %{err}"
   learn_on: "MIDI-lernado: ŝalti"

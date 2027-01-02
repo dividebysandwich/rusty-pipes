@@ -21,7 +21,7 @@ main:
 gui:
   app_title_fmt: "Rusty Pipes - %{name}"
   
-  footer_tip: "Vihje: F1-F12 Lataa, Shift+F1-F12 Tallenna, 'P' Paniikki, Nuolet Siirry, 1-0 Vaihda, E/R Oktaavi, +/- Gain, [ / ] Polyfonia"
+  footer_tip: "Vihje: F1-F12 Lataa, Shift+F1-F12 Tallenna, 'P' Paniikki, E/R Oktaavi, +/- Gain, [ / ] Polyfonia"
   recording_active: "TALLENNETAAN"
   rec_midi_start: "⏺ Tallenna MIDI"
   rec_midi_stop: "⏹ Pysäytä MIDI"
@@ -52,13 +52,8 @@ gui:
   voices_fmt: "Äänet: %{voices}/%{poly}"
   cpu_load_fmt: "CPU-kuorma: %{load}%"
 
-  selected_stop_label: "Valittu äänikerta:"
-  no_selection: "Ei mitään"
-  btn_all_channels: "Kaikki kanavat"
-  btn_no_channels: "Ei kanavia"
   btn_panic: "PANIIKKI (Kaikki äänet pois)"
   panic_tooltip: "Pysäyttää kaikki soivat äänet"
-  no_stops_loaded: "Äänikertoja ei ole ladattu."
 
   midi_log_heading: "MIDI-loki"
   midi_activity_heading: "MIDI-toiminta"
@@ -116,15 +111,12 @@ midi_config:
 
 midi_learn:
   window_title_fmt: "MIDI-oppiminen (Learn): %{name}"
-  description_1: "Määritä, miten ulkoiset MIDI-tapahtumat ohjaavat tätä äänikertaa."
   description_2: "Napsauta 'Opi' ja paina sitten MIDI-koskettimiston näppäintä."
   
-  col_internal_channel: "Sisäinen kanava"
   col_enable_event: "Ota käyttöön -tapahtuma"
   col_disable_event: "Poista käytöstä -tapahtuma"
   col_actions: "Toiminnot"
   
-  channel_fmt: "Kanava %{num}"
   status_listening: "Kuunnellaan..."
   btn_learn: "Opi (Learn)"
   btn_clear: "Tyhjennä"
@@ -253,10 +245,8 @@ tui_picker:
   err_generic: "Virhe: %{err}"
 
 tui_midi_learn:
-  hdr_internal: "Sisäinen"
   hdr_action: "Toiminto"
   
-  fmt_ch_short: "Kan %{num}"
   cell_dash: "-"
   
   footer_help: "Nuolet: Siirry | Enter: Opi/Tyhjennä | Esc: Sulje"
@@ -308,8 +298,6 @@ web:
   status_connected: "Yhdistetty"
   status_reconnecting_fmt: "Yhdistetään uudelleen %{secs}s kuluttua…"
 
-  tab_stops: "Äänikertimet"
-  tab_tremulants: "Tremulantit"
   tab_audio: "Ääni"
   tab_recording: "Soitin ja tallennus"
   tab_organs: "Urut"
@@ -319,12 +307,7 @@ web:
   config_tab_midi: "MIDI"
   config_tab_advanced: "Lisäasetukset"
 
-  stops_channel_label: "Kanava:"
-  stops_channel_hint: "Kaikki vaihtotoiminnot vaikuttavat tähän kanavaan."
   channel_fmt: "Kanava %{num}"
-  default_division_heading: "Äänikertimet"
-  tremulants_hint: "Napauta vaihtaaksesi. Pitkä painallus käytössä/pois-liipaisimen oppimiseen."
-  no_tremulants: "Näissä uruissa ei ole tremulantteja."
 
   audio_master_gain: "Pääsanaltavuus"
   audio_polyphony: "Polyfonia"
@@ -413,7 +396,6 @@ web:
   preset_action_load: "Lataa"
 
   modal_stop_title: "Äänikerroin"
-  stop_actions_channel_fmt: "Kanava %{num}"
 
   modal_tremulant_title: "Tremulantti"
 
@@ -436,11 +418,9 @@ web:
   toast_rec_audio_saved: "Äänitallennus tallennettu"
   toast_learned_fmt: "Opittu: %{event}"
 
-  err_stop_toggle_fmt: "Äänikertimen vaihto epäonnistui: %{err}"
   err_load_fmt: "Lataus epäonnistui: %{err}"
   err_save_fmt: "Tallennus epäonnistui: %{err}"
   err_clear_fmt: "Tyhjennys epäonnistui: %{err}"
-  err_tremulant_fmt: "Tremulantin vaihto epäonnistui: %{err}"
   err_recording_fmt: "Tallennus epäonnistui: %{err}"
   err_panic_fmt: "Paniikki epäonnistui: %{err}"
   err_learn_fmt: "Oppiminen epäonnistui: %{err}"
@@ -476,10 +456,6 @@ web:
 
 console:
   tab: "Urut"
-  mode_direct: "Suora"
-  mode_organ: "Urut"
-  mode_label: "Tila:"
-  mode_hint: "Urkutilassa soitinta soitetaan sen omien sormioiden, äänikertojen ja yhdistimien kautta. Suorassa tilassa jokainen äänikerta liitetään MIDI-kanaviin."
   view_label: "Näkymä:"
   view_controls: "Säätimet"
   view_console: "Soittopöytä"
@@ -487,7 +463,7 @@ console:
   view_both: "Kaksi ikkunaa"
   view_both_hint: "Pitää säätimet tässä ja näyttää urkujen soittopöydän omassa ikkunassaan."
   window_title: "%{name} – Soittopöytä"
-  unavailable: "Näiden urkujen määrittely ei sisällä soittopöydän tietoja, joten vain suora tila on käytettävissä."
+  unavailable: "Äänikertoja ei ole ladattu."
   manual_default: "Sormio"
   channel: "MIDI-kanava"
   channel_none: "Ei mitään"
@@ -512,7 +488,7 @@ console:
   reload_hint: "Lataa urut uudelleen, jotta perspektiivivalinta tulee voimaan."
   not_loaded: "ei ladattu"
   keyboard_manual: "Tietokoneen näppäimistö soittaa:"
-  help_tui: "Home: Suora/Urut | ←↑↓→: siirry | Enter: vaihda | PgUp/PgDn: säädä | Ins: Asetin | Del: Nollaus (kaikki pois) | Shift+Tab: MIDI-opetus | Backspace: Poista MIDI-sidos | End: Lataa urut uudelleen"
+  help_tui: "←↑↓→: siirry | Enter: vaihda | PgUp/PgDn: säädä | Ins: Asetin | Del: Nollaus (kaikki pois) | Shift+Tab: MIDI-opetus | Backspace: Poista MIDI-sidos | End: Lataa urut uudelleen"
   extras: "Soittopöytä"
   err_fmt: "Soittopöydän toiminto epäonnistui: %{err}"
   learn_on: "MIDI-opetus: päälle"

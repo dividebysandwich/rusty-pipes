@@ -5,7 +5,7 @@ use rust_i18n::t;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, mpsc::Sender},
 };
@@ -98,9 +98,6 @@ pub struct EguiApp {
     tui_tx: Sender<TuiMessage>,
 
     // --- GUI-specific state ---
-    selected_stop_index: Option<usize>,
-    selection_changed_by_key: bool,
-
     show_preset_save_modal: bool,
     preset_save_slot: usize,
     preset_save_name: String,
@@ -244,7 +241,7 @@ fn draw_control_learning(ctx: &egui::Context, app_state: &Mutex<AppState>) {
         });
 }
 
-/// How organ mode is shown on the desktop.
+/// How the console is shown on the desktop.
 #[derive(Clone, Copy, PartialEq)]
 enum ConsolePresentation {
     /// Lists of stops and couplers per manual.
@@ -266,19 +263,11 @@ pub fn run_gui_loop(
     gui_is_running: Arc<AtomicBool>,
     exit_action: Arc<Mutex<MainLoopAction>>,
 ) -> Result<MainLoopAction> {
-    let selected_stop_index = if !organ.stops.is_empty() {
-        Some(0)
-    } else {
-        None
-    };
-
     let egui_app = EguiApp {
         stats: FrameStats::new(),
         app_state,
         audio_tx,
         tui_tx,
-        selected_stop_index,
-        selection_changed_by_key: false,
         show_preset_save_modal: false,
         preset_save_slot: 0,
         preset_save_name: String::new(),
@@ -323,11 +312,10 @@ impl App for EguiApp {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut Frame) {
         let ctx = &root_ui.ctx().clone();
         let frame_started = self.stats.start();
-        let (organ, stop_channels, midi_log, presets, active_notes) = {
+        let (organ, midi_log, presets, active_notes) = {
             let app_state = self.app_state.lock().unwrap();
             (
                 app_state.organ.clone(),
-                app_state.stop_channels.clone(),
                 app_state.midi_log.clone(),
                 app_state.list_function_keys(),
                 app_state.active_midi_notes.clone(),
@@ -405,88 +393,7 @@ impl App for EguiApp {
             }
             // Panic key: P
             if key_pressed(egui::Key::P) {
-                self.audio_tx
-                    .send(AppMessage::AllNotesOff)
-                    .unwrap_or_else(|e| {
-                        log::error!("ERROR sending AllNotesOff: {}", e);
-                    });
-            }
-
-            // Arrow key navigation
-            if !organ.stops.is_empty() {
-                let num_stops = organ.stops.len();
-                // Default to 0 if nothing is selected, to allow keys to "start" selection
-                let mut current_idx = self.selected_stop_index.unwrap_or(0);
-                let mut changed = false;
-
-                let num_cols = 3;
-                let items_per_column = (num_stops + num_cols - 1) / num_cols;
-
-                if key_pressed(egui::Key::ArrowDown) {
-                    current_idx = (current_idx + 1) % num_stops;
-                    changed = true;
-                } else if key_pressed(egui::Key::ArrowUp) {
-                    current_idx = (current_idx + num_stops - 1) % num_stops;
-                    changed = true;
-                } else if key_pressed(egui::Key::ArrowLeft) {
-                    current_idx = current_idx.saturating_sub(items_per_column);
-                    changed = true;
-                } else if key_pressed(egui::Key::ArrowRight) {
-                    // Move to the next column (clamps to last item)
-                    let new_idx = current_idx + items_per_column;
-                    current_idx = new_idx.min(num_stops - 1);
-                    changed = true;
-                }
-
-                if changed {
-                    self.selected_stop_index = Some(current_idx);
-                    self.selection_changed_by_key = true; // Flag for scroll view
-                }
-            }
-
-            // Number key toggling (for selected stop; direct mode only)
-            let organ_mode_now = self.app_state.lock().unwrap().organ_mode;
-            if let (false, Some(stop_idx)) = (organ_mode_now, self.selected_stop_index) {
-                let mut channel_to_toggle: Option<u8> = None;
-
-                if key_pressed(egui::Key::Num1) {
-                    channel_to_toggle = Some(0);
-                }
-                if key_pressed(egui::Key::Num2) {
-                    channel_to_toggle = Some(1);
-                }
-                if key_pressed(egui::Key::Num3) {
-                    channel_to_toggle = Some(2);
-                }
-                if key_pressed(egui::Key::Num4) {
-                    channel_to_toggle = Some(3);
-                }
-                if key_pressed(egui::Key::Num5) {
-                    channel_to_toggle = Some(4);
-                }
-                if key_pressed(egui::Key::Num6) {
-                    channel_to_toggle = Some(5);
-                }
-                if key_pressed(egui::Key::Num7) {
-                    channel_to_toggle = Some(6);
-                }
-                if key_pressed(egui::Key::Num8) {
-                    channel_to_toggle = Some(7);
-                }
-                if key_pressed(egui::Key::Num9) {
-                    channel_to_toggle = Some(8);
-                }
-                if key_pressed(egui::Key::Num0) {
-                    channel_to_toggle = Some(9);
-                }
-                if let Some(channel) = channel_to_toggle {
-                    // Replicate the toggle logic from the button click
-                    let mut app_state = self.app_state.lock().unwrap();
-                    if let Err(e) = app_state.toggle_stop_channel(stop_idx, channel, &self.audio_tx)
-                    {
-                        app_state.add_midi_log(format!("ERROR: {}", e));
-                    }
-                }
+                self.app_state.lock().unwrap().panic(&self.audio_tx);
             }
         }
 
@@ -498,7 +405,6 @@ impl App for EguiApp {
             &midi_log,
             &active_notes_display,
             organ.clone(),
-            stop_channels.clone(),
             &presets,
         );
 
@@ -560,10 +466,10 @@ impl App for EguiApp {
 // --- UI Drawing Implementations ---
 
 impl EguiApp {
-    /// The presentation of organ mode that applies right now.
+    /// The presentation of the console that applies right now.
     fn console_presentation(&self, organ: &Organ) -> ConsolePresentation {
         let state = self.app_state.lock().unwrap();
-        let available = state.organ_mode && organ.has_console() && organ.console_graphics.is_some();
+        let available = organ.has_console() && organ.console_graphics.is_some();
         match (available && state.console_graphical, state.console_window) {
             (false, _) => ConsolePresentation::Controls,
             (true, false) => ConsolePresentation::Graphical,
@@ -666,7 +572,6 @@ impl EguiApp {
         midi_log: &VecDeque<std::string::String>,
         active_notes: &HashMap<u8, Vec<u8>>,
         organ: Arc<Organ>,
-        stop_channels: HashMap<usize, BTreeSet<u8>>,
         presets: &[Option<String>; FUNCTION_KEY_COUNT],
     ) {
         let ctx = &root_ui.ctx().clone();
@@ -697,47 +602,20 @@ impl EguiApp {
             .frame(panel_frame)
             .show(root_ui, |ui| {
                 // One short lock for everything the console view needs.
-                let (organ_mode, console_view, keyboard_manual) = {
+                let (console_view, keyboard_manual) = {
                     let state = self.app_state.lock().unwrap();
-                    let has_console = organ.has_console();
-                    let lists = has_console
-                        && state.organ_mode
-                        && presentation != ConsolePresentation::Graphical;
+                    let has_lists = presentation != ConsolePresentation::Graphical;
                     (
-                        state.organ_mode,
-                        lists.then(|| state.console_view()),
+                        has_lists.then(|| state.console_view()),
                         state.keyboard_manual,
                     )
                 };
 
                 ui.horizontal_wrapped(|ui| {
                     ui.heading(egui::RichText::new(organ.name.clone()).heading().strong());
-                    ui.add_space(16.0);
-                    // Mode switch: direct (stops mapped to MIDI channels) or
-                    // organ (played through the organ's own console).
-                    let mut wanted = organ_mode;
+                    // How the console is shown, if the organ draws it.
                     use crate::gui_theme::{Tone, pill};
-                    ui.add_enabled_ui(organ.has_console(), |ui| {
-                        if pill(ui, &t!("console.mode_organ"), organ_mode, Tone::Sounding)
-                            .on_hover_text(t!("console.mode_hint"))
-                            .on_disabled_hover_text(t!("console.unavailable"))
-                            .clicked()
-                        {
-                            wanted = true;
-                        }
-                    });
-                    if pill(ui, &t!("console.mode_direct"), !organ_mode, Tone::Sounding).clicked() {
-                        wanted = false;
-                    }
-                    if wanted != organ_mode {
-                        self.app_state
-                            .lock()
-                            .unwrap()
-                            .set_organ_mode(wanted, &self.audio_tx);
-                    }
-
-                    // How organ mode is shown, if the organ draws its console.
-                    if organ_mode && organ.has_console() && organ.console_graphics.is_some() {
+                    if organ.has_console() && organ.console_graphics.is_some() {
                         ui.add_space(16.0);
                         ui.label(t!("console.view_label"));
                         let choices = [
@@ -763,6 +641,13 @@ impl EguiApp {
                                 self.set_console_presentation(choice);
                             }
                         }
+                    }
+                    ui.add_space(16.0);
+                    if pill(ui, &t!("gui.btn_panic"), false, Tone::Alert)
+                        .on_hover_text(t!("gui.panic_tooltip"))
+                        .clicked()
+                    {
+                        self.app_state.lock().unwrap().panic(&self.audio_tx);
                     }
                 });
                 ui.separator();
@@ -795,18 +680,7 @@ impl EguiApp {
                         self.gui_is_running.store(false, Ordering::SeqCst);
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                    return;
                 }
-
-                self.draw_stop_controls(ui, organ.clone());
-
-                ui.separator();
-
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show_viewport(ui, |ui, viewport| {
-                        self.draw_stop_list_columns(ui, &organ, &stop_channels, viewport);
-                    });
             });
         self.stats.section(3, t);
 
@@ -1448,251 +1322,6 @@ impl EguiApp {
                     }
                 );
             });
-    }
-
-    #[cfg_attr(feature = "hotpath", hotpath::measure)]
-    fn draw_stop_controls(&mut self, ui: &mut egui::Ui, organ: Arc<Organ>) {
-        ui.horizontal(|ui| {
-            ui.label(t!("gui.selected_stop_label"));
-            if let Some(idx) = self.selected_stop_index {
-                let stop = &organ.stops[idx];
-                ui.label(egui::RichText::new(&stop.name).strong());
-
-                if ui.button(t!("gui.btn_all_channels")).clicked() {
-                    let mut app_state = self.app_state.lock().unwrap();
-                    if let Err(e) = app_state.select_all_channels_for_stop(idx, &self.audio_tx) {
-                        app_state.add_midi_log(format!("ERROR: {}", e));
-                    }
-                }
-                if ui.button(t!("gui.btn_no_channels")).clicked() {
-                    let mut app_state = self.app_state.lock().unwrap();
-                    if let Err(e) = app_state.select_none_channels_for_stop(idx, &self.audio_tx) {
-                        app_state.add_midi_log(format!("ERROR: {}", e));
-                    }
-                }
-            } else {
-                ui.label(egui::RichText::new(t!("gui.no_selection")).italics());
-            }
-
-            ui.separator();
-
-            if ui
-                .button(t!("gui.btn_panic"))
-                .on_hover_text(t!("gui.panic_tooltip"))
-                .clicked()
-            {
-                let mut app_state = self.app_state.lock().unwrap();
-                if let Err(e) = self.audio_tx.send(AppMessage::AllNotesOff) {
-                    app_state.add_midi_log(format!("ERROR: {}", e));
-                }
-            }
-        });
-    }
-
-    /// Draws the stop grid: three columns of stops, each with a strip of
-    /// 16 channel toggles.
-    ///
-    /// The grid is painted directly instead of being built from widgets, and
-    /// only the rows inside `viewport` (the visible part of the scroll area,
-    /// in content coordinates) are touched. A stop cell costs two interaction
-    /// rects and a handful of shapes, independent of how many stops the organ
-    /// has.
-    #[cfg_attr(feature = "hotpath", hotpath::measure)]
-    fn draw_stop_list_columns(
-        &mut self,
-        ui: &mut egui::Ui,
-        organ: &Organ,
-        stop_channels: &HashMap<usize, BTreeSet<u8>>,
-        viewport: egui::Rect,
-    ) {
-        const NUM_COLS: usize = 3;
-        const CHANNELS: usize = 16;
-        const NAME_HEIGHT: f32 = 26.0;
-        const NAME_GAP: f32 = 2.0;
-        const BTN_HEIGHT: f32 = 20.0;
-        const BTN_MIN_WIDTH: f32 = 20.0;
-        const ROW_GAP: f32 = 4.0;
-        const PAD: f32 = 6.0;
-        const CELL_GAP: f32 = 8.0;
-        const CHANNEL_LABELS: [&str; CHANNELS] = [
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
-        ];
-
-        let stops = &organ.stops;
-        let stops_count = stops.len();
-        if stops_count == 0 {
-            ui.label(t!("gui.no_stops_loaded"));
-            return;
-        }
-
-        // Copper marks a stop that sounds on at least one channel.
-        let palette = crate::gui_theme::current(ui);
-        let active_text_color = palette.accent_text;
-        let name_font = egui::FontId::new(
-            18.0,
-            egui::TextStyle::Heading.resolve(ui.style()).family.clone(),
-        );
-        let channel_font = egui::TextStyle::Button.resolve(ui.style());
-
-        // --- Geometry (identical for every cell) ---
-        let spacing = ui.spacing().item_spacing.x;
-        let full_width = ui.available_width();
-        let col_width = ((full_width - spacing * (NUM_COLS as f32 - 1.0)) / NUM_COLS as f32).max(1.0);
-        let inner_width = col_width - 2.0 * PAD;
-        // 16 buttons in one row if they fit comfortably, otherwise two rows of 8.
-        let is_wide = inner_width > CHANNELS as f32 * BTN_MIN_WIDTH + 18.0 * spacing + 10.0;
-        let per_row = if is_wide { CHANNELS } else { CHANNELS / 2 };
-        let btn_rows = CHANNELS / per_row;
-        let btn_width = ((inner_width - (per_row as f32 - 1.0) * spacing) / per_row as f32).max(1.0);
-        let strip_height =
-            btn_rows as f32 * BTN_HEIGHT + (btn_rows as f32 - 1.0) * ROW_GAP + 2.0 * PAD;
-        let cell_height = NAME_HEIGHT + NAME_GAP + strip_height + CELL_GAP;
-
-        let items_per_column = stops_count.div_ceil(NUM_COLS);
-        let total_height = items_per_column as f32 * cell_height;
-        let (grid_rect, _) = ui.allocate_exact_size(
-            egui::vec2(full_width, total_height),
-            egui::Sense::hover(),
-        );
-        let origin = grid_rect.min;
-        let cell_min = |index: usize| {
-            let col = index / items_per_column;
-            let row = index % items_per_column;
-            origin
-                + egui::vec2(
-                    col as f32 * (col_width + spacing),
-                    row as f32 * cell_height,
-                )
-        };
-
-        // Keyboard navigation may have moved the selection off screen.
-        if self.selection_changed_by_key {
-            if let Some(selected) = self.selected_stop_index.filter(|&i| i < stops_count) {
-                let rect = egui::Rect::from_min_size(
-                    cell_min(selected),
-                    egui::vec2(col_width, cell_height),
-                );
-                ui.scroll_to_rect(rect, Some(egui::Align::Center));
-            }
-        }
-
-        let first_row = (viewport.min.y / cell_height).floor().max(0.0) as usize;
-        let last_row = ((viewport.max.y / cell_height).ceil().max(0.0) as usize).min(items_per_column);
-        let painter = ui.painter().clone();
-        let grid_id = ui.scope_id().with("stop_grid");
-        let no_channels = BTreeSet::new();
-
-        for col in 0..NUM_COLS {
-            for row in first_row..last_row {
-                let i = col * items_per_column + row;
-                if i >= stops_count {
-                    break;
-                }
-                let stop = &stops[i];
-                let active_channels = stop_channels.get(&i).unwrap_or(&no_channels);
-                let is_selected = self.selected_stop_index == Some(i);
-                let is_active = !active_channels.is_empty();
-                let min = cell_min(i);
-
-                // --- Stop name (click selects the stop and opens MIDI learn) ---
-                let name_color = if is_selected {
-                    palette.on_accent
-                } else if is_active {
-                    active_text_color
-                } else {
-                    palette.text_strong
-                };
-                let galley = painter.layout_no_wrap(stop.name.clone(), name_font.clone(), name_color);
-                let name_rect = egui::Rect::from_min_size(
-                    min,
-                    egui::vec2((galley.size().x + 2.0 * PAD).min(col_width), NAME_HEIGHT),
-                );
-                let name_response =
-                    ui.interact(name_rect, grid_id.with(("name", i)), egui::Sense::click());
-                if is_selected {
-                    painter.rect_filled(name_rect, crate::gui_theme::TAB_SHAPE, palette.accent);
-                } else if name_response.hovered() {
-                    painter.rect_filled(name_rect, crate::gui_theme::TAB_SHAPE, palette.surface_hover);
-                }
-                painter.galley(
-                    egui::pos2(
-                        name_rect.min.x + PAD,
-                        name_rect.center().y - galley.size().y / 2.0,
-                    ),
-                    galley,
-                    name_color,
-                );
-                if name_response.clicked() {
-                    self.selected_stop_index = Some(i);
-                    self.midi_learn_state.is_open = true;
-                    self.midi_learn_state.target = LearnTarget::Stop(i);
-                    self.midi_learn_state.target_name = stop.name.clone();
-                    self.midi_learn_state.learning_slot = None;
-                }
-
-                // --- Channel strip ---
-                let strip_rect = egui::Rect::from_min_size(
-                    min + egui::vec2(0.0, NAME_HEIGHT + NAME_GAP),
-                    egui::vec2(col_width, strip_height),
-                );
-                painter.rect_filled(
-                    strip_rect,
-                    crate::gui_theme::RADIUS_LARGE,
-                    crate::gui_theme::blend(palette.background, palette.surface, 0.35),
-                );
-                let strip_response =
-                    ui.interact(strip_rect, grid_id.with(("strip", i)), egui::Sense::click());
-                let hover_pos = strip_response.hover_pos();
-                let click_pos = strip_response
-                    .clicked()
-                    .then(|| strip_response.interact_pointer_pos())
-                    .flatten();
-
-                for chan in 0..CHANNELS {
-                    let btn_rect = egui::Rect::from_min_size(
-                        strip_rect.min
-                            + egui::vec2(
-                                PAD + (chan % per_row) as f32 * (btn_width + spacing),
-                                PAD + (chan / per_row) as f32 * (BTN_HEIGHT + ROW_GAP),
-                            ),
-                        egui::vec2(btn_width, BTN_HEIGHT),
-                    );
-                    let is_on = active_channels.contains(&(chan as u8));
-                    let hovered = hover_pos.is_some_and(|p| btn_rect.contains(p));
-                    let (fill, text_color) = if is_on {
-                        (
-                            if hovered { palette.accent_hover } else { palette.accent },
-                            palette.on_accent,
-                        )
-                    } else if hovered {
-                        (palette.surface_hover, palette.text_strong)
-                    } else {
-                        (palette.surface, palette.text_muted)
-                    };
-                    // Pills: fully rounded ends.
-                    painter.rect_filled(btn_rect, BTN_HEIGHT / 2.0, fill);
-                    painter.text(
-                        btn_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        CHANNEL_LABELS[chan],
-                        channel_font.clone(),
-                        text_color,
-                    );
-
-                    if click_pos.is_some_and(|p| btn_rect.contains(p)) {
-                        let mut app_state = self.app_state.lock().unwrap();
-                        if let Err(e) =
-                            app_state.toggle_stop_channel(i, chan as u8, &self.audio_tx)
-                        {
-                            app_state.add_midi_log(format!("ERROR: {}", e));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Reset the key-scroll flag after drawing
-        self.selection_changed_by_key = false;
     }
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]

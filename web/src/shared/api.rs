@@ -43,14 +43,6 @@ pub struct OrganInfo {
     pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Stop {
-    pub index: usize,
-    pub name: String,
-    pub active_channels: Vec<u8>,
-    pub division: String,
-}
-
 /// A button for the numbered combinations.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -87,10 +79,6 @@ pub enum Control {
     Console {
         target: String,
         id: String,
-    },
-    StopChannel {
-        index: usize,
-        channel: u8,
     },
     Tremulant {
         id: String,
@@ -207,7 +195,6 @@ pub struct Learning {
 pub struct Console {
     /// False when the organ definition doesn't describe a console.
     pub available: bool,
-    pub organ_mode: bool,
     pub manuals: Vec<Manual>,
     pub generals: Vec<Item>,
     pub enclosures: Vec<Enclosure>,
@@ -401,7 +388,6 @@ pub struct MidiFile {
     /// In seconds, like `duration`
     pub position: u32,
     pub duration: u32,
-    /// Empty in direct mode
     pub channels: Vec<MidiFileChannel>,
 }
 

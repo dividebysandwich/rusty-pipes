@@ -1,4 +1,4 @@
-//! Organ mode: the console as the organ definition draws it.
+//! The console as the organ definition draws it.
 
 use crate::atoms::tile::{Look, Tile};
 use crate::shared::api;

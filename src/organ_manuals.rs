@@ -85,12 +85,6 @@ pub fn add_missing_manuals(organ: &mut Organ) {
     organ.divisions = divisions;
 }
 
-/// Whether the manuals were added here and aren't those of the definition.
-pub fn were_missing(organ: &Organ) -> bool {
-    let mut manuals = organ.manuals.iter();
-    manuals.any(|manual| manual.id.starts_with(ID_PREFIX))
-}
-
 /// The keys (MIDI notes) that play a pipe of one of the stops.
 fn list_keys(organ: &Organ, stops: &[&Stop]) -> BTreeSet<u8> {
     let mut keys = BTreeSet::new();
@@ -130,10 +124,8 @@ mod tests {
     fn stops_share_a_manual_if_they_name_no_division() {
         let dir = TempDir::new("manuals");
         let mut organ = build_fixture_organ(dir.path(), FixtureMode::Streaming);
-        assert!(!organ.has_console() && !were_missing(&organ));
+        assert!(!organ.has_console());
         add_missing_manuals(&mut organ);
-        assert!(were_missing(&organ));
-
         assert!(organ.has_console());
         assert_eq!(organ.manuals.len(), 1);
         assert_eq!(organ.divisions[0].stop_indices, [0, 1]);

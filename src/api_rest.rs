@@ -8,19 +8,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::broadcast;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::app::{AppMessage, LoadingState, MainLoopAction, TuiMessage, WsMessage};
-use crate::app_state::{AppState, WebLearnSession, WebLearnTarget};
+use crate::app_state::AppState;
 use crate::control_learning::LearningState;
 use crate::midi_control::Control;
 use crate::audio::get_supported_sample_rates;
-use crate::combinations::{CombinationButton, CombinationsView, function_key_button};
+use crate::combinations::{CombinationButton, CombinationsView};
 use crate::config::{
-    self, ConfigShared, MidiDeviceConfig, MidiEventSpec, MidiMappingMode, OrganProfile,
+    self, ConfigShared, MidiDeviceConfig, MidiMappingMode, OrganProfile,
     load_organ_library,
 };
 use crate::gui_config::build_runtime_config;
@@ -67,58 +67,6 @@ impl Drop for ApiServerHandle {
 
 // --- Data Models ---
 
-#[derive(Serialize, Clone, ToSchema)]
-pub struct StopStatusResponse {
-    /// The internal index of the stop
-    index: usize,
-    /// The name of the stop (e.g., "Principal 8'")
-    name: String,
-    /// List of active internal virtual channels (0-15) for this stop
-    active_channels: Vec<u8>,
-    /// Division (manual) identifier from the underlying organ definition,
-    /// e.g. "GO" (Great), "SW" (Swell), "P" (Pedal). Empty if unknown.
-    division: String,
-}
-
-#[derive(Serialize, Clone, ToSchema)]
-pub struct PresetSlotResponse {
-    /// 1-based slot number (1..=12)
-    slot: usize,
-    /// Preset name if occupied; None for empty slots
-    name: Option<String>,
-    occupied: bool,
-    /// True if this slot was the most recently recalled preset.
-    is_last_loaded: bool,
-}
-
-#[derive(Deserialize, ToSchema)]
-pub struct MidiLearnStartRequest {
-    /// "stop", "tremulant", "preset", or "combination"
-    target: String,
-    /// Required for "stop"
-    stop_index: Option<usize>,
-    /// Required for "stop": virtual channel 0-15
-    channel: Option<u8>,
-    /// Required for "stop" and "tremulant": true to learn the enable
-    /// trigger, false to learn the disable trigger
-    is_enable: Option<bool>,
-    /// Required for "tremulant"
-    tremulant_id: Option<String>,
-    /// Required for "preset": 1-based slot id
-    preset_slot: Option<usize>,
-    /// Required for "combination": the button for the numbered combinations
-    button: Option<CombinationButton>,
-}
-
-#[derive(Serialize, Clone, ToSchema)]
-pub struct MidiLearnStatusResponse {
-    /// "idle", "waiting", "captured", or "timed_out"
-    state: String,
-    target_name: Option<String>,
-    /// Human-readable description of the captured event, populated once state == "captured"
-    event_description: Option<String>,
-}
-
 #[derive(Deserialize, ToSchema)]
 pub struct ChannelUpdateRequest {
     /// True to enable the stop for this channel, False to disable
@@ -145,11 +93,6 @@ pub struct OrganEntryResponse {
 pub struct LoadOrganRequest {
     /// The path of the organ to load (must match an entry in the library)
     path: String,
-}
-
-#[derive(Deserialize, ToSchema)]
-pub struct PresetSaveRequest {
-    name: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -211,7 +154,7 @@ pub struct MidiFileResponse {
     /// In seconds, like `duration`
     position: u32,
     duration: u32,
-    /// The channels with notes. Empty in direct mode.
+    /// The channels with notes
     channels: Vec<MidiFileChannelResponse>,
 }
 
@@ -365,12 +308,7 @@ macro_rules! require_config {
         get_organ_info,
         get_organ_library,
         load_organ,
-        get_stops,
         panic,
-        update_stop_channel,
-        get_presets,
-        load_preset,
-        save_preset,
         get_combinations,
         press_combination_button,
         rename_combination,
@@ -398,9 +336,6 @@ macro_rules! require_config {
         set_reverb_mix,
         get_tremulants,
         set_tremulant,
-        midi_learn_start,
-        midi_learn_status,
-        midi_learn_cancel,
         get_controls,
         press_control,
         learn_control,
@@ -408,13 +343,8 @@ macro_rules! require_config {
         confirm_control,
         cancel_control,
         clear_control,
-        clear_stop_binding,
-        clear_tremulant_binding,
-        clear_preset_binding,
-        clear_combination_binding,
         get_console,
         console_action,
-        set_console_mode,
         console_key,
         get_console_panels,
         get_console_panel_image,
@@ -422,13 +352,10 @@ macro_rules! require_config {
     ),
     components(
         schemas(
-            StopStatusResponse,
             ChannelUpdateRequest,
             OrganInfoResponse,
             OrganEntryResponse,
             LoadOrganRequest,
-            PresetSaveRequest,
-            PresetSlotResponse,
             CombinationsView,
             CombinationButton,
             CombinationNameRequest,
@@ -445,8 +372,6 @@ macro_rules! require_config {
             AudioSettingsResponse,
             TremulantResponse,
             TremulantSetRequest,
-            MidiLearnStartRequest,
-            MidiLearnStatusResponse
         )
     ),
     tags(
@@ -569,140 +494,10 @@ async fn panic(data: web::Data<ApiData>) -> impl Responder {
     let play = require_play!(data);
     let mut state = play.app_state.lock().unwrap();
 
-    let _ = play.audio_tx.send(AppMessage::AllNotesOff);
+    state.panic(&play.audio_tx);
 
     state.add_midi_log("API: Executed Panic (All Notes Off)".into());
     HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
-}
-
-/// Returns a JSON list of all stops and their currently enabled virtual channels.
-#[utoipa::path(
-    get, path = "/stops", tag = "Stops",
-    responses((status = 200, body = Vec<StopStatusResponse>))
-)]
-async fn get_stops(data: web::Data<ApiData>) -> impl Responder {
-    let play = require_play!(data);
-    let state = play.app_state.lock().unwrap();
-    let mut response_list = Vec::with_capacity(state.organ.stops.len());
-
-    for (i, stop) in state.organ.stops.iter().enumerate() {
-        let mut active_channels = state
-            .stop_channels
-            .get(&i)
-            .map(|set| set.iter().cloned().collect::<Vec<u8>>())
-            .unwrap_or_default();
-        active_channels.sort();
-
-        // Prefer the division recorded on the stop itself (populated by the
-        // organ loaders). Fall back to the first rank's division when the
-        // stop doesn't carry one, which keeps older code paths working.
-        let division = if !stop.division_id.is_empty() {
-            stop.division_id.clone()
-        } else {
-            stop.rank_ids
-                .first()
-                .and_then(|rid| state.organ.ranks.get(rid))
-                .map(|r| r.division_id.clone())
-                .unwrap_or_default()
-        };
-
-        response_list.push(StopStatusResponse {
-            index: i,
-            name: stop.name.clone(),
-            active_channels,
-            division,
-        });
-    }
-    HttpResponse::Ok().json(response_list)
-}
-
-/// Enables or disables a specific stop for a specific virtual MIDI channel.
-#[utoipa::path(
-    post, path = "/stops/{stop_id}/channels/{channel_id}", tag = "Stops",
-    request_body = ChannelUpdateRequest,
-    params(
-        ("stop_id" = usize, Path, description = "Index of the stop"),
-        ("channel_id" = u8, Path, description = "Virtual MIDI Channel (0-15)")
-    ),
-    responses((status = 200), (status = 404), (status = 400))
-)]
-async fn update_stop_channel(
-    path: web::Path<(usize, u8)>,
-    body: web::Json<ChannelUpdateRequest>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let (stop_index, channel_id) = path.into_inner();
-    if channel_id > 15 {
-        return HttpResponse::BadRequest().body("Channel ID > 15");
-    }
-
-    let mut state = play.app_state.lock().unwrap();
-    if stop_index >= state.organ.stops.len() {
-        return HttpResponse::NotFound().finish();
-    }
-
-    match state.set_stop_channel_state(stop_index, channel_id, body.active, &play.audio_tx) {
-        Ok(_) => {
-            let action = if body.active { "Enabled" } else { "Disabled" };
-            state.add_midi_log(format!(
-                "API: {} Stop {} for Ch {}",
-                action,
-                stop_index,
-                channel_id + 1
-            ));
-            HttpResponse::Ok().json(serde_json::json!({ "status": "success" }))
-        }
-        Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
-    }
-}
-
-/// Recalls a stop mapping preset (1-12).
-#[utoipa::path(
-    post, path = "/presets/{slot_id}/load", tag = "Presets",
-    params(
-        ("slot_id" = usize, Path, description = "Preset Slot ID (1-12)")
-    ),
-    responses((status = 200), (status = 404))
-)]
-async fn load_preset(path: web::Path<usize>, data: web::Data<ApiData>) -> impl Responder {
-    let play = require_play!(data);
-    let slot_id = path.into_inner();
-    if !(1..=12).contains(&slot_id) {
-        return HttpResponse::BadRequest().body("Invalid slot");
-    }
-
-    let mut state = play.app_state.lock().unwrap();
-    match state.call_combination(slot_id as u16, &play.audio_tx) {
-        Ok(true) => HttpResponse::Ok().json(serde_json::json!({ "status": "success" })),
-        Ok(false) => HttpResponse::NotFound().body("Preset slot is empty"),
-        Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
-    }
-}
-
-/// Saves the current mapping to a preset (1-12).
-#[utoipa::path(
-    post, path = "/presets/{slot_id}/save", tag = "Presets",
-    request_body = PresetSaveRequest,
-    params(
-        ("slot_id" = usize, Path, description = "Preset Slot ID (1-12)")
-    ),
-    responses((status = 200))
-)]
-async fn save_preset(
-    path: web::Path<usize>,
-    body: web::Json<PresetSaveRequest>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let slot_id = path.into_inner();
-    if !(1..=12).contains(&slot_id) {
-        return HttpResponse::BadRequest().body("Invalid slot");
-    }
-
-    let mut state = play.app_state.lock().unwrap();
-    state.save_combination(slot_id as u16, Some(body.name.clone()));
-    HttpResponse::Ok().json(serde_json::json!({ "status": "success" }))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -1222,13 +1017,7 @@ async fn set_reverb_mix(
     HttpResponse::Ok().json(serde_json::json!({"status": "success", "mix": mix}))
 }
 
-// --- Organ mode (console) ---
-
-#[derive(Deserialize, ToSchema)]
-struct ConsoleModeRequest {
-    /// True for organ mode, false for direct mode.
-    organ_mode: bool,
-}
+// --- Console ---
 
 /// Get the console: manuals with their stops, couplers, tremulants and
 /// divisional combinations, plus generals, enclosures and perspectives.
@@ -1369,21 +1158,6 @@ async fn get_console_panel_image(path: web::Path<usize>, data: web::Data<ApiData
     }
 }
 
-/// Switch between organ mode and direct mode.
-#[utoipa::path(
-    post, path = "/console/mode", tag = "Console",
-    responses((status = 200, description = "The console state after the switch"))
-)]
-async fn set_console_mode(
-    body: web::Json<ConsoleModeRequest>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let mut state = play.app_state.lock().unwrap();
-    state.set_organ_mode(body.organ_mode, &play.audio_tx);
-    HttpResponse::Ok().json(state.console_view())
-}
-
 /// Reload the organ, which applies a changed perspective selection.
 #[utoipa::path(
     post, path = "/console/reload", tag = "Console",
@@ -1453,355 +1227,6 @@ async fn set_tremulant(
     state.add_midi_log(format!("API: {} Tremulant '{}'", action, trem_id));
 
     HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
-}
-
-/// Lists the combinations 1 to 12, which are on the function keys, with their names (if any).
-#[utoipa::path(
-    get, path = "/presets", tag = "Presets",
-    responses((status = 200, body = Vec<PresetSlotResponse>))
-)]
-async fn get_presets(data: web::Data<ApiData>) -> impl Responder {
-    let play = require_play!(data);
-    let state = play.app_state.lock().unwrap();
-    let current = state.current_combination.map(usize::from);
-    let names = state.list_function_keys().into_iter();
-    let list: Vec<_> = (1..)
-        .zip(names)
-        .map(|(slot, name)| PresetSlotResponse {
-            slot,
-            occupied: name.is_some(),
-            name,
-            is_last_loaded: current == Some(slot),
-        })
-        .collect();
-    HttpResponse::Ok().json(list)
-}
-
-fn describe_event(event: &MidiEventSpec) -> String {
-    match event {
-        MidiEventSpec::Note {
-            channel,
-            note,
-            is_note_off,
-        } => format!(
-            "Ch{} Note {} ({})",
-            channel + 1,
-            note,
-            if *is_note_off { "Off" } else { "On" }
-        ),
-        MidiEventSpec::Controller { .. } | MidiEventSpec::Program { .. } => event.to_string(),
-        MidiEventSpec::SysEx(bytes) => {
-            let hex: Vec<String> = bytes.iter().map(|b| format!("{:02X}", b)).collect();
-            format!("SysEx: {}", hex.join(" "))
-        }
-    }
-}
-
-const WEB_LEARN_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Begins a web-driven MIDI learn session. Only one session can be active
-/// at a time; starting a new one cancels the previous.
-#[utoipa::path(
-    post, path = "/midi-learn/start", tag = "MIDI Learn",
-    request_body = MidiLearnStartRequest,
-    responses((status = 200, body = MidiLearnStatusResponse), (status = 400), (status = 404))
-)]
-async fn midi_learn_start(
-    body: web::Json<MidiLearnStartRequest>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let mut state = play.app_state.lock().unwrap();
-
-    let (target, target_name) = match body.target.as_str() {
-        "stop" => {
-            let stop_index = match body.stop_index {
-                Some(i) => i,
-                None => return HttpResponse::BadRequest().body("stop_index is required"),
-            };
-            let channel = match body.channel {
-                Some(c) if c <= 15 => c,
-                _ => return HttpResponse::BadRequest().body("channel (0-15) is required"),
-            };
-            let is_enable = body.is_enable.unwrap_or(true);
-            let stop_name = match state.organ.stops.get(stop_index) {
-                Some(s) => s.name.clone(),
-                None => return HttpResponse::NotFound().body("Stop not found"),
-            };
-            let label = format!(
-                "Stop '{}' Ch{} ({})",
-                stop_name,
-                channel + 1,
-                if is_enable { "Enable" } else { "Disable" }
-            );
-            (
-                WebLearnTarget::Stop {
-                    stop_index,
-                    channel,
-                    is_enable,
-                },
-                label,
-            )
-        }
-        "tremulant" => {
-            let id = match body.tremulant_id.clone() {
-                Some(s) => s,
-                None => return HttpResponse::BadRequest().body("tremulant_id is required"),
-            };
-            if !state.organ.tremulants.contains_key(&id) {
-                return HttpResponse::NotFound().body("Tremulant not found");
-            }
-            let is_enable = body.is_enable.unwrap_or(true);
-            let label = format!(
-                "Tremulant '{}' ({})",
-                id,
-                if is_enable { "Enable" } else { "Disable" }
-            );
-            (
-                WebLearnTarget::Tremulant { id, is_enable },
-                label,
-            )
-        }
-        "preset" => {
-            let slot = match body.preset_slot {
-                Some(s) if (1..=12).contains(&s) => s,
-                _ => return HttpResponse::BadRequest().body("preset_slot must be 1..=12"),
-            };
-            (
-                WebLearnTarget::Combination(function_key_button(slot - 1)),
-                format!("Preset F{}", slot),
-            )
-        }
-        "combination" => {
-            let Some(button) = body.button else {
-                return HttpResponse::BadRequest().body("button is required");
-            };
-            (WebLearnTarget::Combination(button), button.to_string())
-        }
-        other => {
-            return HttpResponse::BadRequest()
-                .body(format!("Unknown target type: {}", other));
-        }
-    };
-
-    state.cancel_control_learning();
-    state.web_learn_session = Some(WebLearnSession {
-        target,
-        target_name: target_name.clone(),
-        started_at: Instant::now(),
-    });
-    drop(state);
-
-    broadcast(
-        &data,
-        WsMessage::MidiLearn {
-            state: "waiting".into(),
-            target_name: Some(target_name.clone()),
-            event_description: None,
-        },
-    );
-
-    HttpResponse::Ok().json(MidiLearnStatusResponse {
-        state: "waiting".into(),
-        target_name: Some(target_name),
-        event_description: None,
-    })
-}
-
-/// Returns the status of the current web MIDI-learn session. If a MIDI event
-/// has been received since the session started, the binding is persisted and
-/// the session transitions to "captured" before being cleared.
-#[utoipa::path(
-    get, path = "/midi-learn", tag = "MIDI Learn",
-    responses((status = 200, body = MidiLearnStatusResponse))
-)]
-/// Inspects the active learn session and resolves it if a MIDI event has
-/// arrived since the session started, or if the timeout has elapsed. Returns
-/// a status response when the session transitioned (captured / timed_out);
-/// returns None when nothing changed.
-fn tick_learn_session(state: &mut AppState) -> Option<MidiLearnStatusResponse> {
-    let session = state.web_learn_session.as_ref()?.clone();
-
-    if session.started_at.elapsed() > WEB_LEARN_TIMEOUT {
-        state.web_learn_session = None;
-        return Some(MidiLearnStatusResponse {
-            state: "timed_out".into(),
-            target_name: Some(session.target_name),
-            event_description: None,
-        });
-    }
-
-    let event = state
-        .last_midi_event_received
-        .as_ref()
-        .filter(|(_, t)| *t > session.started_at)
-        .map(|(e, _)| e.clone())?;
-
-    let description = describe_event(&event);
-    match &session.target {
-        WebLearnTarget::Stop {
-            stop_index,
-            channel,
-            is_enable,
-        } => {
-            state
-                .midi_control_map
-                .learn_stop(*stop_index, *channel, event, *is_enable);
-        }
-        WebLearnTarget::Tremulant { id, is_enable } => {
-            state
-                .midi_control_map
-                .learn_tremulant(id.clone(), event, *is_enable);
-        }
-        WebLearnTarget::Combination(button) => {
-            state.midi_control_map.learn_button(*button, event);
-            state.ws_broadcast(WsMessage::PresetsChanged);
-        }
-    }
-    state.controls_changed();
-    state.add_midi_log(format!(
-        "Web MIDI Learn: {} -> {}",
-        session.target_name, description
-    ));
-    state.web_learn_session = None;
-
-    Some(MidiLearnStatusResponse {
-        state: "captured".into(),
-        target_name: Some(session.target_name),
-        event_description: Some(description),
-    })
-}
-
-/// Returns the status of the current web MIDI-learn session. The web client
-/// normally receives this via the WebSocket; this endpoint is also useful as
-/// a fallback or for non-WS clients.
-#[utoipa::path(
-    get, path = "/midi-learn", tag = "MIDI Learn",
-    responses((status = 200, body = MidiLearnStatusResponse))
-)]
-async fn midi_learn_status(data: web::Data<ApiData>) -> impl Responder {
-    let play = require_play!(data);
-    let resp = {
-        let mut state = play.app_state.lock().unwrap();
-        if let Some(transitioned) = tick_learn_session(&mut state) {
-            transitioned
-        } else if let Some(s) = &state.web_learn_session {
-            MidiLearnStatusResponse {
-                state: "waiting".into(),
-                target_name: Some(s.target_name.clone()),
-                event_description: None,
-            }
-        } else {
-            MidiLearnStatusResponse {
-                state: "idle".into(),
-                target_name: None,
-                event_description: None,
-            }
-        }
-    };
-
-    if resp.state == "captured" || resp.state == "timed_out" {
-        broadcast(
-            &data,
-            WsMessage::MidiLearn {
-                state: resp.state.clone(),
-                target_name: resp.target_name.clone(),
-                event_description: resp.event_description.clone(),
-            },
-        );
-    }
-
-    HttpResponse::Ok().json(resp)
-}
-
-/// Clears the learned MIDI binding for a stop+channel pair. Removes both
-/// enable and disable triggers if present. Idempotent.
-#[utoipa::path(
-    delete, path = "/midi-bindings/stop/{stop_index}/{channel}", tag = "MIDI Learn",
-    params(
-        ("stop_index" = usize, Path, description = "Index of the stop"),
-        ("channel" = u8, Path, description = "Virtual MIDI Channel (0-15)")
-    ),
-    responses((status = 200))
-)]
-async fn clear_stop_binding(
-    path: web::Path<(usize, u8)>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let (stop_index, channel) = path.into_inner();
-    if channel > 15 {
-        return HttpResponse::BadRequest().body("Channel ID > 15");
-    }
-    let mut state = play.app_state.lock().unwrap();
-    state.midi_control_map.clear_stop(stop_index, channel);
-    state.controls_changed();
-    state.add_midi_log(format!(
-        "Cleared MIDI binding for stop {} ch {}",
-        stop_index,
-        channel + 1
-    ));
-    HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
-}
-
-/// Clears the learned MIDI binding for a tremulant.
-#[utoipa::path(
-    delete, path = "/midi-bindings/tremulant/{trem_id}", tag = "MIDI Learn",
-    params(("trem_id" = String, Path, description = "Tremulant ID")),
-    responses((status = 200))
-)]
-async fn clear_tremulant_binding(
-    path: web::Path<String>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let trem_id = path.into_inner();
-    let mut state = play.app_state.lock().unwrap();
-    state.midi_control_map.clear_tremulant(&trem_id);
-    state.controls_changed();
-    state.add_midi_log(format!("Cleared MIDI binding for tremulant '{}'", trem_id));
-    HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
-}
-
-/// Clears the learned MIDI binding of a button for the numbered combinations.
-#[utoipa::path(
-    post, path = "/midi-bindings/combination/clear", tag = "MIDI Learn",
-    request_body = CombinationButton,
-    responses((status = 200))
-)]
-async fn clear_combination_binding(
-    body: web::Json<CombinationButton>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let mut state = play.app_state.lock().unwrap();
-    state.midi_control_map.clear_button(&body);
-    state.controls_changed();
-    state.ws_broadcast(WsMessage::PresetsChanged);
-    HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
-}
-
-/// Clears the learned MIDI binding for a preset slot (1-based).
-#[utoipa::path(
-    delete, path = "/midi-bindings/preset/{slot}", tag = "MIDI Learn",
-    params(("slot" = usize, Path, description = "Preset slot ID (1-12)")),
-    responses((status = 200), (status = 400))
-)]
-async fn clear_preset_binding(
-    path: web::Path<usize>,
-    data: web::Data<ApiData>,
-) -> impl Responder {
-    let play = require_play!(data);
-    let slot = path.into_inner();
-    if !(1..=12).contains(&slot) {
-        return HttpResponse::BadRequest().body("Invalid slot");
-    }
-    let mut state = play.app_state.lock().unwrap();
-    let button = function_key_button(slot - 1);
-    state.midi_control_map.clear_button(&button);
-    state.controls_changed();
-    state.add_midi_log(format!("Cleared MIDI binding for preset F{}", slot));
-    HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1953,28 +1378,6 @@ async fn clear_control(
     }
     state.controls_changed();
     HttpResponse::Ok().json(serde_json::json!({"status": "cleared"}))
-}
-
-/// Cancels any active web MIDI-learn session.
-#[utoipa::path(
-    post, path = "/midi-learn/cancel", tag = "MIDI Learn",
-    responses((status = 200))
-)]
-async fn midi_learn_cancel(data: web::Data<ApiData>) -> impl Responder {
-    let play = require_play!(data);
-    {
-        let mut state = play.app_state.lock().unwrap();
-        state.web_learn_session = None;
-    }
-    broadcast(
-        &data,
-        WsMessage::MidiLearn {
-            state: "idle".into(),
-            target_name: None,
-            event_description: None,
-        },
-    );
-    HttpResponse::Ok().json(serde_json::json!({"status": "cancelled"}))
 }
 
 // =========================================================================
@@ -2848,15 +2251,13 @@ pub fn start_api_server(
     ws_tx: broadcast::Sender<WsMessage>,
     port: u16,
 ) -> ApiServerHandle {
-    // Background ticker: detects MIDI-learn captures driven by external MIDI
-    // input and broadcasts the transition to web clients. With the unified
+    // Background ticker: ends learning that nobody answered. With the unified
     // long-lived server, the ticker also lives for the program lifetime —
     // when the server isn't in play mode it simply finds no app_state and
     // sleeps.
     let ticker_stop = Arc::new(AtomicBool::new(false));
     {
         let ticker_mode = Arc::clone(&mode);
-        let ticker_ws = ws_tx.clone();
         let ticker_stop = ticker_stop.clone();
         std::thread::spawn(move || {
             while !ticker_stop.load(Ordering::Acquire) {
@@ -2875,22 +2276,7 @@ pub fn start_api_server(
                     }
                 };
                 let Some(app_state) = app_state else { continue };
-                let resp_opt = {
-                    let mut state = app_state.lock().unwrap();
-                    state.expire_control_learning();
-                    if state.web_learn_session.is_some() {
-                        tick_learn_session(&mut state)
-                    } else {
-                        None
-                    }
-                };
-                if let Some(resp) = resp_opt {
-                    let _ = ticker_ws.send(WsMessage::MidiLearn {
-                        state: resp.state,
-                        target_name: resp.target_name,
-                        event_description: resp.event_description,
-                    });
-                }
+                app_state.lock().unwrap().expire_control_learning();
             }
             log::info!("[ApiTicker] Stop signal received. Exiting.");
         });
@@ -2937,15 +2323,7 @@ pub fn start_api_server(
                 .route("/organs/load", web::post().to(load_organ))
                 .route("/panic", web::post().to(panic))
                 // Stops
-                .route("/stops", web::get().to(get_stops))
-                .route(
-                    "/stops/{stop_id}/channels/{channel_id}",
-                    web::post().to(update_stop_channel),
-                )
                 // Presets
-                .route("/presets", web::get().to(get_presets))
-                .route("/presets/{slot_id}/load", web::post().to(load_preset))
-                .route("/presets/{slot_id}/save", web::post().to(save_preset))
                 .route("/combinations", web::get().to(get_combinations))
                 .route(
                     "/combinations/press",
@@ -2983,7 +2361,6 @@ pub fn start_api_server(
                 // Tremulants
                 .route("/console", web::get().to(get_console))
                 .route("/console/action", web::post().to(console_action))
-                .route("/console/mode", web::post().to(set_console_mode))
                 .route("/console/key", web::post().to(console_key))
                 .route("/console/panels", web::get().to(get_console_panels))
                 .route(
@@ -2994,9 +2371,6 @@ pub fn start_api_server(
                 .route("/tremulants", web::get().to(get_tremulants))
                 .route("/tremulants/{trem_id}", web::post().to(set_tremulant))
                 // MIDI Learn (web flow)
-                .route("/midi-learn", web::get().to(midi_learn_status))
-                .route("/midi-learn/start", web::post().to(midi_learn_start))
-                .route("/midi-learn/cancel", web::post().to(midi_learn_cancel))
                 .route("/controls", web::get().to(get_controls))
                 .route("/controls", web::delete().to(clear_control))
                 .route("/controls/press", web::post().to(press_control))
@@ -3004,22 +2378,6 @@ pub fn start_api_server(
                 .route("/controls/learn/key", web::post().to(learn_control_key))
                 .route("/controls/learn/confirm", web::post().to(confirm_control))
                 .route("/controls/learn/cancel", web::post().to(cancel_control))
-                .route(
-                    "/midi-bindings/stop/{stop_index}/{channel}",
-                    web::delete().to(clear_stop_binding),
-                )
-                .route(
-                    "/midi-bindings/tremulant/{trem_id}",
-                    web::delete().to(clear_tremulant_binding),
-                )
-                .route(
-                    "/midi-bindings/preset/{slot}",
-                    web::delete().to(clear_preset_binding),
-                )
-                .route(
-                    "/midi-bindings/combination/clear",
-                    web::post().to(clear_combination_binding),
-                )
                 // Config-mode routes (return 503 outside config mode)
                 .route("/config", web::get().to(get_config_state))
                 .route("/config/audio-device", web::post().to(config_set_audio_device))
