@@ -2,8 +2,8 @@
 //! changes, and the requests that fetch what has changed.
 
 use crate::shared::api;
-use crate::shared::api::{Console, Mode, ModeAnswer, OrganInfo, Translations};
-use crate::shared::store::{Learn, LearnPhase, attempt, store, tf, toast, toast_error};
+use crate::shared::api::{Console, Mode, ModeAnswer, OrganInfo, RecordingKind, Translations};
+use crate::shared::store::{Learn, LearnPhase, attempt, store, t, tf, toast, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -41,6 +41,11 @@ enum ServerMessage {
     RecordingFailed {
         reason: String,
     },
+    RecordingDone {
+        kind: RecordingKind,
+        name: Option<String>,
+    },
+    RecordingsChanged,
     MidiLearn {
         state: String,
         event_description: Option<String>,
@@ -65,11 +70,12 @@ pub enum Resource {
     Panels,
     Audio,
     Reverbs,
+    Recordings,
     Organs,
     Config,
 }
 
-const PLAY_RESOURCES: [Resource; 9] = [
+const PLAY_RESOURCES: [Resource; 10] = [
     Resource::Organ,
     Resource::Stops,
     Resource::Presets,
@@ -78,6 +84,7 @@ const PLAY_RESOURCES: [Resource; 9] = [
     Resource::Panels,
     Resource::Audio,
     Resource::Reverbs,
+    Resource::Recordings,
     Resource::Organs,
 ];
 
@@ -181,6 +188,11 @@ async fn fetch(resource: Resource) {
                 if let Ok(audio) = audio {
                     put(s.audio, Some(audio), asked_in);
                 }
+            }
+        }
+        Resource::Recordings => {
+            if let Ok(recordings) = api::get("/recordings").await {
+                put(s.recordings, Some(recordings), asked_in);
             }
         }
         Resource::Organs => {
@@ -438,7 +450,18 @@ fn handle_message(message: ServerMessage) {
         ServerMessage::ReverbFailed { reason } => {
             toast_error(tf("err_reverb_fmt", &[("err", &reason)]))
         }
+        ServerMessage::RecordingDone { kind, name } => {
+            refresh(Resource::Recordings);
+            toast(t(match (name, kind) {
+                (None, _) => "recording_nothing",
+                (_, RecordingKind::Midi) => "toast_rec_midi_saved",
+                (_, RecordingKind::Audio) => "toast_rec_audio_saved",
+            }));
+        }
+        ServerMessage::RecordingsChanged => refresh(Resource::Recordings),
         ServerMessage::RecordingFailed { reason } => {
+            // What was written until then is kept
+            refresh(Resource::Recordings);
             toast_error(tf("err_recording_fmt", &[("err", &reason)]))
         }
         ServerMessage::MidiLearn {

@@ -575,14 +575,12 @@ pub fn process_message(
             let recorder_opt = shared_midi_recorder.lock().unwrap().take();
             if let Some(recorder) = recorder_opt {
                 let tui_tx_bg = tui_tx.clone();
-                thread::spawn(move || match recorder.save() {
-                    Ok(path) => {
-                        let _ = tui_tx_bg.send(TuiMessage::MidiLog(format!("Saved: {}", path)));
-                    }
-                    Err(e) => {
+                thread::spawn(move || {
+                    let result = recorder.save().map_err(|e| {
                         log::error!("MIDI recording failed: {:#}", e);
-                        let _ = tui_tx_bg.send(TuiMessage::MidiRecordingFailed(e.to_string()));
-                    }
+                        e.to_string()
+                    });
+                    let _ = tui_tx_bg.send(TuiMessage::MidiRecordingDone(result));
                 });
             }
         }

@@ -363,9 +363,17 @@ web:
   rec_midi_stop: "■ Stop MIDI Recording"
   rec_audio_start: "● Start Audio Recording"
   rec_audio_stop: "■ Stop Audio Recording"
-  rec_midi_hint: "Saves a .mid file alongside settings on stop."
+  rec_midi_hint: "Records the keys you play on your MIDI keyboards. You can play them again later with other stops."
   rec_audio_hint_fmt: "Records the sound of the organ in %{format} format."
   rec_format: "File format"
+  recordings_title: "Recordings"
+  recordings_none: "No recordings yet."
+  recording_untitled: "Untitled recording"
+  recording_rename: "Rename"
+  recording_delete: "Delete"
+  recording_delete_confirm_fmt: "Delete the recording \"%{name}\"? This can't be undone."
+  recording_download: "Download"
+  recording_nothing: "Nothing was played, so nothing was saved."
 
   # Organ list
   organs_hint: "Tap an organ to load it. The application will reload, briefly disconnecting the web UI."

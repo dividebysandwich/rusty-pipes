@@ -287,6 +287,28 @@ pub struct AudioSettings {
     pub recording_format: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingKind {
+    Midi,
+    Audio,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Recording {
+    /// File name
+    pub name: String,
+    /// Given by the user
+    pub title: Option<String>,
+    pub kind: RecordingKind,
+    /// In bytes
+    pub size: u64,
+    /// Seconds since 1970
+    pub modified: f64,
+    /// In seconds, if the file can be read
+    pub duration: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Reverb {
     pub index: usize,
@@ -435,6 +457,10 @@ pub async fn delete(path: impl AsRef<str>) -> Result<(), String> {
     request(Method::DELETE, path.as_ref(), None)
         .await
         .map(|_| ())
+}
+
+pub fn recording_url(name: &str) -> String {
+    format!("/recordings/{}", encode(name))
 }
 
 pub fn encode(text: &str) -> String {

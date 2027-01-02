@@ -809,6 +809,7 @@ fn main() -> Result<()> {
         *web_mode.lock().unwrap() = api_rest::Mode::Play(api_rest::PlayContext {
             app_state: app_state.clone(),
             audio_tx: audio_tx.clone(),
+            tui_tx: tui_tx.clone(),
             exit_action: exit_action.clone(),
             reverb_files: reverb_files_for_play,
         });

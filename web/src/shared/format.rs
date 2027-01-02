@@ -1,7 +1,7 @@
 //! How things are worded. Translated texts are passed in, so that nothing
 //! here needs a browser.
 
-use crate::shared::api::{MidiDevice, Stop};
+use crate::shared::api::{MidiDevice, Recording, RecordingKind, Stop};
 
 // Keep in sync with organ_grandorgue.rs::infer_division_from_name and
 // organ_hauptwerk.rs::get_division_prefix.
@@ -77,6 +77,65 @@ pub fn file_size(bytes: u64) -> String {
     }
 }
 
+/// 1:05, or 1:02:05 from an hour on.
+pub fn duration(seconds: u32) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+fn split_extension(name: &str) -> (&str, &str) {
+    name.rsplit_once('.').unwrap_or((name, ""))
+}
+
+/// The organ of a recording, if its file has a name that Rusty Pipes gives.
+fn recorded_organ(name: &str) -> Option<&str> {
+    let stem = split_extension(name).0;
+    let stem = stem.strip_suffix("_virtual").unwrap_or(stem);
+    let time = "_0000-00-00_00-00-00";
+    let (organ, end) = stem.split_at_checked(stem.len().checked_sub(time.len())?)?;
+    let fits = |(c, t): (char, char)| if t == '0' { c.is_ascii_digit() } else { c == t };
+    end.chars().zip(time.chars()).all(fits).then_some(organ)
+}
+
+/// The title that the user gave, or else the name of a file that Rusty Pipes didn't name.
+pub fn recording_title(recording: &Recording, untitled: &str) -> String {
+    let Recording { name, title, .. } = recording;
+    match (title, recorded_organ(name)) {
+        (Some(title), _) => title.clone(),
+        (None, Some(_)) => untitled.to_string(),
+        (None, None) => split_extension(name).0.to_string(),
+    }
+}
+
+/// The name for a downloaded recording: its title, if it has one.
+pub fn download_name(recording: &Recording) -> String {
+    let Recording { name, title, .. } = recording;
+    match title {
+        Some(title) => format!("{title}.{}", split_extension(name).1),
+        None => name.clone(),
+    }
+}
+
+/// Kind, size, length and organ.
+pub fn recording_details(recording: &Recording) -> String {
+    let kind = match recording.kind {
+        RecordingKind::Midi => "MIDI".to_string(),
+        RecordingKind::Audio => split_extension(&recording.name).1.to_uppercase(),
+    };
+    let organ = recorded_organ(&recording.name).map(str::to_string);
+    let parts = [
+        Some(kind),
+        Some(file_size(recording.size)),
+        recording.duration.map(duration),
+        organ,
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
 /// The channels that a device maps to another one, counted from 1, e.g.
 /// "1→4, 3→1". Empty when every channel stays what it is.
 pub fn mapping_changes(device: &MidiDevice) -> String {
@@ -106,6 +165,43 @@ mod tests {
             division: division.to_string(),
             active_channels: Vec::new(),
         }
+    }
+
+    #[test]
+    fn recordings_are_described_by_their_title_and_their_file() {
+        let mut recording = Recording {
+            name: "St. Anna_2027-01-02_11-52-39.flac".to_string(),
+            title: None,
+            kind: RecordingKind::Audio,
+            size: 2048,
+            modified: 0.0,
+            duration: Some(3725),
+        };
+        let title = |recording: &Recording| recording_title(recording, "Untitled");
+        assert_eq!(title(&recording), "Untitled");
+        assert_eq!(download_name(&recording), recording.name);
+        let details = recording_details(&recording);
+        assert_eq!(details, "FLAC · 2.0 KB · 1:02:05 · St. Anna");
+
+        recording.title = Some("Präludium".to_string());
+        assert_eq!(title(&recording), "Präludium");
+        assert_eq!(download_name(&recording), "Präludium.flac");
+
+        recording = Recording {
+            name: "Ä-Orgel_2027-01-02_11-52-39_virtual.mid".to_string(),
+            title: None,
+            kind: RecordingKind::Midi,
+            duration: Some(65),
+            ..recording
+        };
+        assert_eq!(title(&recording), "Untitled");
+        let details = recording_details(&recording);
+        assert_eq!(details, "MIDI · 2.0 KB · 1:05 · Ä-Orgel");
+
+        recording.name = "Übung ä.mid".to_string();
+        recording.duration = None;
+        assert_eq!(title(&recording), "Übung ä");
+        assert_eq!(recording_details(&recording), "MIDI · 2.0 KB");
     }
 
     #[test]

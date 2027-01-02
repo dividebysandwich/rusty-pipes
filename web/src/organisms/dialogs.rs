@@ -2,6 +2,7 @@ use crate::organisms::action_dialog::action_dialog;
 use crate::organisms::confirm_dialog::confirm_dialog;
 use crate::organisms::file_browser::FileBrowser;
 use crate::organisms::mapping_dialog::MappingDialog;
+use crate::organisms::rename_recording_dialog::RenameRecordingDialog;
 use crate::organisms::save_preset_dialog::SavePresetDialog;
 use crate::shared::store::{Dialog, store};
 use leptos::prelude::*;
@@ -23,6 +24,9 @@ pub fn Dialogs() -> impl IntoView {
                 on_confirm,
             } => confirm_dialog(question, confirm, on_confirm).into_any(),
             Dialog::SavePreset(preset) => view! { <SavePresetDialog preset=preset /> }.into_any(),
+            Dialog::RenameRecording(recording) => {
+                view! { <RenameRecordingDialog recording=recording /> }.into_any()
+            }
             Dialog::Files {
                 title,
                 extensions,

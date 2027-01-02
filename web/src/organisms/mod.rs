@@ -19,6 +19,8 @@ pub mod organs;
 pub mod preferences;
 pub mod presets;
 pub mod recording;
+pub mod recording_list;
+pub mod rename_recording_dialog;
 pub mod reverb_card;
 pub mod save_preset_dialog;
 pub mod select_organ;

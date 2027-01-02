@@ -1165,13 +1165,7 @@ impl EguiApp {
                             // Play / Stop button
                             if is_playing {
                                 if ui.add_sized(ctrl_btn_size, egui::Button::new("⏹").fill(crate::gui_theme::current(ui).danger)).on_hover_text(t!("gui.midi_player_stop")).clicked() {
-                                    let mut state = self.app_state.lock().unwrap();
-
-                                    state.midi_file_stop_signal.store(true, std::sync::atomic::Ordering::Relaxed);
-                                    state.is_midi_file_playing = false;
-                                    state.handle_tui_all_notes_off();
-                                    state.channel_active_notes.clear();
-                                    let _ = self.audio_tx.send(AppMessage::AllNotesOff);
+                                    let _ = self.tui_tx.send(TuiMessage::StopMidiFile);
                                 }
                             } else {
                                 // We use add_enabled so the button looks disabled if no file is selected

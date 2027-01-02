@@ -1,6 +1,7 @@
 pub mod button;
 pub mod card;
 pub mod checkbox;
+pub mod download_link;
 pub mod modal;
 pub mod number_field;
 pub mod segment;

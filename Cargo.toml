@@ -48,6 +48,7 @@ actix-web = { version = "4", default-features = false, features = [
     "macros", "compress-brotli", "compress-gzip", "compress-zstd", "http2", "unicode", "compat", "ws",
 ] }
 actix-ws = "0.5"
+actix-files = { version = "0.7", default-features = false }
 tokio = { version = "1", features = ["sync", "macros", "rt"] }
 futures-util = { version = "0.3", default-features = false }
 utoipa = { version = "6.0", features = ["actix_extras"] }

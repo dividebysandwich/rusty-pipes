@@ -1,3 +1,4 @@
+use actix_files::NamedFile;
 use actix_web::dev::ServerHandle;
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, Responder, web};
 use futures_util::StreamExt;
@@ -12,7 +13,7 @@ use tokio::sync::broadcast;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::app::{AppMessage, LoadingState, MainLoopAction, WsMessage};
+use crate::app::{AppMessage, LoadingState, MainLoopAction, TuiMessage, WsMessage};
 use crate::app_state::{AppState, WebLearnSession, WebLearnTarget};
 use crate::audio::get_supported_sample_rates;
 use crate::config::{
@@ -21,7 +22,10 @@ use crate::config::{
 };
 use crate::gui_config::build_runtime_config;
 use crate::organ_library::update_organ_library;
-use crate::recordings::RecordingFormat;
+use crate::recordings::{
+    self, Recording, RecordingFormat, find_recording, get_recordings_dir, list_recordings,
+    set_recording_title,
+};
 
 /// A handle that controls the lifecycle of the API Server.
 /// When this struct is dropped, the server shuts down and the background thread exits.
@@ -160,6 +164,12 @@ pub struct RecordingFormatRequest {
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct RecordingTitleRequest {
+    /// Empty to remove it
+    title: String,
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct ReverbMixRequest {
     mix: f32,
 }
@@ -218,6 +228,7 @@ pub enum Mode {
 pub struct PlayContext {
     pub app_state: Arc<Mutex<AppState>>,
     pub audio_tx: Sender<AppMessage>,
+    pub tui_tx: Sender<TuiMessage>,
     pub exit_action: Arc<Mutex<MainLoopAction>>,
     /// As they were last listed.
     pub reverb_files: Arc<Mutex<Vec<(String, PathBuf)>>>,
@@ -305,6 +316,10 @@ macro_rules! require_config {
         start_stop_midi_recording,
         start_stop_audio_recording,
         choose_recording_format,
+        get_recordings,
+        download_recording,
+        rename_recording,
+        delete_recording,
         get_reverbs,
         set_reverb,
         set_reverb_mix,
@@ -733,6 +748,84 @@ async fn choose_recording_format(
         Ok(()) => HttpResponse::Ok().json(serde_json::json!({"status": "success"})),
         Err(e) => HttpResponse::BadRequest().body(e.to_string()),
     }
+}
+
+/// List the finished recordings, the latest first.
+#[utoipa::path(
+    get, path = "/recordings", tag = "Recording",
+    responses((status = 200, body = Vec<Recording>))
+)]
+async fn get_recordings() -> impl Responder {
+    match web::block(|| list_recordings(&get_recordings_dir()?)).await {
+        Ok(Ok(recordings)) => HttpResponse::Ok().json(recordings),
+        Ok(Err(e)) => HttpResponse::InternalServerError().body(format!("{:#}", e)),
+        Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
+    }
+}
+
+/// Download a recording. Supports ranges, so that players can jump.
+#[utoipa::path(
+    get, path = "/recordings/{name}", tag = "Recording",
+    params(("name" = String, Path, description = "File name")),
+    responses((status = 200), (status = 404, description = "No such recording"))
+)]
+async fn download_recording(name: web::Path<String>, request: HttpRequest) -> impl Responder {
+    let path = match get_recordings_dir().and_then(|dir| find_recording(&dir, &name)) {
+        Ok(path) => path,
+        Err(e) => return HttpResponse::NotFound().body(e.to_string()),
+    };
+    match NamedFile::open(path) {
+        // Its file name would win over the title that the page gives the download
+        Ok(file) => file.disable_content_disposition().into_response(&request),
+        Err(e) => HttpResponse::NotFound().body(e.to_string()),
+    }
+}
+
+/// Give a recording a title. The file keeps its name.
+#[utoipa::path(
+    post, path = "/recordings/{name}", tag = "Recording",
+    params(("name" = String, Path, description = "File name")),
+    request_body = RecordingTitleRequest,
+    responses((status = 200), (status = 400, description = "No such recording"))
+)]
+async fn rename_recording(
+    name: web::Path<String>,
+    body: web::Json<RecordingTitleRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let renamed =
+        get_recordings_dir().and_then(|dir| set_recording_title(&dir, &name, &body.title));
+    if let Err(e) = renamed {
+        return HttpResponse::BadRequest().body(e.to_string());
+    }
+    broadcast(&data, WsMessage::RecordingsChanged);
+    HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
+}
+
+/// Delete a recording for good.
+#[utoipa::path(
+    delete, path = "/recordings/{name}", tag = "Recording",
+    params(("name" = String, Path, description = "File name")),
+    responses((status = 200), (status = 404, description = "No such recording"))
+)]
+async fn delete_recording(name: web::Path<String>, data: web::Data<ApiData>) -> impl Responder {
+    let found = get_recordings_dir().and_then(|dir| Ok((find_recording(&dir, &name)?, dir)));
+    let (path, dir) = match found {
+        Ok(found) => found,
+        Err(e) => return HttpResponse::NotFound().body(e.to_string()),
+    };
+    if let Some(play) = get_play(&data) {
+        let mut state = play.app_state.lock().unwrap();
+        if state.is_midi_file(&path) {
+            state.midi_file_path = None;
+            let _ = play.tui_tx.send(TuiMessage::StopMidiFile);
+        }
+    }
+    if let Err(e) = recordings::delete_recording(&dir, &name) {
+        return HttpResponse::InternalServerError().body(e.to_string());
+    }
+    broadcast(&data, WsMessage::RecordingsChanged);
+    HttpResponse::Ok().json(serde_json::json!({"status": "success"}))
 }
 
 /// Get available Impulse Response (Reverb) files.
@@ -2394,6 +2487,10 @@ pub fn start_api_server(
                 .route("/record/midi", web::post().to(start_stop_midi_recording))
                 .route("/record/audio", web::post().to(start_stop_audio_recording))
                 .route("/record/format", web::post().to(choose_recording_format))
+                .route("/recordings", web::get().to(get_recordings))
+                .route("/recordings/{name}", web::get().to(download_recording))
+                .route("/recordings/{name}", web::post().to(rename_recording))
+                .route("/recordings/{name}", web::delete().to(delete_recording))
                 // Tremulants
                 .route("/console", web::get().to(get_console))
                 .route("/console/action", web::post().to(console_action))

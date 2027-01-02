@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 leptos = { version = "0.8", features = ["csr"] }
-lucide-leptos = { version = "3.63", features = ["accessibility", "arrows", "files", "math", "seasons", "text"] }
+lucide-leptos = { version = "3.63", features = ["accessibility", "arrows", "files", "math", "multimedia", "seasons", "text"] }
 console_error_panic_hook = "0.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -18,7 +18,7 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "AbortController", "AbortSignal", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect",
-    "Element", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location",
+    "Element", "HtmlAudioElement", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location",
     "MediaQueryList", "MessageEvent",
     "PointerEvent", "ResizeObserver", "Storage", "TouchEvent", "VisibilityState", "WebSocket",
     "Window",

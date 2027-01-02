@@ -5,6 +5,7 @@ use midly::{
 };
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -171,14 +172,28 @@ impl MidiRecorder {
         smf
     }
 
-    pub fn save(&self) -> Result<String> {
-        let (file, path) = create_recording_file(&self.organ_name, "_virtual.mid")?;
+    fn is_empty(&self) -> bool {
+        let mut events = self.tracks.values().flat_map(|track| &track.events);
+        !events.any(|event| match event.kind {
+            TrackEventKind::Midi { message, .. } => {
+                matches!(message, MidlyMidiMessage::NoteOn { vel, .. } if vel > 0)
+            }
+            _ => false,
+        })
+    }
+
+    /// Returns the file, or nothing if no key was pressed.
+    pub fn save(&self) -> Result<Option<PathBuf>> {
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let (file, recording) = create_recording_file(&self.organ_name, "_virtual.mid")?;
         let mut file = BufWriter::new(file);
         self.to_smf(&self.list_track_names()).write_std(&mut file)?;
         file.flush()?;
 
-        log::info!("Saved MIDI file to {:?}", path);
-        Ok(path.to_string_lossy().to_string())
+        log::info!("Saved MIDI file to {:?}", recording.path());
+        Ok(Some(recording.path().to_path_buf()))
     }
 }
 
@@ -186,6 +201,22 @@ impl MidiRecorder {
 mod tests {
     use super::*;
     use crate::organ::Enclosure;
+
+    #[test]
+    fn a_recording_without_a_pressed_key_is_empty() {
+        let mut recorder = MidiRecorder::new(&Organ::default());
+        let target = RecordingTarget {
+            channel: 1,
+            track: RecordingTrack::Main,
+        };
+        recorder.record(target, 0xB0, 11, 64);
+        recorder.record(target, 0x80, 60, 0);
+        recorder.record(target, 0x90, 60, 0);
+        assert!(recorder.is_empty());
+        assert_eq!(recorder.save().unwrap(), None);
+        recorder.record(target, 0x90, 60, 100);
+        assert!(!recorder.is_empty());
+    }
 
     #[test]
     fn assigned_keyboards_and_pedals_have_tracks_of_their_own() {

@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread;
 use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
 
-use crate::recordings::{RecordingFormat, create_recording_file};
+use crate::recordings::{RecordingFormat, UnfinishedRecording, create_recording_file};
 
 const CHANNELS: u8 = 2;
 const FLAC_BITS: u32 = 24;
@@ -39,7 +39,7 @@ impl AudioRecorder {
     }
 
     fn start_file(
-        create_file: impl FnOnce() -> Result<(File, PathBuf)> + Send + 'static,
+        create_file: impl FnOnce() -> Result<(File, UnfinishedRecording)> + Send + 'static,
         sample_rate: u32,
         format: RecordingFormat,
         report: impl FnOnce(Result<Option<PathBuf>>) + Send + 'static,
@@ -66,17 +66,17 @@ impl AudioRecorder {
 }
 
 fn write_recording(
-    (file, path): (File, PathBuf),
+    (file, recording): (File, UnfinishedRecording),
     sample_rate: u32,
     format: RecordingFormat,
     buffers: mpsc::Receiver<Vec<f32>>,
 ) -> Result<Option<PathBuf>> {
     let file = BufWriter::new(file);
-    log::info!("Recording audio to {:?}", path);
+    log::info!("Recording audio to {:?}", recording.path());
     let mut buffers = buffers.into_iter().peekable();
     if buffers.peek().is_none() {
         drop(file);
-        fs::remove_file(&path)?;
+        fs::remove_file(recording.path())?;
         return Ok(None);
     }
     match format {
@@ -85,7 +85,7 @@ fn write_recording(
         RecordingFormat::Ogg => write_ogg(file, sample_rate, buffers)?,
     }
     log::info!("{} recording saved.", format.name());
-    Ok(Some(path))
+    Ok(Some(recording.path().to_path_buf()))
 }
 
 fn write_wav(
@@ -170,8 +170,8 @@ mod tests {
 
     const FORMATS: [RecordingFormat; 3] = RecordingFormat::ALL;
 
-    fn create(path: &Path) -> Result<(File, PathBuf)> {
-        Ok((File::create(path)?, path.to_path_buf()))
+    fn create(path: &Path) -> Result<(File, UnfinishedRecording)> {
+        Ok((File::create(path)?, UnfinishedRecording::new(path)))
     }
 
     fn record<'a>(

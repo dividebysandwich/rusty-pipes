@@ -277,7 +277,7 @@ fn parse_and_send(
 }
 
 // Helper to scan file for total duration in seconds
-fn get_midi_duration_seconds(smf: &Smf) -> f64 {
+pub fn get_midi_duration_seconds(smf: &Smf) -> f64 {
     let mut duration = 0.0;
     let mut micros_per_quarter = 500_000.0;
 

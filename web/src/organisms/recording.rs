@@ -1,6 +1,7 @@
 use crate::atoms::card::Card;
 use crate::atoms::select_box::SelectBox;
 use crate::molecules::section_head::SectionHead;
+use crate::organisms::recording_list::RecordingList;
 use crate::shared::api;
 use crate::shared::connection::{Resource, refresh};
 use crate::shared::store::{attempt, store, t, tf};
@@ -77,13 +78,11 @@ fn RecordButton(kind: &'static str, children: Children) -> impl IntoView {
     });
     let toggle = move |_| {
         let active = !is_recording.get_untracked();
-        let done = t(&format!(
-            "toast_rec_{kind}_{}",
-            if active { "started" } else { "saved" }
-        ));
+        // The server tells when the file is complete
+        let done = active.then(|| t(&format!("toast_rec_{kind}_started")));
         spawn_local(async move {
             let request = api::post(format!("/record/{kind}"), json!({ "active": active }));
-            attempt(request, "err_recording_fmt", Some(done)).await;
+            attempt(request, "err_recording_fmt", done).await;
             refresh(Resource::Audio);
         });
     };
@@ -106,14 +105,15 @@ fn RecordButton(kind: &'static str, children: Children) -> impl IntoView {
 pub fn RecordingSection() -> impl IntoView {
     let is_known = Memo::new(move |_| store().audio.with(Option::is_some));
     view! {
-            <SectionHead title=t("tab_recording") />
-            <Show when=move || is_known.get()>
-                <RecordButton kind="midi">
-    <p class="mt-2 text-sm text-muted-foreground">{t("rec_midi_hint")}</p>
-    </RecordButton>
-                <RecordButton kind="audio">
-    <FormatSelect />
-    </RecordButton>
-            </Show>
-        }
+        <SectionHead title=t("tab_recording") />
+        <Show when=move || is_known.get()>
+            <RecordButton kind="midi">
+                <p class="mt-2 text-sm text-muted-foreground">{t("rec_midi_hint")}</p>
+            </RecordButton>
+            <RecordButton kind="audio">
+                <FormatSelect />
+            </RecordButton>
+        </Show>
+        <RecordingList />
+    }
 }

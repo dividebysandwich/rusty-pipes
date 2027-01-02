@@ -17,7 +17,7 @@ use crate::{
     },
     organ::ConsoleElement,
     organ_state::{OrganState, SavedStop, start_organ_state_writer},
-    recordings::RecordingFormat,
+    recordings::{RecordingFormat, RecordingKind},
     organ_switches::set_member,
 };
 
@@ -30,7 +30,7 @@ use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     fs::File,
     io::{BufReader, BufWriter},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     sync::{Arc, Mutex, mpsc::Sender},
     thread,
@@ -472,6 +472,44 @@ impl AppState {
         Ok(())
     }
 
+    fn report_recording(&mut self, kind: RecordingKind, result: Result<Option<PathBuf>, String>) {
+        let path = match result {
+            Ok(path) => path,
+            Err(reason) => return self.report_failed_recording(reason),
+        };
+        self.add_midi_log(match &path {
+            Some(path) => format!("Saved: {}", path.display()),
+            None => "Nothing was played, no recording saved".to_string(),
+        });
+        let name = path.as_deref().and_then(Path::file_name);
+        let name = name.map(|name| name.to_string_lossy().into_owned());
+        self.ws_broadcast(WsMessage::RecordingDone { kind, name });
+    }
+
+    pub fn is_midi_file(&self, path: &Path) -> bool {
+        let open = self.midi_file_path.as_ref().and_then(|p| p.canonicalize().ok());
+        open.is_some() && open == path.canonicalize().ok()
+    }
+
+    fn stop_midi_file(&mut self, audio_tx: &Sender<AppMessage>) {
+        if self.is_midi_file_playing {
+            self.midi_file_stop_signal.store(true, Ordering::Relaxed);
+            self.is_midi_file_playing = false;
+            self.silence(audio_tx);
+        }
+        self.midi_playback_progress = 0.0;
+        self.midi_current_time_secs = 0;
+    }
+
+    /// Releases all keys.
+    fn silence(&mut self, audio_tx: &Sender<AppMessage>) {
+        let _ = audio_tx.send(AppMessage::AllNotesOff);
+        self.console.release_all_keys();
+        self.console.forget_sounding();
+        self.channel_active_notes.clear();
+        self.handle_tui_all_notes_off();
+    }
+
     fn report_failed_recording(&mut self, reason: String) {
         self.add_midi_log(format!("Recording failed: {}", reason));
         self.error_msg = Some(format!("Rec Error: {}", reason));
@@ -823,11 +861,7 @@ impl AppState {
         if on == self.organ_mode {
             return;
         }
-        let _ = audio_tx.send(AppMessage::AllNotesOff);
-        self.console.release_all_keys();
-        self.console.forget_sounding();
-        self.channel_active_notes.clear();
-        self.handle_tui_all_notes_off();
+        self.silence(audio_tx);
         self.organ_mode = on;
         self.update_assigned_inputs();
         self.follow_switches(audio_tx);
@@ -1792,19 +1826,17 @@ impl AppState {
                 self.ws_broadcast(WsMessage::AudioChanged);
                 self.ws_broadcast(WsMessage::ReverbFailed { reason });
             }
-            TuiMessage::AudioRecordingDone(number, result) => match result {
-                Ok(Some(path)) => self.add_midi_log(format!("Saved: {}", path.display())),
-                Ok(None) => self.add_midi_log("No sound, no recording saved".to_string()),
-                Err(reason) => {
-                    // Another one may have been started in the meantime
-                    if number == self.audio_recording_number {
-                        self.is_recording_audio = false;
-                        self.ws_broadcast(WsMessage::AudioChanged);
-                    }
-                    self.report_failed_recording(reason);
+            TuiMessage::AudioRecordingDone(number, result) => {
+                // Another one may have been started in the meantime
+                if result.is_err() && number == self.audio_recording_number {
+                    self.is_recording_audio = false;
+                    self.ws_broadcast(WsMessage::AudioChanged);
                 }
-            },
-            TuiMessage::MidiRecordingFailed(reason) => self.report_failed_recording(reason),
+                self.report_recording(RecordingKind::Audio, result);
+            }
+            TuiMessage::MidiRecordingDone(result) => {
+                self.report_recording(RecordingKind::Midi, result)
+            }
             TuiMessage::MidiSysEx(data) => {
                 // Create Spec
                 let spec = MidiEventSpec::SysEx(data.clone());
@@ -1869,6 +1901,7 @@ impl AppState {
             TuiMessage::MidiSeekChannel(tx) => {
                 self.midi_seek_tx = Some(tx);
             }
+            TuiMessage::StopMidiFile => self.stop_midi_file(audio_tx),
             TuiMessage::MidiPlaybackFinished => {
                 self.is_midi_file_playing = false;
                 self.midi_file_stop_signal.store(false, Ordering::Relaxed);
@@ -3517,6 +3550,27 @@ mod tests {
         move_pedal(&mut state, 4, 0, &source);
         move_pedal(&mut state, 4, 127, &source);
         assert!(pedals(&state)[1].is_some());
+    }
+
+    #[test]
+    fn a_stopped_midi_file_leaves_no_keys_held() {
+        let (_d, mut state, rx, tx) = console_setup();
+        state.set_organ_mode(true, &tx);
+        state.console_action(ConsoleAction::SetStop { index: 0, on: true }, &tx);
+        state.is_midi_file_playing = true;
+        let chord = TuiMessage::MidiNoteOn(60, 100, 0.into());
+        state.handle_tui_message(chord, &tx).unwrap();
+        assert_eq!(state.console.held_keys(0).count(), 1);
+        drain(&rx);
+
+        state.handle_tui_message(TuiMessage::StopMidiFile, &tx).unwrap();
+        assert!(!state.is_midi_file_playing);
+        assert!(state.midi_file_stop_signal.load(Ordering::Relaxed));
+        assert_eq!(state.console.held_keys(0).count(), 0);
+        // Nothing starts again with the next change
+        drain(&rx);
+        state.console_action(ConsoleAction::SetStop { index: 1, on: true }, &tx);
+        assert!(drain(&rx).iter().all(|message| !message.starts_with("on ")));
     }
 
     #[test]

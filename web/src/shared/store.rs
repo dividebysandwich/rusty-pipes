@@ -2,8 +2,8 @@
 //! every part of the page uses: texts, toasts and dialogs.
 
 use crate::shared::api::{
-    AudioSettings, Config, Console, Mode, OrganEntry, Panels, Preset, Reverb, Stop, Translations,
-    Tremulant,
+    AudioSettings, Config, Console, Mode, OrganEntry, Panels, Preset, Recording, Reverb, Stop,
+    Translations, Tremulant,
 };
 use crate::shared::theme::{Theme, is_system_dark};
 use leptos::prelude::*;
@@ -94,6 +94,7 @@ pub enum Dialog {
         on_confirm: Callback<()>,
     },
     SavePreset(Preset),
+    RenameRecording(Recording),
     /// `extensions` are separated by commas.
     Files {
         title: String,
@@ -127,6 +128,8 @@ pub struct Store {
     pub panel_index: RwSignal<Option<usize>>,
     pub audio: RwSignal<Option<AudioSettings>>,
     pub reverbs: RwSignal<Option<Vec<Reverb>>>,
+    /// The finished ones, the latest first.
+    pub recordings: RwSignal<Option<Vec<Recording>>>,
     pub organs: RwSignal<Option<Vec<OrganEntry>>>,
     pub config: RwSignal<Option<Config>>,
     /// Progress from 0 to 1 and what is being done, while an organ loads.
@@ -182,6 +185,7 @@ impl Store {
             panel_index: RwSignal::new(None),
             audio: RwSignal::new(None),
             reverbs: RwSignal::new(None),
+            recordings: RwSignal::new(None),
             organs: RwSignal::new(None),
             config: RwSignal::new(None),
             loading: RwSignal::new(None),
@@ -204,6 +208,7 @@ impl Store {
         self.panel_index.set(None);
         self.audio.set(None);
         self.reverbs.set(None);
+        self.recordings.set(None);
         self.organs.set(None);
         self.config.set(None);
         self.dialog.set(None);
