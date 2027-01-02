@@ -137,7 +137,11 @@ The terminal UI shows the console as lists only.
 
 ### Perspectives
 
-Some sample sets contain the same pipes recorded from several positions (for example close, front and rear). They are listed under "Perspectives" on the console. Tick the ones to load and reload the organ; their levels can then be mixed while playing. Only ticked perspectives use memory. By default the perspective that previous versions played is loaded alone.
+Some Hauptwerk sets contain the same pipes recorded from several positions (for example close, front and rear), each with a volume slider of its own on the console. They are listed under "Perspectives", and all of them are loaded by default. Untick those you don't want and reload the organ to save memory. Their volumes are set with the sliders of the organ, which the web UI shows in its "Audio" tab.
+
+With a sound card that has more than two outputs, choose 4, 6 or 8 outputs in the configuration. Each perspective then plays on its own pair of outputs, which can be changed while playing. Recordings stay in stereo, with all pairs mixed.
+
+The files of GrandOrgue sets don't tell which ranks were recorded from the same position, so everything in them is loaded.
 
 ## Web UI and REST API
 
@@ -149,8 +153,9 @@ Before an organ is loaded, the web UI shows the configuration: organ, audio, MID
 
 * **Stops & couplers**: the stops, couplers, tremulants and swell boxes of each manual
 * **Keyboards**: the manuals and pedals, which can be played on the screen and assigned to real ones
+* **Concert**: pieces and concerts that walk through the numbered combinations
 * **Organ**: the whole console, as lists or as the graphical console, with the combinations of the organ and the perspectives
-* **Audio**: gain, polyphony and reverb
+* **Audio**: gain, polyphony, reverb, and the settings and outputs of the organ
 * **Player & recording**: MIDI files and recordings
 * **Organs**: switch to another organ of your library
 
