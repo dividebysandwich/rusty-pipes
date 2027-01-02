@@ -280,6 +280,7 @@ pub struct AudioSettings {
     pub polyphony: u32,
     pub reverb_mix: f64,
     pub active_reverb_index: Option<usize>,
+    pub reverb_dir: String,
     pub is_recording_midi: bool,
     pub is_recording_audio: bool,
 }

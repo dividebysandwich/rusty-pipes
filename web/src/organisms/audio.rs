@@ -1,7 +1,7 @@
 use crate::atoms::card::Card;
-use crate::atoms::select_box::SelectBox;
 use crate::atoms::slider::Slider;
 use crate::molecules::section_head::SectionHead;
+use crate::organisms::reverb_card::ReverbCard;
 use crate::shared::api;
 use crate::shared::connection::{Resource, refresh};
 use crate::shared::store::{attempt, store, t};
@@ -40,38 +40,6 @@ pub fn AudioSection() -> impl IntoView {
             });
         })
     };
-    let reverb_choices = Signal::derive(move || {
-        let mut choices = vec![("-1".to_string(), t("reverb_disabled"))];
-        s.reverbs.with(|reverbs| {
-            choices.extend(
-                reverbs
-                    .iter()
-                    .map(|r| (r.index.to_string(), r.name.clone())),
-            )
-        });
-        choices
-    });
-    let reverb = Signal::derive(move || {
-        let index = s
-            .audio
-            .with(|audio| audio.as_ref().and_then(|audio| audio.active_reverb_index));
-        index.map_or("-1".to_string(), |index| index.to_string())
-    });
-    let select_reverb = Callback::new(move |chosen: String| {
-        let index: i64 = chosen.parse().unwrap_or(-1);
-        s.audio.update(|audio| {
-            if let Some(audio) = audio {
-                audio.active_reverb_index = usize::try_from(index).ok();
-            }
-        });
-        spawn_local(async move {
-            let request = api::post("/audio/reverbs/select", json!({ "index": index }));
-            if attempt(request, "err_reverb_fmt", None).await.is_none() {
-                refresh(Resource::Audio);
-            }
-        });
-    });
-
     view! {
         <SectionHead title=t("tab_audio") />
         <Show when=move || is_known.get()>
@@ -101,30 +69,10 @@ pub fn AudioSection() -> impl IntoView {
                     )
                 />
             </Card>
-            <Card title=t("audio_reverb_heading")>
-                <label class="flex items-center gap-3">
-                    <span>{t("audio_ir_label")}</span>
-                    <SelectBox
-                        label=t("audio_ir_label")
-                        class="flex-1"
-                        value=reverb
-                        choices=reverb_choices
-                        on_select=select_reverb
-                    />
-                </label>
-                <div class="mt-3 flex items-center gap-3">
-                    <span>{t("audio_mix_label")}</span>
-                    <Slider
-                        label=t("audio_mix_label")
-                        value=value(|audio| audio.reverb_mix)
-                        min=0.0
-                        max=1.0
-                        step=0.01
-                        decimals=2
-                        on_commit=change(|audio, mix| audio.reverb_mix = mix, "/audio/reverbs/mix", "mix", "err_mix_fmt")
-                    />
-                </div>
-            </Card>
+            <ReverbCard
+                mix=value(|audio| audio.reverb_mix)
+                set_mix=change(|audio, mix| audio.reverb_mix = mix, "/audio/reverbs/mix", "mix", "err_mix_fmt")
+            />
         </Show>
     }
 }

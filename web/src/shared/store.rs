@@ -126,7 +126,7 @@ pub struct Store {
     /// The panel chosen; the default one of the organ until then.
     pub panel_index: RwSignal<Option<usize>>,
     pub audio: RwSignal<Option<AudioSettings>>,
-    pub reverbs: RwSignal<Vec<Reverb>>,
+    pub reverbs: RwSignal<Option<Vec<Reverb>>>,
     pub organs: RwSignal<Option<Vec<OrganEntry>>>,
     pub config: RwSignal<Option<Config>>,
     /// Progress from 0 to 1 and what is being done, while an organ loads.
@@ -181,7 +181,7 @@ impl Store {
             graphical: RwSignal::new(graphical),
             panel_index: RwSignal::new(None),
             audio: RwSignal::new(None),
-            reverbs: RwSignal::new(Vec::new()),
+            reverbs: RwSignal::new(None),
             organs: RwSignal::new(None),
             config: RwSignal::new(None),
             loading: RwSignal::new(None),
@@ -203,7 +203,7 @@ impl Store {
         self.panels.set(None);
         self.panel_index.set(None);
         self.audio.set(None);
-        self.reverbs.set(Vec::new());
+        self.reverbs.set(None);
         self.organs.set(None);
         self.config.set(None);
         self.dialog.set(None);

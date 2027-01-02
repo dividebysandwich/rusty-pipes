@@ -224,6 +224,7 @@ pub fn web_translations() -> Value {
     s.insert("audio_ir_label".into(), t!("web.audio_ir_label").into());
     s.insert("audio_mix_label".into(), t!("web.audio_mix_label").into());
     s.insert("reverb_disabled".into(), t!("web.reverb_disabled").into());
+    s.insert("reverb_empty".into(), t!("gui.reverb_empty").into());
 
     // Recording
     s.insert("rec_midi_start".into(), t!("web.rec_midi_start").into());

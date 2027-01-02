@@ -149,6 +149,8 @@ pub struct ValueRequest {
 #[derive(Deserialize, ToSchema)]
 pub struct ReverbRequest {
     index: i32,
+    /// Finds the file if the index is from an older list
+    name: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -749,6 +751,17 @@ async fn get_reverbs(data: web::Data<ApiData>) -> impl Responder {
     HttpResponse::Ok().json(list)
 }
 
+/// The file at the index, unless another name was asked for.
+fn find_reverb<'a>(
+    files: &'a [(String, PathBuf)],
+    index: usize,
+    name: Option<&str>,
+) -> Option<&'a (String, PathBuf)> {
+    let is_wanted = |file: &&(String, PathBuf)| name.is_none_or(|name| file.0 == name);
+    let wanted = files.get(index).filter(is_wanted);
+    wanted.or_else(|| files.iter().find(|file| name == Some(file.0.as_str())))
+}
+
 /// Set active Reverb by index (-1 to disable).
 #[utoipa::path(
     post, path = "/audio/reverbs/select", tag = "Audio",
@@ -765,7 +778,10 @@ async fn set_reverb(body: web::Json<ReverbRequest>, data: web::Data<ApiData>) ->
         return HttpResponse::Ok().json(serde_json::json!({"status": "disabled"}));
     }
 
-    let chosen = play.reverb_files.lock().unwrap().get(idx as usize).cloned();
+    let chosen = {
+        let files = play.reverb_files.lock().unwrap();
+        find_reverb(&files, idx as usize, body.name.as_deref()).cloned()
+    };
     let Some((name, path)) = chosen else {
         return HttpResponse::BadRequest().body("Invalid reverb index");
     };
@@ -2450,5 +2466,22 @@ pub fn start_api_server(
     ApiServerHandle {
         handle,
         ticker_stop,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reverb_from_an_older_list_is_found_by_its_name() {
+        let files = ["Abbey", "Hall"].map(|name| (name.to_string(), PathBuf::from(name)));
+        let find = |index, name| find_reverb(&files, index, name).map(|file| file.0.as_str());
+        assert_eq!(find(0, None), Some("Abbey"));
+        assert_eq!(find(1, Some("Hall")), Some("Hall"));
+        assert_eq!(find(0, Some("Hall")), Some("Hall"));
+        assert_eq!(find(7, Some("Hall")), Some("Hall"));
+        assert_eq!(find(0, Some("Removed")), None);
+        assert_eq!(find(7, None), None);
     }
 }

@@ -172,7 +172,12 @@ async fn fetch(resource: Resource) {
         }
         Resource::Reverbs => {
             if let Ok(reverbs) = api::get("/audio/reverbs").await {
-                put(s.reverbs, reverbs, asked_in);
+                // The server may have numbered them again just now
+                let audio = api::get("/audio/settings").await;
+                put(s.reverbs, Some(reverbs), asked_in);
+                if let Ok(audio) = audio {
+                    put(s.audio, Some(audio), asked_in);
+                }
             }
         }
         Resource::Organs => {

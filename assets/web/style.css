@@ -716,6 +716,9 @@
   .text-destructive-text {
     color: var(--destructive-text);
   }
+  .text-foreground {
+    color: var(--foreground);
+  }
   .text-muted-foreground {
     color: var(--muted-foreground);
   }
@@ -794,6 +797,10 @@
   .duration-75 {
     --tw-duration: 75ms;
     transition-duration: 75ms;
+  }
+  .select-all {
+    -webkit-user-select: all;
+    user-select: all;
   }
   .select-none {
     -webkit-user-select: none;
