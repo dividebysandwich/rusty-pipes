@@ -1,0 +1,63 @@
+use leptos::ev;
+use leptos::prelude::*;
+use std::time::Duration;
+
+/// How long a slider keeps showing what was chosen while the server takes it over.
+const SLIDER_HOLD_MS: u64 = 600;
+
+/// A slider with its value next to it. `on_commit` gets the value when the
+/// slider is let go.
+#[component]
+pub fn Slider(
+    #[prop(into)] label: String,
+    #[prop(into)] value: Signal<f64>,
+    min: f64,
+    max: f64,
+    step: f64,
+    #[prop(optional)] decimals: usize,
+    #[prop(optional)] unit: &'static str,
+    #[prop(into, optional)] disabled: Signal<bool>,
+    on_commit: Callback<f64>,
+) -> impl IntoView {
+    let moved = RwSignal::new(None::<f64>);
+    let timer = StoredValue::new(None::<TimeoutHandle>);
+    let clear_timer = move || {
+        if let Some(timer) = timer.get_value() {
+            timer.clear();
+        }
+    };
+    let shown = move || moved.get().unwrap_or_else(|| value.get());
+    let parse = |event: &ev::Event| event_target_value(event).parse::<f64>().ok();
+    on_cleanup(clear_timer);
+
+    view! {
+        <div class="slider">
+            <input
+                type="range"
+                aria-label=label
+                min=min
+                // The saved value may be higher than the slider usually goes.
+                max=move || max.max(value.get())
+                step=step
+                disabled=move || disabled.get()
+                prop:value=shown
+                on:input=move |event| {
+                    clear_timer();
+                    moved.set(parse(&event));
+                }
+                on:change=move |event| {
+                    let Some(chosen) = parse(&event) else {
+                        return;
+                    };
+                    clear_timer();
+                    moved.set(Some(chosen));
+                    timer.set_value(
+                        set_timeout_with_handle(move || moved.set(None), Duration::from_millis(SLIDER_HOLD_MS)).ok(),
+                    );
+                    on_commit.run(chosen);
+                }
+            />
+            <output>{move || format!("{:.*}{unit}", decimals, shown())}</output>
+        </div>
+    }
+}

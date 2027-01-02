@@ -1,13 +1,14 @@
 //! Organ mode: the console as the organ definition draws it.
 
-use crate::api::{
-    self, PanelButton, PanelElement, PanelEnclosure, PanelKeyboard, PanelText, Panels, Rect,
+use crate::atoms::tile::Tile;
+use crate::organisms::learn_menu::open_learn_menu;
+use crate::shared::api;
+use crate::shared::api::{
+    PanelButton, PanelElement, PanelEnclosure, PanelKeyboard, PanelText, Panels, Rect,
 };
-use crate::connection::{operate, operate_quietly};
-use crate::console::open_learn_menu;
-use crate::panel_logic::{Fingers, Key, KeyChange, PanelState, find_learnable};
-use crate::store::store;
-use crate::ui::Tile;
+use crate::shared::connection::{operate, operate_quietly};
+use crate::shared::panel_logic::{Fingers, Key, KeyChange, PanelState, find_learnable};
+use crate::shared::store::store;
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;

@@ -1,7 +1,7 @@
 //! The theme of the page: light, dark or that of the system. The browser
 //! remembers it. Before the first paint, a script in `index.html` does the same.
 
-use crate::store::{local_storage, store};
+use crate::shared::store::{local_storage, store};
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -92,10 +92,9 @@ fn show(is_dark: bool) {
         .ok()
         .flatten()
         .and_then(|style| style.get_property_value("--bg-elev").ok());
-    if let (Some(color), Ok(Some(meta))) = (
-        color,
-        document().query_selector("meta[name=theme-color]"),
-    ) {
+    if let (Some(color), Ok(Some(meta))) =
+        (color, document().query_selector("meta[name=theme-color]"))
+    {
         let _ = meta.set_attribute("content", color.trim());
     }
 }

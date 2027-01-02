@@ -27,18 +27,26 @@ cargo test                  # the tests of the logic, on your own machine
 
 ## Where things are
 
-| File | What it holds |
+The parts of the page are sorted by size. Each level only uses its own and those above it in this table, which a test checks.
+
+| Folder | What it holds |
 | --- | --- |
-| `src/api.rs` | The answers of the REST API, and the requests |
-| `src/store.rs` | Everything the page shows, as signals; texts, toasts and dialogs |
-| `src/theme.rs` | The light and the dark theme |
-| `src/connection.rs` | The WebSocket, and fetching what it reports as changed |
-| `src/ui.rs` | Building blocks: tiles with tap and long press, sliders, dialogs, the frame of a page |
-| `src/play.rs` | The tabs of a loaded organ |
-| `src/console.rs`, `src/panel.rs` | Organ mode: as lists of controls, and as the organ draws its console |
-| `src/panel_logic.rs`, `src/format.rs` | Logic without a browser, with tests |
-| `src/config.rs` | The page shown before an organ is loaded |
-| `src/dialogs.rs` | What opens above the page |
-| `style.css` | All styles |
+| `src/shared` | Everything that isn't a part of the page, see below |
+| `src/atoms` | The smallest parts: tiles with tap and long press, sliders, lists, the frame of a dialog |
+| `src/molecules` | Small groups of them, e.g. a selection list behind an icon |
+| `src/organisms` | What does something for the organ: the sections of the tabs, the console, the dialogs |
+| `src/templates` | The frame of a page with its bar and tabs |
+| `src/pages` | The page of a loaded organ, and the one shown before |
+
+| File in `src/shared` | What it holds |
+| --- | --- |
+| `api.rs` | The answers of the REST API, and the requests |
+| `store.rs` | Everything the page shows, as signals; texts, toasts and dialogs |
+| `connection.rs` | The WebSocket, and fetching what it reports as changed |
+| `settings.rs` | Reading and changing a setting before an organ is loaded |
+| `theme.rs` | The light and the dark theme |
+| `panel_logic.rs`, `format.rs` | Logic without a browser, with tests |
+
+All styles are in `style.css`.
 
 All texts come from `locales/*.yaml` through `src/i18n_web.rs` of the program. The page is built again when the language changes, so `t("key")` can be used like a plain string.

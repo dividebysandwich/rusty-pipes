@@ -1,7 +1,7 @@
 //! How things are worded. Translated texts are passed in, so that nothing
 //! here needs a browser.
 
-use crate::api::{MidiDevice, Stop};
+use crate::shared::api::{MidiDevice, Stop};
 
 // Keep in sync with organ_grandorgue.rs::infer_division_from_name and
 // organ_hauptwerk.rs::get_division_prefix.

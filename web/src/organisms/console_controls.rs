@@ -1,55 +1,24 @@
-//! Organ mode: the console of the organ as lists of its controls.
+//! The console as lists of its controls.
 
-use crate::api::{self, Console, Item};
-use crate::connection::{operate, set_organ_mode};
-use crate::panel::ConsolePanel;
-use crate::panel_logic::Learnable;
-use crate::store::{
-    Action, ActionKind, Dialog, attempt_spawn, channel_choices, open_dialog, save_console_view,
-    store, t, tf,
-};
-use crate::ui::{Card, SectionHead, SelectBox, Slider, Tile, TileGroup};
+use crate::atoms::card::Card;
+use crate::atoms::select_box::SelectBox;
+use crate::atoms::slider::Slider;
+use crate::atoms::tile::Tile;
+use crate::molecules::tile_group::TileGroup;
+use crate::organisms::learn_menu::open_learn_menu;
+use crate::shared::api;
+use crate::shared::api::{Console, Item};
+use crate::shared::connection::operate;
+use crate::shared::store::{attempt_spawn, channel_choices, store, t};
 use leptos::prelude::*;
 use serde_json::{Value, json};
 
 const MAX_LEVEL_PERCENT: f64 = 200.0;
 
-/// Asks which MIDI event to learn for a stop, coupler or combination.
-pub fn open_learn_menu((kind, item): Learnable) {
-    let index = item.index;
-    let learn = move |enable: bool| {
-        operate(vec![
-            json!({ "action": "learn", "target": kind, "index": index, "enable": enable }),
-        ])
-    };
-    let mut actions = if kind == "combination" {
-        vec![Action::new(t("console_learn_trigger"), move || learn(true))]
-    } else {
-        vec![
-            Action::new(t("console_learn_on"), move || learn(true)),
-            Action::new(t("console_learn_off"), move || learn(false)),
-        ]
-    };
-    if item.binding.is_some() {
-        let clear = move || {
-            operate(vec![
-                json!({ "action": "clear_binding", "target": kind, "index": index }),
-            ])
-        };
-        actions.push(Action::new(t("console_learn_clear"), clear).kind(ActionKind::Destructive));
-    }
-    let description = item.binding.map(|binding| format!("MIDI: {binding}"));
-    open_dialog(Dialog::Actions {
-        title: item.name,
-        description,
-        actions,
-    });
-}
-
 /// What the lists consist of. They are only built again when this changes,
 /// so that a tile stays the same element while it is being pressed.
 #[derive(Clone, PartialEq)]
-struct Shape {
+pub struct Shape {
     /// Stops, couplers, tremulants and divisionals of each manual.
     manuals: Vec<[usize; 4]>,
     generals: usize,
@@ -61,7 +30,7 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(console: &Console) -> Self {
+    pub fn of(console: &Console) -> Self {
         let manuals = &console.manuals;
         Self {
             manuals: manuals
@@ -341,7 +310,7 @@ fn perspective_row(place: usize) -> impl IntoView {
     }
 }
 
-fn controls(shape: Shape) -> impl IntoView {
+pub fn controls(shape: Shape) -> impl IntoView {
     let console = store().console;
     let flag = move |pick: fn(&Console) -> bool| {
         Signal::derive(move || console.with(|c| c.as_ref().is_some_and(pick)))
@@ -421,165 +390,5 @@ fn controls(shape: Shape) -> impl IntoView {
                 })}
         </div>
         <p class="muted">{t("console_learn_hint")}</p>
-    }
-}
-
-/// A choice between a few things, as buttons next to each other.
-fn segment(
-    text: String,
-    is_chosen: Signal<bool>,
-    is_disabled: Signal<bool>,
-    choose: impl Fn() + 'static,
-) -> impl IntoView {
-    view! {
-        <button
-            type="button"
-            class="segment"
-            aria-pressed=move || is_chosen.get().to_string()
-            disabled=move || is_disabled.get()
-            on:click=move |_| choose()
-        >
-            {text}
-        </button>
-    }
-}
-
-#[component]
-pub fn ConsoleSection() -> impl IntoView {
-    let s = store();
-    let flag = move |pick: fn(&Console) -> bool| {
-        Memo::new(move |_| s.console.with(|c| c.as_ref().is_some_and(pick)))
-    };
-    let is_known = Memo::new(move |_| s.console.with(Option::is_some));
-    let is_available = flag(|c| c.available);
-    let is_organ_mode = flag(|c| c.organ_mode);
-    let shape = Memo::new(move |_| s.console.with(|c| c.as_ref().map(Shape::of)));
-    let learning = Memo::new(move |_| {
-        s.console.with(|c| {
-            c.as_ref()
-                .and_then(|c| c.learning.as_ref().map(|l| l.name.clone()))
-        })
-    });
-    // The graphical console, if the organ draws one.
-    let has_panels = Memo::new(move |_| {
-        is_available.get()
-            && is_organ_mode.get()
-            && s.panels.with(|p| {
-                p.as_ref()
-                    .is_some_and(|p| p.available && !p.panels.is_empty())
-            })
-    });
-    let panel_names = Memo::new(move |_| {
-        s.panels
-            .with(|p| {
-                p.as_ref().map(|p| {
-                    p.panels
-                        .iter()
-                        .map(|panel| panel.name.clone())
-                        .collect::<Vec<_>>()
-                })
-            })
-            .unwrap_or_default()
-    });
-    let shown_panel = Memo::new(move |_| {
-        if !(has_panels.get() && s.graphical.get()) {
-            return None;
-        }
-        s.panels.with(|p| {
-            let panels = p.as_ref()?;
-            Some(
-                s.panel_index
-                    .get()
-                    .unwrap_or(panels.default_panel)
-                    .min(panels.panels.len() - 1),
-            )
-        })
-    });
-    let choose_view = move |graphical: bool| {
-        s.graphical.set(graphical);
-        save_console_view(graphical);
-    };
-
-    view! {
-        <SectionHead title=t("console_tab") hint=t("console_mode_hint") />
-        <Show when=move || is_known.get()>
-            <div class="toolbar">
-                <fieldset class="segments">
-                    <legend>{t("console_mode_label")}</legend>
-                    {segment(
-                        t("console_mode_organ"),
-                        is_organ_mode.into(),
-                        Signal::derive(move || !is_available.get()),
-                        || set_organ_mode(true),
-                    )}
-                    {segment(
-                        t("console_mode_direct"),
-                        Signal::derive(move || !is_organ_mode.get()),
-                        false.into(),
-                        || set_organ_mode(false),
-                    )}
-                </fieldset>
-                <Show when=move || has_panels.get()>
-                    <fieldset class="segments">
-                        <legend>{t("console_view_label")}</legend>
-                        {segment(
-                            t("console_view_controls"),
-                            Signal::derive(move || !s.graphical.get()),
-                            false.into(),
-                            move || choose_view(false),
-                        )}
-                        {segment(t("console_view_console"), s.graphical.into(), false.into(), move || choose_view(true))}
-                    </fieldset>
-                </Show>
-                <Show when=move || shown_panel.get().is_some() && panel_names.with(|names| names.len() > 1)>
-                    <fieldset class="segments">
-                        {move || {
-                            panel_names
-                                .get()
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, name)| {
-                                    segment(
-                                        name,
-                                        Signal::derive(move || shown_panel.get() == Some(index)),
-                                        false.into(),
-                                        move || s.panel_index.set(Some(index)),
-                                    )
-                                })
-                                .collect_view()
-                        }}
-                    </fieldset>
-                </Show>
-            </div>
-            {move || {
-                learning
-                    .get()
-                    .map(|name| {
-                        view! {
-                            <output class="learning">
-                                <span>{tf("console_learn_waiting", &[("name", &name)])}</span>
-                                <button
-                                    type="button"
-                                    class="button secondary"
-                                    on:click=|_| operate(vec![json!({ "action": "cancel_learn" })])
-                                >
-                                    {t("console_learn_cancel")}
-                                </button>
-                            </output>
-                        }
-                    })
-            }}
-            {move || {
-                if !is_available.get() {
-                    return view! { <p class="muted">{t("console_unavailable")}</p> }.into_any();
-                }
-                if let Some(index) = shown_panel.get()
-                    && let Some(panels) = s.panels.get()
-                {
-                    return view! { <ConsolePanel panels=panels index=index /> }.into_any();
-                }
-                shape.get().map(controls).into_any()
-            }}
-        </Show>
     }
 }

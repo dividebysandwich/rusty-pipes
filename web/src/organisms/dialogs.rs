@@ -1,0 +1,35 @@
+use crate::organisms::action_dialog::action_dialog;
+use crate::organisms::confirm_dialog::confirm_dialog;
+use crate::organisms::file_browser::FileBrowser;
+use crate::organisms::mapping_dialog::MappingDialog;
+use crate::organisms::save_preset_dialog::SavePresetDialog;
+use crate::shared::store::{Dialog, store};
+use leptos::prelude::*;
+
+/// The dialog that the user has opened, if any.
+#[component]
+pub fn Dialogs() -> impl IntoView {
+    let dialog = store().dialog;
+    move || {
+        dialog.get().map(|dialog| match dialog {
+            Dialog::Actions {
+                title,
+                description,
+                actions,
+            } => action_dialog(title, description, actions).into_any(),
+            Dialog::Confirm {
+                question,
+                confirm,
+                on_confirm,
+            } => confirm_dialog(question, confirm, on_confirm).into_any(),
+            Dialog::SavePreset(preset) => view! { <SavePresetDialog preset=preset /> }.into_any(),
+            Dialog::Files {
+                title,
+                extensions,
+                on_pick,
+            } => view! { <FileBrowser title=title extensions=extensions on_pick=on_pick /> }
+                .into_any(),
+            Dialog::Mapping(name) => view! { <MappingDialog name=name /> }.into_any(),
+        })
+    }
+}

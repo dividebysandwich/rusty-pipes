@@ -7,7 +7,7 @@
     <title>Rusty Pipes</title>
     <link rel="icon" href="data:," />
     <script>
-      // Before the first paint, otherwise it flashes. The rest is in src/theme.rs
+      // Before the first paint, otherwise it flashes. The rest is in src/shared/theme.rs
       try {
         const theme = localStorage.getItem("theme");
         const isDark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);

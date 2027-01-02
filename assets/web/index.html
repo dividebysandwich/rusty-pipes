@@ -7,7 +7,7 @@
     <title>Rusty Pipes</title>
     <link rel="icon" href="data:," />
     <script>
-      // Before the first paint, otherwise it flashes. The rest is in src/theme.rs
+      // Before the first paint, otherwise it flashes. The rest is in src/shared/theme.rs
       try {
         const theme = localStorage.getItem("theme");
         const isDark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -28,6 +28,6 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-  <link rel="modulepreload" href="/ui/rusty-pipes-web.js" crossorigin="anonymous" integrity="sha384-EAIJmBVX6pzZNUOyfvAaUh5eF3Y63xmtB/r3OpYeYYK2bcofPQY11k/dMhMlxNEp"><link rel="preload" href="/ui/rusty-pipes-web_bg.wasm" crossorigin="anonymous" integrity="sha384-sWNf9sbp8Qjutu1+vRDJVPbetg3aDoBshXaJbPUurHOUgCWi1Q3ajBNm8KyDuk61" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/ui/rusty-pipes-web.js" crossorigin="anonymous" integrity="sha384-cA9+3det/tiN6wGSmhTO1S8xAEhSIwYmmmQ9eWx0y0f0taIvCx8SrorFH6jxDulm"><link rel="preload" href="/ui/rusty-pipes-web_bg.wasm" crossorigin="anonymous" integrity="sha384-tuaVXwGSZlyW4388PVN6gD8trJbxAjoDgMhhhGy6dhN8sgKDD11XRvsx/uOaAflh" as="fetch" type="application/wasm"></head>
   <body></body>
 </html>

@@ -1,6 +1,6 @@
 //! What the graphical console does, apart from drawing it.
 
-use crate::api::{Console, Item, PanelSwitch, PanelTarget, Tremulant};
+use crate::shared::api::{Console, Item, PanelSwitch, PanelTarget, Tremulant};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -197,7 +197,7 @@ impl Fingers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::Manual;
+    use crate::shared::api::Manual;
 
     fn item(index: usize, active: bool) -> Item {
         Item {
@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn panels_of_the_server_are_understood() {
-        let panel: crate::api::Panel = serde_json::from_value(json!({
+        let panel: crate::shared::api::Panel = serde_json::from_value(json!({
             "name": "Console", "width": 800, "height": 600,
             "elements": [
                 { "type": "fill", "rect": [0, 0, 800, 600], "color": [10, 20, 30] },
@@ -375,7 +375,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(panel.elements.len(), 5);
-        let crate::api::PanelElement::Button(button) = &panel.elements[1] else {
+        let crate::shared::api::PanelElement::Button(button) = &panel.elements[1] else {
             panic!("not a button");
         };
         assert_eq!(
@@ -386,6 +386,6 @@ mod tests {
                 PanelSwitch::Switch(9)
             ])
         );
-        assert_eq!(panel.elements[4], crate::api::PanelElement::Unknown);
+        assert_eq!(panel.elements[4], crate::shared::api::PanelElement::Unknown);
     }
 }

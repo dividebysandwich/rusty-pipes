@@ -1,8 +1,9 @@
 //! Keeps the page in step with the server: the WebSocket that reports
 //! changes, and the requests that fetch what has changed.
 
-use crate::api::{self, Console, Mode, ModeAnswer, OrganInfo, Translations};
-use crate::store::{Learn, LearnPhase, attempt, store, tf, toast, toast_error};
+use crate::shared::api;
+use crate::shared::api::{Console, Mode, ModeAnswer, OrganInfo, Translations};
+use crate::shared::store::{Learn, LearnPhase, attempt, store, tf, toast, toast_error};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -512,7 +513,7 @@ pub fn connect() {
             return;
         }
         with(|c| c.retry_delay = MIN_DELAY_MS);
-        store().status.set(crate::store::Status::Connected);
+        store().status.set(crate::shared::store::Status::Connected);
         refetch_all();
     });
     let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
@@ -532,7 +533,9 @@ pub fn connect() {
         if !is_current() {
             return;
         }
-        store().status.set(crate::store::Status::Reconnecting);
+        store()
+            .status
+            .set(crate::shared::store::Status::Reconnecting);
         // Some proxies let only normal requests through.
         refetch_all();
         retry_later();

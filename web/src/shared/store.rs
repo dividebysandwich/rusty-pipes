@@ -1,11 +1,11 @@
 //! Everything the page shows, in one place, and the small helpers that
 //! every part of the page uses: texts, toasts and dialogs.
 
-use crate::api::{
+use crate::shared::api::{
     AudioSettings, Config, Console, Mode, OrganEntry, Panels, Preset, Reverb, Stop, Translations,
     Tremulant,
 };
-use crate::theme::{Theme, is_system_dark};
+use crate::shared::theme::{Theme, is_system_dark};
 use leptos::prelude::*;
 use std::cell::Cell;
 use std::fmt::Display;
