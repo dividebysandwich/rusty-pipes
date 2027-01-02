@@ -130,8 +130,10 @@ fn manual_card(
                                         c.manuals.get(place).and_then(|m| m.couplers.get(at).cloned())
                                     });
                                     item_tile(
-                                        Look::Small, Some("coupler"),
-                                        coupler,                                         |item| json!({ "action": "toggle_coupler", "index": item.index }),
+                                        Look::Small,
+                                        Some("coupler"),
+                                        coupler,
+                                        |item| json!({ "action": "toggle_coupler", "index": item.index }),
                                     )
                                 })
                                 .collect_view()}
@@ -271,12 +273,13 @@ pub fn controls(shape: Shape) -> impl IntoView {
                     view! {
                         <TileGroup title=t("console_generals")>
                             {(0..generals)
-                                .map(|at| item_tile(Look::Small, Some("combination"), part(move |c| c.generals.get(at).cloned()),  combination))
+                                .map(|at| item_tile(Look::Small, Some("combination"), part(move |c| c.generals.get(at).cloned()), combination))
                                 .collect_view()}
                             {(0..switches)
                                 .map(|at| {
                                     item_tile(
-                                        Look::Small, None,
+                                        Look::Small,
+                                        None,
                                         part(move |c| c.switches.get(at).cloned()),
                                         |item| json!({ "action": "set_switch", "index": item.index, "on": !item.active }),
                                     )
