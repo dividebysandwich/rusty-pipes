@@ -24,8 +24,8 @@ gui:
   recording_active: "RECORDING"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stop MIDI Rec"
-  rec_wav_start: "⏺ Rec WAV"
-  rec_wav_stop: "⏹ Stop WAV Rec"
+  rec_wav_start: "⏺ Rec %{format}"
+  rec_wav_stop: "⏹ Stop %{format} Rec"
 
   presets_heading: "Presets"
   recall_label: "Recall (F1-F12):"
@@ -290,9 +290,9 @@ tui_midi:
   suffix_editing: "%{val} <Editing>"
 
 tui:
-  status_rec_midi_wav: " [REC MIDI+WAV] "
+  status_rec_midi_wav: " [REC MIDI+%{format}] "
   status_rec_midi: " [REC MIDI] "
-  status_rec_wav: " [REC WAV] "
+  status_rec_wav: " [REC %{format}] "
   
   # Status bar format: %{rec} is recording status, %{cpu} is CPU load, etc.
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Voices: %{active}/%{poly} | [Q]uit [P]anic +/-:Gain E/R:Octave [/]:Poly F1-12:Recall Shift+F1-12:Save [I]:MIDI Learn"
@@ -364,7 +364,8 @@ web:
   rec_audio_start: "● Start Audio Recording"
   rec_audio_stop: "■ Stop Audio Recording"
   rec_midi_hint: "Saves a .mid file alongside settings on stop."
-  rec_audio_hint: "Saves a stereo .wav file on stop."
+  rec_audio_hint_fmt: "Records the sound of the organ in %{format} format."
+  rec_format: "File format"
 
   # Organ list
   organs_hint: "Tap an organ to load it. The application will reload, briefly disconnecting the web UI."

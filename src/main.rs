@@ -47,6 +47,7 @@ mod midi_control;
 mod midi_devices;
 mod midi_keyboards;
 mod midi_recorder;
+mod recordings;
 mod organ;
 mod organ_cache;
 mod organ_flac;
@@ -498,10 +499,14 @@ fn main() -> Result<()> {
         // Includes a change in the web UI during the configuration
         locale: i18n_web::chosen_language(),
         theme: settings.theme,
+        recording_format: settings.recording_format,
     };
     if let Err(e) = config::save_settings(&settings_to_save) {
         log::warn!("Failed to save settings: {}", e);
     }
+
+    // Can be changed while an organ is loaded
+    let mut recording_format = settings.recording_format;
 
     // --- APPLICATION MAIN LOOP ---
     loop {
@@ -772,6 +777,7 @@ fn main() -> Result<()> {
         {
             let mut state = app_state.lock().unwrap();
             state.reverb_mix = config.reverb_mix;
+            state.recording_format = recording_format;
             state.reverb_choice = config.ir_file.clone();
             match &config.ir_file {
                 Some(path) if path.exists() => state.select_reverb(Some(path.clone()), &audio_tx),
@@ -976,6 +982,7 @@ fn main() -> Result<()> {
             config.gain = state.gain;
             config.polyphony = state.polyphony;
             config.reverb_mix = state.reverb_mix;
+            recording_format = state.recording_format;
             config.ir_file = state.reverb_choice.clone();
         }
 

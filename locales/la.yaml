@@ -25,8 +25,8 @@ gui:
   recording_active: "PERSCRIBENS"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Rec WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Rec %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Praescripta"
   recall_label: "Revocare (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Edens>"
 
 tui:
-  status_rec_midi_wav: " [REC MIDI+WAV] "
+  status_rec_midi_wav: " [REC MIDI+%{format}] "
   status_rec_midi: " [REC MIDI] "
-  status_rec_wav: " [REC WAV] "
+  status_rec_wav: " [REC %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Lucrum: %{gain}% | Voces: %{active}/%{poly} | [Q]Exire [P]avor +/-:Lucr E/R:Oct [/]:Poly F1-12:Revoc Shift+F1-12:Serv [I]:MIDI Discere"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Inceptio inscriptionis soni"
   rec_audio_stop: "■ Cessatio inscriptionis soni"
   rec_midi_hint: "Servat fasciculum .mid juxta configurationem in cessatione."
-  rec_audio_hint: "Servat fasciculum stereo .wav in cessatione."
+  rec_audio_hint_fmt: "Sonum organi in plica %{format} imprimit."
+  rec_format: "Forma plicae"
 
   organs_hint: "Tange organum ut oneretur. Applicatio relancabitur, et interfacies retialis breviter disjungetur."
   organs_none: "Nulla organa in bibliotheca."

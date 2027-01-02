@@ -25,8 +25,8 @@ gui:
   recording_active: "OPNEMEN"
   rec_midi_start: "⏺ Opname MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Opname WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Opname %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Presets"
   recall_label: "Oproepen (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Bewerken>"
 
 tui:
-  status_rec_midi_wav: " [OPN MIDI+WAV] "
+  status_rec_midi_wav: " [OPN MIDI+%{format}] "
   status_rec_midi: " [OPN MIDI] "
-  status_rec_wav: " [OPN WAV] "
+  status_rec_wav: " [OPN %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Stemmen: %{active}/%{poly} | [Q]Stop [P]aniek +/-:Gain E/R:Oct [/]:Poly F1-12:Oproep Shift+F1-12:Opslaan [I]:MIDI Leren"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Start audio-opname"
   rec_audio_stop: "■ Stop audio-opname"
   rec_midi_hint: "Slaat een .mid-bestand naast de instellingen op bij stoppen."
-  rec_audio_hint: "Slaat een stereo .wav-bestand op bij stoppen."
+  rec_audio_hint_fmt: "Neemt het geluid van het orgel op als %{format}-bestand."
+  rec_format: "Bestandsformaat"
 
   organs_hint: "Tik op een orgel om het te laden. De applicatie zal opnieuw starten en de webinterface wordt kort losgekoppeld."
   organs_none: "Geen orgels in de bibliotheek."

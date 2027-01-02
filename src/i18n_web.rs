@@ -232,7 +232,11 @@ pub fn web_translations() -> Value {
     s.insert("rec_audio_start".into(), t!("web.rec_audio_start").into());
     s.insert("rec_audio_stop".into(), t!("web.rec_audio_stop").into());
     s.insert("rec_midi_hint".into(), t!("web.rec_midi_hint").into());
-    s.insert("rec_audio_hint".into(), t!("web.rec_audio_hint").into());
+    s.insert("rec_format".into(), t!("web.rec_format").into());
+    s.insert(
+        "rec_audio_hint_fmt".into(),
+        t!("web.rec_audio_hint_fmt").into(),
+    );
 
     // Organ list
     s.insert("organs_hint".into(), t!("web.organs_hint").into());

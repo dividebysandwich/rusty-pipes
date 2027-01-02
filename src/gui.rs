@@ -20,6 +20,7 @@ use crate::{
     gui_organ_manager::OrganManagerUi,
     input::MusicCommand,
     organ::Organ,
+    recordings::RecordingFormat,
 };
 
 /// Frame-rate and timing counters, reported to the log at debug level.
@@ -601,6 +602,7 @@ impl EguiApp {
         let ctx = &root_ui.ctx().clone();
         let presentation = self.console_presentation(&organ);
         self.draw_footer(root_ui);
+        self.draw_error(root_ui);
         // The console in place of the controls gets the whole window.
         if presentation != ConsolePresentation::Graphical {
             let t = self.stats.start();
@@ -743,6 +745,21 @@ impl EguiApp {
         }
     }
 
+    /// The last error, until it is closed.
+    fn draw_error(&mut self, root_ui: &mut egui::Ui) {
+        let error = self.app_state.lock().unwrap().error_msg.clone();
+        if let Some(error) = error {
+            egui::Panel::bottom("error").show(root_ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("✖").clicked() {
+                        self.app_state.lock().unwrap().error_msg = None;
+                    }
+                    ui.colored_label(crate::gui_theme::current(ui).danger, error);
+                });
+            });
+        }
+    }
+
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn draw_footer(&mut self, root_ui: &mut egui::Ui) {
         egui::Panel::bottom("footer").show(root_ui, |ui| {
@@ -764,19 +781,40 @@ impl EguiApp {
                     ui.separator();
                     ui.add_space(5.0);
 
-                    let (is_rec_midi, is_rec_audio) = {
+                    let (is_rec_midi, is_rec_audio, format) = {
                         let state = self.app_state.lock().unwrap();
-                        (state.is_recording_midi, state.is_recording_audio)
+                        (
+                            state.is_recording_midi,
+                            state.is_recording_audio,
+                            state.recording_format,
+                        )
                     };
+
+                    // The kind of file for audio recordings
+                    ui.add_enabled_ui(!is_rec_audio, |ui| {
+                        ui.menu_button("⏷", |ui| {
+                            for choice in RecordingFormat::ALL {
+                                let name = choice.name();
+                                if ui.selectable_label(choice == format, name).clicked() {
+                                    let mut state = self.app_state.lock().unwrap();
+                                    // Only refused while a recording runs
+                                    let _ = state.set_recording_format(choice);
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(t!("web.rec_format"));
+                    });
 
                     // Use theme's default widget background instead of fixed gray(60)
                     let default_btn_color = ui.visuals().widgets.inactive.bg_fill;
 
                     // Audio Record Button
                     let audio_btn_text = if is_rec_audio {
-                        t!("gui.rec_wav_stop")
+                        t!("gui.rec_wav_stop", format = format.name())
                     } else {
-                        t!("gui.rec_wav_start")
+                        t!("gui.rec_wav_start", format = format.name())
                     };
                     let audio_btn = egui::Button::new(audio_btn_text).fill(if is_rec_audio {
                         crate::gui_theme::current(ui).danger
@@ -785,13 +823,8 @@ impl EguiApp {
                     });
 
                     if ui.add(audio_btn).clicked() {
-                        let new_state = !is_rec_audio;
-                        self.app_state.lock().unwrap().is_recording_audio = new_state;
-                        let _ = self.audio_tx.send(if new_state {
-                            AppMessage::StartAudioRecording
-                        } else {
-                            AppMessage::StopAudioRecording
-                        });
+                        let mut state = self.app_state.lock().unwrap();
+                        state.set_audio_recording(!is_rec_audio, &self.audio_tx);
                     }
 
                     ui.add_space(5.0);
@@ -809,22 +842,25 @@ impl EguiApp {
                     });
 
                     if ui.add(midi_btn).clicked() {
-                        let new_state = !is_rec_midi;
-                        self.app_state.lock().unwrap().is_recording_midi = new_state;
-                        let _ = self.audio_tx.send(if new_state {
-                            AppMessage::StartMidiRecording
-                        } else {
-                            AppMessage::StopMidiRecording
-                        });
+                        let mut state = self.app_state.lock().unwrap();
+                        state.set_midi_recording(!is_rec_midi, &self.audio_tx);
                     }
 
                     if is_rec_midi || is_rec_audio {
                         ui.add_space(5.0);
-                        ui.label(
-                            egui::RichText::new(t!("gui.recording_active"))
-                                .color(crate::gui_theme::current(ui).danger)
-                                .strong(),
+                        let text = egui::RichText::new(t!("gui.recording_active"))
+                            .color(crate::gui_theme::current(ui).danger)
+                            .strong();
+                        let text = egui::WidgetText::from(text).into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Extend),
+                            f32::INFINITY,
+                            egui::TextStyle::Body,
                         );
+                        // In a narrow window it would cover the buttons on the left
+                        if text.size().x <= ui.available_width() {
+                            ui.label(text);
+                        }
                     }
                 });
             });

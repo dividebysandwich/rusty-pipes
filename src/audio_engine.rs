@@ -805,9 +805,7 @@ impl AudioEngine {
         }
 
         // Recording & Monitoring
-        if let Some(rec) = audio_recorder.as_mut() {
-            rec.push(mix_buffer);
-        }
+        audio_recorder.take_if(|recorder| !recorder.push(mix_buffer));
 
         self.frames_rendered += buffer_size_frames as u64;
         &self.mix_buffer

@@ -25,8 +25,8 @@ gui:
   recording_active: "ENREGISTREMENT"
   rec_midi_start: "⏺ Enr. MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Enr. WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Enr. %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Préréglages"
   recall_label: "Rappel (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Édition>"
 
 tui:
-  status_rec_midi_wav: " [ENR MIDI+WAV] "
+  status_rec_midi_wav: " [ENR MIDI+%{format}] "
   status_rec_midi: " [ENR MIDI] "
-  status_rec_wav: " [ENR WAV] "
+  status_rec_wav: " [ENR %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Voix: %{active}/%{poly} | [Q]uitter [P]anique +/-:Gain E/R:Oct [/]:Poly F1-12:Rappel Shift+F1-12:Sauver [I]:MIDI Learn"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Démarrer l'enregistrement audio"
   rec_audio_stop: "■ Arrêter l'enregistrement audio"
   rec_midi_hint: "Enregistre un fichier .mid à côté des paramètres à l'arrêt."
-  rec_audio_hint: "Enregistre un fichier .wav stéréo à l'arrêt."
+  rec_audio_hint_fmt: "Enregistre le son de l'orgue dans un fichier %{format}."
+  rec_format: "Format du fichier"
 
   organs_hint: "Touchez un orgue pour le charger. L'application redémarre, l'interface web sera brièvement déconnectée."
   organs_none: "Aucun orgue dans la bibliothèque."

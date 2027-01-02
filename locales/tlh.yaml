@@ -25,8 +25,8 @@ gui:
   recording_active: "QON"
   rec_midi_start: "⏺ MIDI qon"
   rec_midi_stop: "⏹ MIDI mev"
-  rec_wav_start: "⏺ WAV qon"
-  rec_wav_stop: "⏹ WAV mev"
+  rec_wav_start: "⏺ %{format} qon"
+  rec_wav_stop: "⏹ %{format} mev"
 
   presets_heading: "ghun"
   recall_label: "qaw (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <choH>"
 
 tui:
-  status_rec_midi_wav: " [QON MIDI+WAV] "
+  status_rec_midi_wav: " [QON MIDI+%{format}] "
   status_rec_midi: " [QON MIDI] "
-  status_rec_wav: " [QON WAV] "
+  status_rec_wav: " [QON %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | HoS: %{gain}% | rogh: %{active}/%{poly} | [Q]mev [P]HUJ +/-:HoS E/R:Oct [/]:rogh F1-12:qaw Shift+F1-12:pol [I]:Ghoj"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● wab ghItlh tagh"
   rec_audio_stop: "■ wab ghItlh mev"
   rec_midi_hint: ".mid Hap polmeH mevDI'."
-  rec_audio_hint: ".wav stereo Hap polmeH mevDI'."
+  rec_audio_hint_fmt: "QoQ jan wab qon; %{format} teywI' chenmoH."
+  rec_format: "teywI' Segh"
 
   organs_hint: "'o'rghan yIqIp lI'. taghqa' application 'ej Internet jaH yapHa' loQ."
   organs_none: "'o'rghan ghajbe' nay'mey."

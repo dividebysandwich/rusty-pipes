@@ -25,8 +25,8 @@ gui:
   recording_active: "录音中"
   rec_midi_start: "⏺ 录制 MIDI"
   rec_midi_stop: "⏹ 停止 MIDI"
-  rec_wav_start: "⏺ 录制 WAV"
-  rec_wav_stop: "⏹ 停止 WAV"
+  rec_wav_start: "⏺ 录制 %{format}"
+  rec_wav_stop: "⏹ 停止 %{format}"
 
   presets_heading: "预设 (Presets)"
   recall_label: "调用 (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <编辑中>"
 
 tui:
-  status_rec_midi_wav: " [录制 MIDI+WAV] "
+  status_rec_midi_wav: " [录制 MIDI+%{format}] "
   status_rec_midi: " [录制 MIDI] "
-  status_rec_wav: " [录制 WAV] "
+  status_rec_wav: " [录制 %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | 增益: %{gain}% | 发音数: %{active}/%{poly} | [Q]退出 [P]急停 +/-:增益 E/R:八度 [/]:复音数 F1-12:调用 Shift+F1-12:保存 [I]:MIDI学习"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● 开始音频录制"
   rec_audio_stop: "■ 停止音频录制"
   rec_midi_hint: "停止时在设置旁保存.mid文件。"
-  rec_audio_hint: "停止时保存立体声.wav文件。"
+  rec_audio_hint_fmt: "将管风琴的声音录制为 %{format} 文件。"
+  rec_format: "文件格式"
 
   organs_hint: "点击管风琴以加载。应用程序将重新启动,Web界面将短暂断开连接。"
   organs_none: "库中没有管风琴。"

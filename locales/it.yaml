@@ -25,8 +25,8 @@ gui:
   recording_active: "REGISTRAZIONE"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Rec WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Rec %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Preset"
   recall_label: "Richiama (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Modifica>"
 
 tui:
-  status_rec_midi_wav: " [REG MIDI+WAV] "
+  status_rec_midi_wav: " [REG MIDI+%{format}] "
   status_rec_midi: " [REG MIDI] "
-  status_rec_wav: " [REG WAV] "
+  status_rec_wav: " [REG %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Voci: %{active}/%{poly} | [Q]Esci [P]anico +/-:Gain E/R:Ott [/]:Poli F1-12:Carica Shift+F1-12:Salva [I]:MIDI Learn"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Avvia registrazione audio"
   rec_audio_stop: "■ Arresta registrazione audio"
   rec_midi_hint: "Salva un file .mid accanto alle impostazioni all'arresto."
-  rec_audio_hint: "Salva un file .wav stereo all'arresto."
+  rec_audio_hint_fmt: "Registra il suono dell'organo in un file %{format}."
+  rec_format: "Formato del file"
 
   organs_hint: "Tocca un organo per caricarlo. L'applicazione si riavvierà e l'interfaccia web si disconnetterà brevemente."
   organs_none: "Nessun organo nella libreria."

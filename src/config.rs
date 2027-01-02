@@ -16,6 +16,7 @@ use crate::audio::{
 use crate::gui_theme::WindowTheme;
 use crate::input::KeyboardLayout;
 use crate::midi_devices::{MIDI_SCAN_INTERVAL, list_midi_ports};
+use crate::recordings::RecordingFormat;
 use crate::voice::MAX_NEW_VOICES_PER_BLOCK;
 
 fn default_max_new_voices_per_block() -> usize {
@@ -162,6 +163,8 @@ pub struct AppSettings {
     pub max_new_voices_per_block: usize,
     pub audio_device_name: Option<String>,
     pub sample_rate: u32,
+    #[serde(default)]
+    pub recording_format: RecordingFormat,
     pub keyboard_layout: KeyboardLayout,
     #[serde(default)]
     pub midi_devices: Vec<MidiDeviceConfig>,
@@ -284,6 +287,7 @@ impl Default for AppSettings {
             max_new_voices_per_block: default_max_new_voices_per_block(),
             audio_device_name: None,
             sample_rate: 48000,
+            recording_format: RecordingFormat::default(),
             keyboard_layout: KeyboardLayout::Qwerty,
             midi_devices: Vec::new(),
             lcd_displays: Vec::new(),

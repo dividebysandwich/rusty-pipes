@@ -591,15 +591,8 @@ pub fn run_tui_loop(
                                                 {
                                                     let mut state =
                                                         tui_state.app_state.lock().unwrap();
-                                                    state.is_recording_midi =
-                                                        !state.is_recording_midi;
-                                                    if state.is_recording_midi {
-                                                        audio_tx
-                                                            .send(AppMessage::StartMidiRecording)?;
-                                                    } else {
-                                                        audio_tx
-                                                            .send(AppMessage::StopMidiRecording)?;
-                                                    }
+                                                    let active = !state.is_recording_midi;
+                                                    state.set_midi_recording(active, &audio_tx);
                                                 }
                                                 KeyCode::Char('r')
                                                     if key
@@ -608,16 +601,8 @@ pub fn run_tui_loop(
                                                 {
                                                     let mut state =
                                                         tui_state.app_state.lock().unwrap();
-                                                    state.is_recording_audio =
-                                                        !state.is_recording_audio;
-                                                    if state.is_recording_audio {
-                                                        audio_tx.send(
-                                                            AppMessage::StartAudioRecording,
-                                                        )?;
-                                                    } else {
-                                                        audio_tx
-                                                            .send(AppMessage::StopAudioRecording)?;
-                                                    }
+                                                    let active = !state.is_recording_audio;
+                                                    state.set_audio_recording(active, &audio_tx);
                                                 }
                                                 KeyCode::Char('a')
                                                     if key
@@ -957,12 +942,13 @@ fn draw_main_app_ui(frame: &mut Frame, app_state: &mut AppState, tui_state: &mut
 
     // --- Footer Help Text / Error ---
 
+    let format = app_state.recording_format.name();
     let rec_status = if app_state.is_recording_midi && app_state.is_recording_audio {
-        t!("tui.status_rec_midi_wav").to_string()
+        t!("tui.status_rec_midi_wav", format = format).to_string()
     } else if app_state.is_recording_midi {
         t!("tui.status_rec_midi").to_string()
     } else if app_state.is_recording_audio {
-        t!("tui.status_rec_wav").to_string()
+        t!("tui.status_rec_wav", format = format).to_string()
     } else {
         "".to_string()
     };

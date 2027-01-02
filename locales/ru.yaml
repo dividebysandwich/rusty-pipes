@@ -25,8 +25,8 @@ gui:
   recording_active: "ЗАПИСЬ"
   rec_midi_start: "⏺ Запись MIDI"
   rec_midi_stop: "⏹ Стоп MIDI"
-  rec_wav_start: "⏺ Запись WAV"
-  rec_wav_stop: "⏹ Стоп WAV"
+  rec_wav_start: "⏺ Запись %{format}"
+  rec_wav_stop: "⏹ Стоп %{format}"
 
   presets_heading: "Пресеты"
   recall_label: "Загрузить (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Редактирование>"
 
 tui:
-  status_rec_midi_wav: " [ЗАПИСЬ MIDI+WAV] "
+  status_rec_midi_wav: " [ЗАПИСЬ MIDI+%{format}] "
   status_rec_midi: " [ЗАПИСЬ MIDI] "
-  status_rec_wav: " [ЗАПИСЬ WAV] "
+  status_rec_wav: " [ЗАПИСЬ %{format}] "
   
   status_bar_fmt: "%{rec}ЦП: %{cpu}% | Gain: %{gain}% | Голоса: %{active}/%{poly} | [Q]Выход [P]аника +/-:Gain E/R:Окт [/]:Poly F1-12:Загр Shift+F1-12:Сохр [I]:MIDI Обуч"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Начать запись аудио"
   rec_audio_stop: "■ Остановить запись аудио"
   rec_midi_hint: "Сохраняет файл .mid рядом с настройками при остановке."
-  rec_audio_hint: "Сохраняет стерео файл .wav при остановке."
+  rec_audio_hint_fmt: "Записывает звук органа в файл %{format}."
+  rec_format: "Формат файла"
 
   organs_hint: "Коснитесь органа, чтобы загрузить его. Приложение перезапустится, веб-интерфейс кратко отключится."
   organs_none: "В библиотеке нет органов."

@@ -1,16 +1,16 @@
 use anyhow::Result;
-use chrono::Local;
 use midly::{
     Format, Header, MetaMessage, MidiMessage as MidlyMidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
     num::*,
 };
 use std::collections::BTreeMap;
-use std::fs;
+use std::io::{BufWriter, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::midi_keyboards::MidiSource;
 use crate::organ::Organ;
+use crate::recordings::create_recording_file;
 
 /// Names the track with the notes of keyboards that are assigned to a manual. They are
 /// on the channel of the manual, where the learned controls of other devices may be.
@@ -172,20 +172,10 @@ impl MidiRecorder {
     }
 
     pub fn save(&self) -> Result<String> {
-        let config_path = confy::get_configuration_file_path("rusty-pipes", "settings")?;
-        let parent = config_path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("No config parent dir"))?;
-        let recording_dir = parent.join("recordings");
-        if !recording_dir.exists() {
-            fs::create_dir_all(&recording_dir)?;
-        }
-
-        let timestamp = Local::now().format("%Y-%m-%d_%H-%M-%S");
-        let filename = format!("{}_{}_virtual.mid", self.organ_name, timestamp);
-        let path = recording_dir.join(&filename);
-
-        self.to_smf(&self.list_track_names()).save(&path)?;
+        let (file, path) = create_recording_file(&self.organ_name, "_virtual.mid")?;
+        let mut file = BufWriter::new(file);
+        self.to_smf(&self.list_track_names()).write_std(&mut file)?;
+        file.flush()?;
 
         log::info!("Saved MIDI file to {:?}", path);
         Ok(path.to_string_lossy().to_string())

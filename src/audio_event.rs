@@ -551,23 +551,17 @@ pub fn process_message(
         AppMessage::SetTremulantActive(id, active) => {
             active_tremulants.insert(id, active);
         }
-        AppMessage::StartAudioRecording => {
-            match AudioRecorder::start(organ.name.clone(), sample_rate) {
-                Ok(rec) => {
-                    *audio_recorder = Some(rec);
-                    let _ = tui_tx.send(TuiMessage::MidiLog("Audio Recording Started".into()));
-                }
-                Err(e) => {
-                    let _ = tui_tx.send(TuiMessage::Error(format!("Rec Error: {}", e)));
-                }
-            }
+        AppMessage::StartAudioRecording(format, number) => {
+            let done_tx = tui_tx.clone();
+            let report = move |result: anyhow::Result<_>| {
+                let result = result.map_err(|e| e.to_string());
+                let _ = done_tx.send(TuiMessage::AudioRecordingDone(number, result));
+            };
+            let name = organ.name.clone();
+            *audio_recorder = Some(AudioRecorder::start(name, sample_rate, format, report));
+            let _ = tui_tx.send(TuiMessage::MidiLog("Audio Recording Started".into()));
         }
-        AppMessage::StopAudioRecording => {
-            if let Some(rec) = audio_recorder.take() {
-                rec.stop();
-                let _ = tui_tx.send(TuiMessage::MidiLog("Audio Recording Stopped/Saved".into()));
-            }
-        }
+        AppMessage::StopAudioRecording => *audio_recorder = None,
         AppMessage::StartMidiRecording => {
             let mut guard = shared_midi_recorder.lock().unwrap();
             if guard.is_none() {
@@ -586,8 +580,8 @@ pub fn process_message(
                         let _ = tui_tx_bg.send(TuiMessage::MidiLog(format!("Saved: {}", path)));
                     }
                     Err(e) => {
-                        let _ =
-                            tui_tx_bg.send(TuiMessage::Error(format!("MIDI Save Error: {}", e)));
+                        log::error!("MIDI recording failed: {:#}", e);
+                        let _ = tui_tx_bg.send(TuiMessage::MidiRecordingFailed(e.to_string()));
                     }
                 });
             }

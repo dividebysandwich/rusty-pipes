@@ -25,8 +25,8 @@ gui:
   recording_active: "ÎNREGISTRARE"
   rec_midi_start: "⏺ Înreg MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Înreg WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Înreg %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Presetări"
   recall_label: "Încarcă (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Editare>"
 
 tui:
-  status_rec_midi_wav: " [ÎNREG MIDI+WAV] "
+  status_rec_midi_wav: " [ÎNREG MIDI+%{format}] "
   status_rec_midi: " [ÎNREG MIDI] "
-  status_rec_wav: " [ÎNREG WAV] "
+  status_rec_wav: " [ÎNREG %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Voci: %{active}/%{poly} | [Q]Ieșire [P]anică +/-:Gain E/R:Oct [/]:Poly F1-12:Încarcă Shift+F1-12:Salvează [I]:MIDI Learn"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Începe înregistrarea audio"
   rec_audio_stop: "■ Oprește înregistrarea audio"
   rec_midi_hint: "Salvează un fișier .mid lângă setări la oprire."
-  rec_audio_hint: "Salvează un fișier .wav stereo la oprire."
+  rec_audio_hint_fmt: "Înregistrează sunetul orgii într-un fișier %{format}."
+  rec_format: "Formatul fișierului"
 
   organs_hint: "Atinge o orgă pentru a o încărca. Aplicația se va reporni și interfața web se va deconecta scurt."
   organs_none: "Nicio orgă în bibliotecă."

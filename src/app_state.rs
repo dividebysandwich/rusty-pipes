@@ -17,12 +17,13 @@ use crate::{
     },
     organ::ConsoleElement,
     organ_state::{OrganState, SavedStop, start_organ_state_writer},
+    recordings::RecordingFormat,
     organ_switches::set_member,
 };
 
 use tokio::sync::broadcast;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use midir::{MidiInput, MidiInputConnection, MidiInputPort, MidiOutputConnection};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -124,6 +125,10 @@ pub struct AppState {
     pub active_tremulants: BTreeSet<String>,
     pub is_recording_midi: bool,
     pub is_recording_audio: bool,
+    /// Of the latest audio recording
+    audio_recording_number: u32,
+    /// Of the next audio recording, or of the one that runs
+    pub recording_format: RecordingFormat,
     pub midi_control_map: MidiControlMap,
     // Stores the last raw midi event received and when, used by the Learn UI
     pub last_midi_event_received: Option<(MidiEventSpec, Instant)>,
@@ -298,6 +303,8 @@ impl AppState {
             active_tremulants: BTreeSet::new(),
             is_recording_midi: false,
             is_recording_audio: false,
+            audio_recording_number: 0,
+            recording_format: RecordingFormat::default(),
             midi_control_map,
             last_midi_event_received: None,
             sent_voicing: Default::default(),
@@ -416,6 +423,59 @@ impl AppState {
             settings.reverb_mix = reverb_mix;
             settings.lcd_displays = lcd_displays;
         });
+    }
+
+    /// Starts or stops recording the sound.
+    pub fn set_audio_recording(&mut self, active: bool, audio_tx: &Sender<AppMessage>) {
+        if active == self.is_recording_audio {
+            return;
+        }
+        let message = if active {
+            self.audio_recording_number += 1;
+            AppMessage::StartAudioRecording(self.recording_format, self.audio_recording_number)
+        } else {
+            AppMessage::StopAudioRecording
+        };
+        self.is_recording_audio = self.send_recording_message(message, audio_tx) && active;
+        self.ws_broadcast(WsMessage::AudioChanged);
+    }
+
+    /// Starts or stops recording what is played.
+    pub fn set_midi_recording(&mut self, active: bool, audio_tx: &Sender<AppMessage>) {
+        if active == self.is_recording_midi {
+            return;
+        }
+        let message = if active {
+            AppMessage::StartMidiRecording
+        } else {
+            AppMessage::StopMidiRecording
+        };
+        self.is_recording_midi = self.send_recording_message(message, audio_tx) && active;
+        self.ws_broadcast(WsMessage::AudioChanged);
+    }
+
+    fn send_recording_message(&mut self, message: AppMessage, tx: &Sender<AppMessage>) -> bool {
+        let is_sent = tx.send(message).is_ok();
+        if !is_sent {
+            log::error!("Can't record, the audio engine has stopped");
+            self.report_failed_recording("The audio engine has stopped".to_string());
+        }
+        is_sent
+    }
+
+    /// Chooses the kind of file for the next audio recording and remembers it.
+    pub fn set_recording_format(&mut self, format: RecordingFormat) -> Result<()> {
+        ensure!(!self.is_recording_audio, "A recording is running");
+        self.recording_format = format;
+        update_settings_later(move |settings| settings.recording_format = format);
+        self.ws_broadcast(WsMessage::AudioChanged);
+        Ok(())
+    }
+
+    fn report_failed_recording(&mut self, reason: String) {
+        self.add_midi_log(format!("Recording failed: {}", reason));
+        self.error_msg = Some(format!("Rec Error: {}", reason));
+        self.ws_broadcast(WsMessage::RecordingFailed { reason });
     }
 
     /// Chooses the reverb file, or no reverb, and remembers it for the next start.
@@ -1732,6 +1792,19 @@ impl AppState {
                 self.ws_broadcast(WsMessage::AudioChanged);
                 self.ws_broadcast(WsMessage::ReverbFailed { reason });
             }
+            TuiMessage::AudioRecordingDone(number, result) => match result {
+                Ok(Some(path)) => self.add_midi_log(format!("Saved: {}", path.display())),
+                Ok(None) => self.add_midi_log("No sound, no recording saved".to_string()),
+                Err(reason) => {
+                    // Another one may have been started in the meantime
+                    if number == self.audio_recording_number {
+                        self.is_recording_audio = false;
+                        self.ws_broadcast(WsMessage::AudioChanged);
+                    }
+                    self.report_failed_recording(reason);
+                }
+            },
+            TuiMessage::MidiRecordingFailed(reason) => self.report_failed_recording(reason),
             TuiMessage::MidiSysEx(data) => {
                 // Create Spec
                 let spec = MidiEventSpec::SysEx(data.clone());
@@ -3444,6 +3517,34 @@ mod tests {
         move_pedal(&mut state, 4, 0, &source);
         move_pedal(&mut state, 4, 127, &source);
         assert!(pedals(&state)[1].is_some());
+    }
+
+    #[test]
+    fn a_failed_recording_only_ends_itself() {
+        let (_d, mut state, rx, tx) = console_setup();
+        let fail = |state: &mut AppState, number| {
+            let done = TuiMessage::AudioRecordingDone(number, Err("disk full".into()));
+            state.handle_tui_message(done, &tx).unwrap();
+            state.is_recording_audio
+        };
+        for active in [true, false, true] {
+            state.set_audio_recording(active, &tx);
+        }
+        let numbers = rx.try_iter().filter_map(|message| match message {
+            AppMessage::StartAudioRecording(_, number) => Some(number),
+            _ => None,
+        });
+        assert_eq!(numbers.collect::<Vec<_>>(), [1, 2]);
+        assert!(state.set_recording_format(RecordingFormat::Flac).is_err());
+        assert!(fail(&mut state, 1));
+        assert!(!fail(&mut state, 2));
+        assert!(state.error_msg.take().unwrap().contains("disk full"));
+
+        drop(rx);
+        state.set_audio_recording(true, &tx);
+        state.set_midi_recording(true, &tx);
+        assert!(!state.is_recording_audio && !state.is_recording_midi);
+        assert!(state.error_msg.is_some());
     }
 
     #[test]

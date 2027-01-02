@@ -25,8 +25,8 @@ gui:
   recording_active: "녹음 중"
   rec_midi_start: "⏺ MIDI 녹음"
   rec_midi_stop: "⏹ MIDI 중지"
-  rec_wav_start: "⏺ WAV 녹음"
-  rec_wav_stop: "⏹ WAV 중지"
+  rec_wav_start: "⏺ %{format} 녹음"
+  rec_wav_stop: "⏹ %{format} 중지"
 
   presets_heading: "프리셋"
   recall_label: "불러오기 (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <편집 중>"
 
 tui:
-  status_rec_midi_wav: " [녹음 MIDI+WAV] "
+  status_rec_midi_wav: " [녹음 MIDI+%{format}] "
   status_rec_midi: " [녹음 MIDI] "
-  status_rec_wav: " [녹음 WAV] "
+  status_rec_wav: " [녹음 %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | 게인: %{gain}% | 보이스: %{active}/%{poly} | [Q]종료 [P]패닉 +/-:게인 E/R:옥타브 [/]:보이스 F1-12:로드 Shift+F1-12:저장 [I]:MIDI학습"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● 오디오 녹음 시작"
   rec_audio_stop: "■ 오디오 녹음 중지"
   rec_midi_hint: "중지 시 설정 옆에 .mid 파일을 저장합니다."
-  rec_audio_hint: "중지 시 스테레오 .wav 파일을 저장합니다."
+  rec_audio_hint_fmt: "오르간 소리를 %{format} 파일로 녹음합니다."
+  rec_format: "파일 형식"
 
   organs_hint: "오르간을 탭하여 로드합니다. 애플리케이션이 다시 시작되며 웹 UI가 잠시 끊깁니다."
   organs_none: "라이브러리에 오르간이 없습니다."

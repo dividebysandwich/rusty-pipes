@@ -25,8 +25,8 @@ gui:
   recording_active: "GRAVANDO"
   rec_midi_start: "⏺ Grav MIDI"
   rec_midi_stop: "⏹ Parar MIDI"
-  rec_wav_start: "⏺ Grav WAV"
-  rec_wav_stop: "⏹ Parar WAV"
+  rec_wav_start: "⏺ Grav %{format}"
+  rec_wav_stop: "⏹ Parar %{format}"
 
   presets_heading: "Presets"
   recall_label: "Carregar (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Editando>"
 
 tui:
-  status_rec_midi_wav: " [GRAV MIDI+WAV] "
+  status_rec_midi_wav: " [GRAV MIDI+%{format}] "
   status_rec_midi: " [GRAV MIDI] "
-  status_rec_wav: " [GRAV WAV] "
+  status_rec_wav: " [GRAV %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gan: %{gain}% | Vozes: %{active}/%{poly} | [Q]Sair [P]ânico +/-:Gan E/R:Oit [/]:Poli F1-12:Carregar Shift+F1-12:Salvar [I]:MIDI Learn"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Iniciar gravação de áudio"
   rec_audio_stop: "■ Parar gravação de áudio"
   rec_midi_hint: "Salva um arquivo .mid junto com as configurações ao parar."
-  rec_audio_hint: "Salva um arquivo .wav estéreo ao parar."
+  rec_audio_hint_fmt: "Grava o som do órgão em um arquivo %{format}."
+  rec_format: "Formato do arquivo"
 
   organs_hint: "Toque em um órgão para carregá-lo. A aplicação será reiniciada e a interface web será desconectada brevemente."
   organs_none: "Nenhum órgão na biblioteca."

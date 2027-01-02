@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use crate::midi_keyboards::MidiSource;
+use crate::recordings::RecordingFormat;
 
 /// Change hints broadcast to connected web clients. The server sends a hint
 /// and the client refetches the relevant REST endpoint — this avoids having
@@ -19,6 +20,10 @@ pub enum WsMessage {
     ReverbsChanged,
     /// The chosen reverb file can't be used, so there is no reverb.
     ReverbFailed {
+        reason: String,
+    },
+    /// A recording couldn't be started, or its file isn't complete.
+    RecordingFailed {
         reason: String,
     },
     /// Organ-mode console state changed (stops, couplers, enclosures, mode…).
@@ -93,7 +98,8 @@ pub enum AppMessage {
     /// How far a valve of the wind is open (index into `WindModel::links`,
     /// 0.0 to 1.0), e.g. that of the blower.
     SetWindValve(usize, f32),
-    StartAudioRecording,
+    /// With a number that is reported back with its result
+    StartAudioRecording(RecordingFormat, u32),
     StopAudioRecording,
     StartMidiRecording,
     StopMidiRecording,
@@ -114,6 +120,11 @@ pub enum MainLoopAction {
 pub enum TuiMessage {
     /// The chosen reverb file can't be used. (path, reason)
     ReverbFailed(PathBuf, String),
+    /// An audio recording has ended by itself or was stopped: its number, and the file,
+    /// nothing if there was no sound, or why the file isn't complete.
+    AudioRecordingDone(u32, Result<Option<PathBuf>, String>),
+    /// A MIDI recording couldn't be saved.
+    MidiRecordingFailed(String),
     /// A formatted string for the MIDI log.
     MidiLog(String),
     /// An error message to display.

@@ -38,6 +38,9 @@ enum ServerMessage {
     ReverbFailed {
         reason: String,
     },
+    RecordingFailed {
+        reason: String,
+    },
     MidiLearn {
         state: String,
         event_description: Option<String>,
@@ -434,6 +437,9 @@ fn handle_message(message: ServerMessage) {
         }
         ServerMessage::ReverbFailed { reason } => {
             toast_error(tf("err_reverb_fmt", &[("err", &reason)]))
+        }
+        ServerMessage::RecordingFailed { reason } => {
+            toast_error(tf("err_recording_fmt", &[("err", &reason)]))
         }
         ServerMessage::MidiLearn {
             state,

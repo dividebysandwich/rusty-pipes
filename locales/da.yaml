@@ -25,8 +25,8 @@ gui:
   recording_active: "OPTAGER"
   rec_midi_start: "⏺ Optag MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Optag WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Optag %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Presets"
   recall_label: "Hent (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Redigerer>"
 
 tui:
-  status_rec_midi_wav: " [OPT MIDI+WAV] "
+  status_rec_midi_wav: " [OPT MIDI+%{format}] "
   status_rec_midi: " [OPT MIDI] "
-  status_rec_wav: " [OPT WAV] "
+  status_rec_wav: " [OPT %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Stemmer: %{active}/%{poly} | [Q]Afslut [P]anik +/-:Gain E/R:Okt [/]:Poly F1-12:Hent Shift+F1-12:Gem [I]:MIDI Learn"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Start lydoptagelse"
   rec_audio_stop: "■ Stop lydoptagelse"
   rec_midi_hint: "Gemmer en .mid-fil ved siden af indstillingerne ved stop."
-  rec_audio_hint: "Gemmer en stereo .wav-fil ved stop."
+  rec_audio_hint_fmt: "Optager orglets lyd som en %{format}-fil."
+  rec_format: "Filformat"
 
   organs_hint: "Tryk på et orgel for at indlæse. Programmet genstarter, og webgrænsefladen afbrydes kort."
   organs_none: "Ingen orgler i biblioteket."

@@ -25,8 +25,8 @@ gui:
   recording_active: "REGISTRANTE"
   rec_midi_start: "⏺ Reg MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Reg WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Reg %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Antaŭagordoj"
   recall_label: "Revoki (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Redaktante>"
 
 tui:
-  status_rec_midi_wav: " [REG MIDI+WAV] "
+  status_rec_midi_wav: " [REG MIDI+%{format}] "
   status_rec_midi: " [REG MIDI] "
-  status_rec_wav: " [REG WAV] "
+  status_rec_wav: " [REG %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gajno: %{gain}% | Voĉoj: %{active}/%{poly} | [Q]Forlasi [P]aniko +/-:Gajno E/R:Okt [/]:Pol F1-12:Revoki Shift+F1-12:Konservi [I]:Lerni"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Komenci aŭd-registradon"
   rec_audio_stop: "■ Halti aŭd-registradon"
   rec_midi_hint: "Konservas .mid-dosieron apud agordoj ĉe halto."
-  rec_audio_hint: "Konservas duksonigan .wav-dosieron ĉe halto."
+  rec_audio_hint_fmt: "Registras la sonon de la orgeno kiel %{format}-dosieron."
+  rec_format: "Dosierformo"
 
   organs_hint: "Tuŝu orgenon por ŝarĝi. La aplikaĵo restartos kaj la TTT-interfaco mallonge malkonektiĝos."
   organs_none: "Neniuj orgenoj en la biblioteko."

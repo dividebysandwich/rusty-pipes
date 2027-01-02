@@ -25,8 +25,8 @@ gui:
   recording_active: "MEREKAM"
   rec_midi_start: "⏺ Rekam MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Rekam WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Rekam %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Preset"
   recall_label: "Panggil (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Mengedit>"
 
 tui:
-  status_rec_midi_wav: " [REK MIDI+WAV] "
+  status_rec_midi_wav: " [REK MIDI+%{format}] "
   status_rec_midi: " [REK MIDI] "
-  status_rec_wav: " [REK WAV] "
+  status_rec_wav: " [REK %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Suara: %{active}/%{poly} | [Q]Keluar [P]anik +/-:Gain E/R:Okt [/]:Poli F1-12:Panggil Shift+F1-12:Simpan [I]:MIDI Belajar"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Mulai Rekam Audio"
   rec_audio_stop: "■ Hentikan Rekam Audio"
   rec_midi_hint: "Menyimpan file .mid di samping pengaturan saat dihentikan."
-  rec_audio_hint: "Menyimpan file .wav stereo saat dihentikan."
+  rec_audio_hint_fmt: "Merekam suara organ sebagai file %{format}."
+  rec_format: "Format file"
 
   organs_hint: "Ketuk organ untuk memuat. Aplikasi akan dimulai ulang dan antarmuka web akan terputus sebentar."
   organs_none: "Tidak ada organ di pustaka."

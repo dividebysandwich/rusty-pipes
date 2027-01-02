@@ -25,8 +25,8 @@ gui:
   recording_active: "A' CLÀRADH"
   rec_midi_start: "⏺ Clàraich MIDI"
   rec_midi_stop: "⏹ Stad MIDI"
-  rec_wav_start: "⏺ Clàraich WAV"
-  rec_wav_stop: "⏹ Stad WAV"
+  rec_wav_start: "⏺ Clàraich %{format}"
+  rec_wav_stop: "⏹ Stad %{format}"
 
   presets_heading: "Ro-shuidheachaidhean"
   recall_label: "Ath-ghairm (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <A' Deasachadh>"
 
 tui:
-  status_rec_midi_wav: " [CLÀR MIDI+WAV] "
+  status_rec_midi_wav: " [CLÀR MIDI+%{format}] "
   status_rec_midi: " [CLÀR MIDI] "
-  status_rec_wav: " [CLÀR WAV] "
+  status_rec_wav: " [CLÀR %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Meud: %{gain}% | Guthan: %{active}/%{poly} | [Q]Fàg [P]Clisgeadh +/-:Meud E/R:Ochd [/]:Pola F1-12:Ath-gh Shift+F1-12:Sàbh [I]:Foghlam"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Tòisich clàradh fuaim"
   rec_audio_stop: "■ Sguir de chlàradh fuaim"
   rec_midi_hint: "Sàbhalaidh seo faidhle .mid ri taobh nan suidheachaidhean nuair a sguireas tu."
-  rec_audio_hint: "Sàbhalaidh seo faidhle stereo .wav nuair a sguireas tu."
+  rec_audio_hint_fmt: "Clàraidh e fuaim an orgain mar fhaidhle %{format}."
+  rec_format: "Fòrmat an fhaidhle"
 
   organs_hint: "Bean ri oargan airson a luchdachadh. Tòisichidh am prògram a-rithist agus thèid an eadar-aghaidh-lìn a dhì-cheangal goirid."
   organs_none: "Chan eil oargan ann san leabharlann."

@@ -25,8 +25,8 @@ gui:
   recording_active: "NAGRYWANIE"
   rec_midi_start: "⏺ Nagr. MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Nagr. WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Nagr. %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Presety (Ustawienia)"
   recall_label: "Wczytaj (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Edycja>"
 
 tui:
-  status_rec_midi_wav: " [NAGR MIDI+WAV] "
+  status_rec_midi_wav: " [NAGR MIDI+%{format}] "
   status_rec_midi: " [NAGR MIDI] "
-  status_rec_wav: " [NAGR WAV] "
+  status_rec_wav: " [NAGR %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Głosy: %{active}/%{poly} | [Q]Wyjdź [P]anika +/-:Gain E/R:Okt [/]:Poly F1-12:Wczytaj Shift+F1-12:Zapisz [I]:Nauka MIDI"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Rozpocznij nagrywanie audio"
   rec_audio_stop: "■ Zatrzymaj nagrywanie audio"
   rec_midi_hint: "Zapisuje plik .mid obok ustawień po zatrzymaniu."
-  rec_audio_hint: "Zapisuje plik .wav stereo po zatrzymaniu."
+  rec_audio_hint_fmt: "Nagrywa dźwięk organów do pliku %{format}."
+  rec_format: "Format pliku"
 
   organs_hint: "Dotknij organy, aby je załadować. Aplikacja zostanie zrestartowana, a interfejs webowy na chwilę odłączony."
   organs_none: "Brak organów w bibliotece."

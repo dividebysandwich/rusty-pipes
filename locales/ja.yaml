@@ -25,8 +25,8 @@ gui:
   recording_active: "録音中"
   rec_midi_start: "⏺ MIDI録音"
   rec_midi_stop: "⏹ MIDI停止"
-  rec_wav_start: "⏺ WAV録音"
-  rec_wav_stop: "⏹ WAV停止"
+  rec_wav_start: "⏺ %{format}録音"
+  rec_wav_stop: "⏹ %{format}停止"
 
   presets_heading: "プリセット"
   recall_label: "呼び出し (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <編集中>"
 
 tui:
-  status_rec_midi_wav: " [録音 MIDI+WAV] "
+  status_rec_midi_wav: " [録音 MIDI+%{format}] "
   status_rec_midi: " [録音 MIDI] "
-  status_rec_wav: " [録音 WAV] "
+  status_rec_wav: " [録音 %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Voices: %{active}/%{poly} | [Q]終了 [P]パニック +/-:ゲイン E/R:オクターブ [/]:発音数 F1-12:呼出 Shift+F1-12:保存 [I]:MIDI学習"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● オーディオ録音を開始"
   rec_audio_stop: "■ オーディオ録音を停止"
   rec_midi_hint: "停止時に設定の隣に.midファイルを保存します。"
-  rec_audio_hint: "停止時にステレオ.wavファイルを保存します。"
+  rec_audio_hint_fmt: "オルガンの音を%{format}ファイルに録音します。"
+  rec_format: "ファイル形式"
 
   organs_hint: "オルガンをタップして読み込みます。アプリケーションが再起動し、Web UIが一時的に切断されます。"
   organs_none: "ライブラリにオルガンがありません。"

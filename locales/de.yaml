@@ -25,8 +25,8 @@ gui:
   recording_active: "AUFNAHME"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Rec WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Rec %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Presets"
   recall_label: "Laden (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Bearb.>"
 
 tui:
-  status_rec_midi_wav: " [REC MIDI+WAV] "
+  status_rec_midi_wav: " [REC MIDI+%{format}] "
   status_rec_midi: " [REC MIDI] "
-  status_rec_wav: " [REC WAV] "
+  status_rec_wav: " [REC %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Stimmen: %{active}/%{poly} | [Q]Ende [P]anik +/-:Gain E/R:Okt [/]:Poly F1-12:Laden Shift+F1-12:Speichern [I]:MIDI-Lernen"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Audio-Aufnahme starten"
   rec_audio_stop: "■ Audio-Aufnahme stoppen"
   rec_midi_hint: "Speichert nach Stopp eine .mid-Datei neben den Einstellungen."
-  rec_audio_hint: "Speichert nach Stopp eine Stereo-.wav-Datei."
+  rec_audio_hint_fmt: "Nimmt den Klang der Orgel als %{format}-Datei auf."
+  rec_format: "Dateiformat"
 
   organs_hint: "Tippen Sie auf eine Orgel, um sie zu laden. Die Anwendung wird neu gestartet und die Web-Oberfläche kurz getrennt."
   organs_none: "Keine Orgeln in der Bibliothek."

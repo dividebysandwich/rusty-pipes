@@ -25,8 +25,8 @@ gui:
   recording_active: "AG TAIFEADADH"
   rec_midi_start: "⏺ Taifead MIDI"
   rec_midi_stop: "⏹ Stop MIDI"
-  rec_wav_start: "⏺ Taifead WAV"
-  rec_wav_stop: "⏹ Stop WAV"
+  rec_wav_start: "⏺ Taifead %{format}"
+  rec_wav_stop: "⏹ Stop %{format}"
 
   presets_heading: "Réamhshocruithe"
   recall_label: "Aisghairm (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Á Chur in Eagar>"
 
 tui:
-  status_rec_midi_wav: " [TAIF MIDI+WAV] "
+  status_rec_midi_wav: " [TAIF MIDI+%{format}] "
   status_rec_midi: " [TAIF MIDI] "
-  status_rec_wav: " [TAIF WAV] "
+  status_rec_wav: " [TAIF %{format}] "
   
   status_bar_fmt: "%{rec}LAP: %{cpu}% | Gnóth: %{gain}% | Guthanna: %{active}/%{poly} | [Q]Scoir [P]Scaoll +/-:Gnóth E/R:Ocht [/]:Pola F1-12:Aisghairm Shift+F1-12:Sábháil [I]:MIDI Foghlaim"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Tosaigh taifead fuaime"
   rec_audio_stop: "■ Stop taifead fuaime"
   rec_midi_hint: "Sábhálann sé comhad .mid in aice na socruithe nuair a stoptar."
-  rec_audio_hint: "Sábhálann sé comhad steirió .wav nuair a stoptar."
+  rec_audio_hint_fmt: "Taifeadann sé fuaim an orgáin mar chomhad %{format}."
+  rec_format: "Formáid comhaid"
 
   organs_hint: "Tap orgán chun é a lódáil. Tosóidh an feidhmchlár arís agus dícheangalfar an comhéadan gréasáin go gairid."
   organs_none: "Níl aon orgáin sa leabharlann."

@@ -21,6 +21,7 @@ use crate::config::{
 };
 use crate::gui_config::build_runtime_config;
 use crate::organ_library::update_organ_library;
+use crate::recordings::RecordingFormat;
 
 /// A handle that controls the lifecycle of the API Server.
 /// When this struct is dropped, the server shuts down and the background thread exits.
@@ -154,6 +155,11 @@ pub struct ReverbRequest {
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct RecordingFormatRequest {
+    format: RecordingFormat,
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct ReverbMixRequest {
     mix: f32,
 }
@@ -174,6 +180,8 @@ pub struct AudioSettingsResponse {
     reverb_dir: String,
     is_recording_midi: bool,
     is_recording_audio: bool,
+    /// The kind of file for audio recordings
+    recording_format: RecordingFormat,
 }
 
 #[derive(Serialize, Clone, ToSchema)]
@@ -296,6 +304,7 @@ macro_rules! require_config {
         set_polyphony,
         start_stop_midi_recording,
         start_stop_audio_recording,
+        choose_recording_format,
         get_reverbs,
         set_reverb,
         set_reverb_mix,
@@ -621,6 +630,7 @@ async fn get_audio_settings(data: web::Data<ApiData>) -> impl Responder {
             .map_or_else(|_| String::new(), |dir| dir.display().to_string()),
         is_recording_midi: state.is_recording_midi,
         is_recording_audio: state.is_recording_audio,
+        recording_format: state.recording_format,
     };
     HttpResponse::Ok().json(resp)
 }
@@ -679,20 +689,14 @@ async fn start_stop_midi_recording(
     let active = body.active;
     {
         let mut state = play.app_state.lock().unwrap();
-        state.is_recording_midi = active;
-        if active {
-            let _ = play.audio_tx.send(AppMessage::StartMidiRecording);
-            state.add_midi_log("API: Started MIDI Recording".into());
-        } else {
-            let _ = play.audio_tx.send(AppMessage::StopMidiRecording);
-            state.add_midi_log("API: Stopped MIDI Recording".into());
-        }
+        state.set_midi_recording(active, &play.audio_tx);
+        let change = if active { "Started" } else { "Stopped" };
+        state.add_midi_log(format!("API: {change} MIDI Recording"));
     }
-    broadcast(&data, WsMessage::AudioChanged);
     HttpResponse::Ok().json(serde_json::json!({"status": "success", "recording_midi": active}))
 }
 
-/// Start or Stop Audio (WAV) Recording.
+/// Start or Stop Audio Recording, in the chosen kind of file.
 #[utoipa::path(
     post, path = "/record/audio", tag = "Recording",
     request_body = ChannelUpdateRequest, 
@@ -706,17 +710,29 @@ async fn start_stop_audio_recording(
     let active = body.active;
     {
         let mut state = play.app_state.lock().unwrap();
-        state.is_recording_audio = active;
-        if active {
-            let _ = play.audio_tx.send(AppMessage::StartAudioRecording);
-            state.add_midi_log("API: Started Audio Recording".into());
-        } else {
-            let _ = play.audio_tx.send(AppMessage::StopAudioRecording);
-            state.add_midi_log("API: Stopped Audio Recording".into());
-        }
+        state.set_audio_recording(active, &play.audio_tx);
+        let change = if active { "Started" } else { "Stopped" };
+        state.add_midi_log(format!("API: {change} Audio Recording"));
     }
-    broadcast(&data, WsMessage::AudioChanged);
     HttpResponse::Ok().json(serde_json::json!({"status": "success", "recording_audio": active}))
+}
+
+/// Choose the kind of file for audio recordings. Refused while one is running.
+#[utoipa::path(
+    post, path = "/record/format", tag = "Recording",
+    request_body = RecordingFormatRequest,
+    responses((status = 200), (status = 400, description = "A recording is running"))
+)]
+async fn choose_recording_format(
+    body: web::Json<RecordingFormatRequest>,
+    data: web::Data<ApiData>,
+) -> impl Responder {
+    let play = require_play!(data);
+    let mut state = play.app_state.lock().unwrap();
+    match state.set_recording_format(body.format) {
+        Ok(()) => HttpResponse::Ok().json(serde_json::json!({"status": "success"})),
+        Err(e) => HttpResponse::BadRequest().body(e.to_string()),
+    }
 }
 
 /// Get available Impulse Response (Reverb) files.
@@ -2377,6 +2393,7 @@ pub fn start_api_server(
                 // Recording
                 .route("/record/midi", web::post().to(start_stop_midi_recording))
                 .route("/record/audio", web::post().to(start_stop_audio_recording))
+                .route("/record/format", web::post().to(choose_recording_format))
                 // Tremulants
                 .route("/console", web::get().to(get_console))
                 .route("/console/action", web::post().to(console_action))

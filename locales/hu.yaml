@@ -25,8 +25,8 @@ gui:
   recording_active: "FELVÉTEL"
   rec_midi_start: "⏺ MIDI Felv."
   rec_midi_stop: "⏹ MIDI Stop"
-  rec_wav_start: "⏺ WAV Felv."
-  rec_wav_stop: "⏹ WAV Stop"
+  rec_wav_start: "⏺ %{format} Felv."
+  rec_wav_stop: "⏹ %{format} Stop"
 
   presets_heading: "Presetek"
   recall_label: "Betöltés (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Szerkesztés>"
 
 tui:
-  status_rec_midi_wav: " [FELV MIDI+WAV] "
+  status_rec_midi_wav: " [FELV MIDI+%{format}] "
   status_rec_midi: " [FELV MIDI] "
-  status_rec_wav: " [FELV WAV] "
+  status_rec_wav: " [FELV %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Hangok: %{active}/%{poly} | [Q]Kilép [P]ánik +/-:Gain E/R:Okt [/]:Poly F1-12:Betölt Shift+F1-12:Ment [I]:MIDI Tanulás"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Hangfelvétel indítása"
   rec_audio_stop: "■ Hangfelvétel leállítása"
   rec_midi_hint: "Leálláskor egy .mid fájlt ment a beállítások mellé."
-  rec_audio_hint: "Leálláskor sztereó .wav fájlt ment."
+  rec_audio_hint_fmt: "Az orgona hangját veszi fel %{format}-fájlba."
+  rec_format: "Fájlformátum"
 
   organs_hint: "Érintsen meg egy orgonát a betöltéshez. Az alkalmazás újraindul és a webes felület rövid ideig megszakad."
   organs_none: "Nincsenek orgonák a könyvtárban."

@@ -25,8 +25,8 @@ gui:
   recording_active: "OPPTAK"
   rec_midi_start: "⏺ Rec MIDI"
   rec_midi_stop: "⏹ Stopp MIDI"
-  rec_wav_start: "⏺ Rec WAV"
-  rec_wav_stop: "⏹ Stopp WAV"
+  rec_wav_start: "⏺ Rec %{format}"
+  rec_wav_stop: "⏹ Stopp %{format}"
 
   presets_heading: "Forhåndsinnstillinger"
   recall_label: "Hent (F1-F12):"
@@ -276,9 +276,9 @@ tui_midi:
   suffix_editing: "%{val} <Redigerer>"
 
 tui:
-  status_rec_midi_wav: " [OPPTAK MIDI+WAV] "
+  status_rec_midi_wav: " [OPPTAK MIDI+%{format}] "
   status_rec_midi: " [OPPTAK MIDI] "
-  status_rec_wav: " [OPPTAK WAV] "
+  status_rec_wav: " [OPPTAK %{format}] "
   
   status_bar_fmt: "%{rec}CPU: %{cpu}% | Gain: %{gain}% | Stemmer: %{active}/%{poly} | [Q]Avslutt [P]anikk +/-:Gain E/R:Okt [/]:Poly F1-12:Hent Shift+F1-12:Lagre [I]:MIDI Learn"
   
@@ -341,7 +341,8 @@ web:
   rec_audio_start: "● Start lydopptak"
   rec_audio_stop: "■ Stopp lydopptak"
   rec_midi_hint: "Lagrer en .mid-fil ved siden av innstillingene ved stopp."
-  rec_audio_hint: "Lagrer en stereo .wav-fil ved stopp."
+  rec_audio_hint_fmt: "Tar opp lyden av orgelet som en %{format}-fil."
+  rec_format: "Filformat"
 
   organs_hint: "Trykk på et orgel for å laste det. Programmet starter på nytt og webgrensesnittet kobles kort fra."
   organs_none: "Ingen orgler i biblioteket."

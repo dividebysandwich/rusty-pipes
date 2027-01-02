@@ -283,6 +283,8 @@ pub struct AudioSettings {
     pub reverb_dir: String,
     pub is_recording_midi: bool,
     pub is_recording_audio: bool,
+    /// `wav`, `flac` or `ogg`
+    pub recording_format: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
